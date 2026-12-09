@@ -79,3 +79,14 @@ else()
     target_link_libraries(bamboo_dawn INTERFACE dawn::webgpu_dawn)
     message(STATUS "Dawn: ${BAMBOO_DAWN_ROOT}")
 endif()
+
+# The Dawn config carries MSVC consumer link flags (-ignore:4221 and
+# .lib names) that non-MSVC toolchains (MinGW) reject or cannot resolve.
+# Swap in the MinGW equivalents for the Windows system libraries Dawn
+# needs (the genex soup also guards Darwin/Unix libs behind platform
+# checks that do not survive a cross configure).
+if(NOT MSVC AND NOT CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC" AND WIN32 AND TARGET dawn::webgpu_dawn)
+    set_property(TARGET dawn::webgpu_dawn PROPERTY INTERFACE_LINK_OPTIONS "")
+    set_property(TARGET dawn::webgpu_dawn PROPERTY INTERFACE_LINK_LIBRARIES
+        "dawn::dawn_public_config;Threads::Threads;user32;advapi32;bcrypt;dbghelp;dxguid;d3d12;dxgi;ole32")
+endif()

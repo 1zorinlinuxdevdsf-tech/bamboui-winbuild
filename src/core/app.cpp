@@ -1584,12 +1584,31 @@ void update_hover(AppState& state) {
     update_motion_hover(state, target);
     update_motion_press(state, target);
 
+    // Hover follows the ancestor chain, like CSS :hover: the target is the
+    // deepest hoverable, but every ancestor up to the root is hovered too, so
+    // a container's hover style and enter/leave handlers fire from anywhere
+    // inside it (a message row revealing its actions, a card highlight).
+    // Moving between descendants of a common ancestor fires nothing on it.
+    const auto chain_of = [&state](NodeId id) {
+        std::vector<NodeId> chain;
+        for (NodeId at = id; at != kInvalidNode && at < state.frame.node_count();) {
+            chain.push_back(at);
+            const NodeId parent = state.frame.node(at).parent;
+            if (parent == at) break;
+            at = parent;
+        }
+        return chain;
+    };
+    const auto in_chain = [](const std::vector<NodeId>& chain, NodeId id) {
+        return std::find(chain.begin(), chain.end(), id) != chain.end();
+    };
+
     if (target == state.m_hover_node) {
         // A rebuild recreates the nodes behind the same ids, so the cached
         // target can be a fresh node with its hover state cleared. Re-apply the
-        // blend without firing enter/leave callbacks.
-        if (target != kInvalidNode && target < state.frame.node_count()) {
-            Node& node = state.frame.node(target);
+        // whole chain's blend without firing enter/leave callbacks.
+        for (const NodeId id : chain_of(target)) {
+            Node& node = state.frame.node(id);
             if (!node.hovered) {
                 node.hovered = true;
                 begin_hover_transition(state, node, 1.0f);
@@ -1615,33 +1634,35 @@ void update_hover(AppState& state) {
                      tn ? int(tn->has_hover_style) : 0, tn ? tn->hover_mix : 0.0f);
     }
 
-    std::function<void()> leave;
-    if (previous != kInvalidNode && previous < state.frame.node_count()) {
-        Node& node = state.frame.node(previous);
+    // Diff the ancestor chains: nodes only in the previous chain leave
+    // (deepest first), nodes only in the new chain enter (shallowest first),
+    // and the shared ancestors stay hovered untouched. Callbacks are copied
+    // first because a handler may rebuild the frame.
+    const std::vector<NodeId> prev_chain = chain_of(previous);
+    const std::vector<NodeId> new_chain = chain_of(target);
+
+    std::vector<std::function<void()>> leaves;
+    for (const NodeId id : prev_chain) {
+        if (in_chain(new_chain, id)) continue;
+        Node& node = state.frame.node(id);
         node.hovered = false;
         begin_hover_transition(state, node, 0.0f);
-        state.m_hover_leave_node = previous;
-        leave = node.on_hover_leave;
+        if (id == previous) state.m_hover_leave_node = previous;
+        if (node.on_hover_leave) leaves.push_back(node.on_hover_leave);
     }
 
-    std::function<void()> enter;
-    if (target != kInvalidNode) {
-        Node& node = state.frame.node(target);
+    std::vector<std::function<void()>> enters;
+    for (auto it = new_chain.rbegin(); it != new_chain.rend(); ++it) {
+        if (in_chain(prev_chain, *it)) continue;
+        Node& node = state.frame.node(*it);
         node.hovered = true;
         begin_hover_transition(state, node, 1.0f);
-        if (std::getenv("BAMBOO_CLICK_TRACE")) {
-            std::fprintf(stderr,
-                         "[hover] enter id=%u mix=%.2f hovbg=(%d,%d,%d,%d) basebg=(%d,%d,%d,%d)\n",
-                         target, node.hover_mix, node.hover_style.bg.r, node.hover_style.bg.g,
-                         node.hover_style.bg.b, node.hover_style.bg.a, node.style.bg.r,
-                         node.style.bg.g, node.style.bg.b, node.style.bg.a);
-        }
-        enter = node.on_hover_enter;
+        if (node.on_hover_enter) enters.push_back(node.on_hover_enter);
     }
 
     state.m_needs_render = true;
-    if (leave) leave();
-    if (enter) enter();
+    for (auto& cb : leaves) cb();
+    for (auto& cb : enters) cb();
 }
 
 void run_scheduled(AppState& state) {
@@ -2506,34 +2527,31 @@ int App::run(const WindowOptions& options, const Theme& theme,
                 if (started) started();
             } else if (const NodeId text =
                            input::text_at(st->frame, st->m_mouse_x, st->m_mouse_y);
-                       text != kInvalidNode && st->frame.node(text).editable) {
-                // An editable field on top owns the press even when a
-                // hoverable/clickable surface paints beneath it (a search box
-                // floating over cards): focus it here, and keep the release
-                // from dispatching a click to whatever is behind the field.
+                       text != kInvalidNode) {
+                // Selectable text owns the press ahead of any hoverable
+                // ancestor: text_at only matches when the deepest hit is a
+                // selectable text node, so a hoverable row/card around a
+                // paragraph must not swallow the anchor that starts a
+                // selection (chrome labels opt out with selectable=false,
+                // and interactive descendants covering the point make
+                // text_at miss instead). Editable fields also take focus
+                // and keep the release from clicking whatever is behind.
                 const uint32_t offset =
                     caret_from_point(st->frame, text, st->m_mouse_x, st->m_mouse_y);
                 selection = TextSelection{text, offset, text, offset, false};
-                st->m_press_editable = text;
-                focus_editable(*st, text, st->m_mouse_x, st->m_mouse_y);
+                if (st->frame.node(text).editable) {
+                    st->m_press_editable = text;
+                    focus_editable(*st, text, st->m_mouse_x, st->m_mouse_y);
+                } else {
+                    st->m_focused_edit.clear();
+                    st->m_focused_node = kInvalidNode;
+                }
             } else if (input::hover_at(st->frame, st->m_mouse_x,
                                         st->m_mouse_y) != kInvalidNode) {
                 // Interactive surfaces (buttons) own clicks, not text selection.
                 clear_selection(st->frame);
                 st->m_focused_edit.clear();
                 st->m_focused_node = kInvalidNode;
-            } else if (const NodeId text =
-                           input::text_at(st->frame, st->m_mouse_x, st->m_mouse_y);
-                       text != kInvalidNode) {
-                const uint32_t offset =
-                    caret_from_point(st->frame, text, st->m_mouse_x, st->m_mouse_y);
-                selection = TextSelection{text, offset, text, offset, false};
-                if (st->frame.node(text).editable) {
-                    focus_editable(*st, text, st->m_mouse_x, st->m_mouse_y);
-                } else {
-                    st->m_focused_edit.clear();
-                    st->m_focused_node = kInvalidNode;
-                }
             } else {
                 clear_selection(st->frame);
                 st->m_focused_edit.clear();
