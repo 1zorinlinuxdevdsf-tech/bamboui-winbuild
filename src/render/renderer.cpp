@@ -19,6 +19,9 @@
 #if defined(__GLIBC__)
 #include <malloc.h>
 #endif
+#if defined(__linux__)
+#include <sys/mman.h>
+#endif
 #include <unordered_map>
 
 namespace bamboo::render {
@@ -1619,6 +1622,34 @@ void Renderer::trim_memory() {
     m_prev_arena.clear();
     m_prev_global_hash = 0;
     m_image_cache.collect_garbage(0);
+    m_atlas.release();
+    m_icon_atlas.release();
+    m_icon_atlas_ready = false;
+#if defined(__linux__)
+    // Release resident pages of driver/library mappings whose work is done
+    // until next use (shader compiles, next frame after restore). These are
+    // file-backed clean pages: the kernel faults them back from disk on
+    // demand, so visuals are unaffected and idle PSS drops immediately.
+    if (FILE* maps = std::fopen("/proc/self/maps", "r")) {
+        char line[1024];
+        while (std::fgets(line, sizeof(line), maps)) {
+            unsigned long lo = 0, hi = 0;
+            char perms[8] = {};
+            if (std::sscanf(line, "%lx-%lx %7s", &lo, &hi, perms) != 3) continue;
+            if (perms[1] == 'w') continue;
+            if (!std::strstr(line, "libLLVM") && !std::strstr(line, "libvulkan") &&
+                !std::strstr(line, "libnvidia") && !std::strstr(line, "libbamboo.so"))
+                continue;
+#ifdef MADV_PAGEOUT
+            // PAGEOUT (not DONTNEED): clean file-backed pages are dropped and
+            // re-faulted from the file on next access. DONTNEED would hand
+            // back zero pages for private mappings, corrupting code/data.
+            madvise(reinterpret_cast<void*>(lo), hi - lo, MADV_PAGEOUT);
+#endif
+        }
+        std::fclose(maps);
+    }
+#endif
 #if defined(__GLIBC__)
     malloc_trim(0);
 #endif

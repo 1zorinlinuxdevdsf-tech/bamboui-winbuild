@@ -118,20 +118,40 @@ add_custom_target(bamboo_spirv_header DEPENDS "${BAMBOO_SPIRV_HEADER}")
 
 # Bake the glyph atlas at build time so the first frame never rasterizes
 # hundreds of glyphs with FreeType. The runtime loads the binary and the
-# generated metadata header.
+# generated metadata header. OFF by default: the baked atlas is ~16MB of
+# .rodata memcpy-ed into the CPU mirror at every startup; with it off,
+# glyphs rasterize on demand (the path every non-baked glyph takes) and
+# the mirror itself is lazily paged (see glyph_atlas.hpp). Opt back in
+# for platforms where first-frame rasterization jank matters more.
+option(BAMBOO_BAKE_GLYPHS "Embed a pre-baked glyph atlas in libbamboo.so" OFF)
 set(BAMBOO_BAKED_GLYPHS "${BAMBOO_GENERATED_DIR}/glyph_atlas.bin")
 set(BAMBOO_BAKED_GLYPHS_HDR "${BAMBOO_GENERATED_DIR}/bamboo_baked_glyphs.hpp")
-add_executable(bamboo_bake_glyph_atlas tools/bake_glyph_atlas.cpp)
-target_link_libraries(bamboo_bake_glyph_atlas PRIVATE PkgConfig::FREETYPE2)
-add_custom_command(
-    OUTPUT "${BAMBOO_BAKED_GLYPHS}" "${BAMBOO_BAKED_GLYPHS_HDR}"
-    COMMAND "$<TARGET_FILE:bamboo_bake_glyph_atlas>"
-            "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/Inter-Regular.ttf"
-            "${BAMBOO_BAKED_GLYPHS}" "${BAMBOO_BAKED_GLYPHS_HDR}"
-    DEPENDS bamboo_bake_glyph_atlas "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/Inter-Regular.ttf"
-    COMMENT "Baking glyph atlas"
-    VERBATIM)
-add_custom_target(bamboo_baked_glyphs DEPENDS "${BAMBOO_BAKED_GLYPHS}" "${BAMBOO_BAKED_GLYPHS_HDR}")
+if(BAMBOO_BAKE_GLYPHS)
+    add_executable(bamboo_bake_glyph_atlas tools/bake_glyph_atlas.cpp)
+    target_link_libraries(bamboo_bake_glyph_atlas PRIVATE PkgConfig::FREETYPE2)
+    add_custom_command(
+        OUTPUT "${BAMBOO_BAKED_GLYPHS}" "${BAMBOO_BAKED_GLYPHS_HDR}"
+        COMMAND "$<TARGET_FILE:bamboo_bake_glyph_atlas>"
+                "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/Inter-Regular.ttf"
+                "${BAMBOO_BAKED_GLYPHS}" "${BAMBOO_BAKED_GLYPHS_HDR}"
+        DEPENDS bamboo_bake_glyph_atlas "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/Inter-Regular.ttf"
+        COMMENT "Baking glyph atlas"
+        VERBATIM)
+    add_custom_target(bamboo_baked_glyphs DEPENDS "${BAMBOO_BAKED_GLYPHS}" "${BAMBOO_BAKED_GLYPHS_HDR}")
+else()
+    file(WRITE "${BAMBOO_BAKED_GLYPHS_HDR}" [=[
+#pragma once
+#include <cstdint>
+namespace bamboo::render {
+inline constexpr int kBakedAtlasSize = 2048;
+inline constexpr const char* kBakedAtlasPath = "";
+struct BakedGlyph { uint32_t glyph, size_q; uint16_t weight; uint8_t italic; float u0,v0,u1,v1,w,h,bx,by; };
+inline constexpr BakedGlyph kBakedGlyphs[] = {};
+inline constexpr int kBakedPackX = 1, kBakedPackY = 1, kBakedPackRowH = 0;
+} // namespace bamboo::render
+]=])
+    add_custom_target(bamboo_baked_glyphs)
+endif()
 
 # Embed the baked atlas and the default font into libbamboo.so, so copying the
 # .so to any directory is enough: there are no data files to find at runtime.
@@ -140,6 +160,21 @@ add_custom_target(bamboo_baked_glyphs DEPENDS "${BAMBOO_BAKED_GLYPHS}" "${BAMBOO
 enable_language(ASM)
 set(BAMBOO_EMBEDDED_SOURCES "")
 foreach(_blob IN ITEMS atlas font mono lilex lilex_bold lilex_italic lilex_bold_italic)
+    set(_asm "${BAMBOO_GENERATED_DIR}/bamboo_${_blob}_blob.s")
+    if(_blob STREQUAL "atlas" AND NOT BAMBOO_BAKE_GLYPHS)
+        # Empty blob: symbols resolve with size 0, so GlyphAtlas::init skips
+        # the baked load and rasterizes on demand instead.
+        file(WRITE "${_asm}"
+"    .section .rodata
+    .balign 64
+    .global bamboo_atlas_start
+    .global bamboo_atlas_end
+bamboo_atlas_start:
+bamboo_atlas_end:
+")
+        list(APPEND BAMBOO_EMBEDDED_SOURCES "${_asm}")
+        continue()
+    endif()
     if(_blob STREQUAL "atlas")
         set(_input "${BAMBOO_BAKED_GLYPHS}")
     elseif(_blob STREQUAL "mono")
@@ -256,6 +291,24 @@ if(Python3_Interpreter_FOUND)
         COMMENT "Benchmarking startup, CPU, RAM and GPU")
 endif()
 set_target_properties(bamboo PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# Drop unused functions/data at link time and (opt-in) LTO: the shipped
+# .so carries every component, and dead sections only cost resident pages.
+option(BAMBOO_GC_SECTIONS "Link libbamboo with --gc-sections" ON)
+if(BAMBOO_GC_SECTIONS)
+    target_compile_options(bamboo PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(bamboo PRIVATE -Wl,--gc-sections)
+endif()
+option(BAMBOO_LTO "Build libbamboo with link-time optimization" OFF)
+if(BAMBOO_LTO)
+    include(CheckIPOSupported)
+    check_ipo_supported(RESULT _bamboo_lto_ok OUTPUT _bamboo_lto_log)
+    if(_bamboo_lto_ok)
+        set_target_properties(bamboo PROPERTIES INTERPROCEDURAL_OPTIMIZATION ON)
+    else()
+        message(WARNING "BAMBOO_LTO requested but IPO not supported: ${_bamboo_lto_log}")
+    endif()
+endif()
 
 target_include_directories(bamboo
     PUBLIC

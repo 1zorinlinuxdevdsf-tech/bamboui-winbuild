@@ -59,7 +59,7 @@ bool GlyphAtlas::init(wgpu::Device device, wgpu::Queue queue, int size) {
     sampler_desc.mipmapFilter = wgpu::MipmapFilterMode::Nearest;
     m_sampler = device.CreateSampler(&sampler_desc);
 
-    m_mirror.assign(size_t(m_size) * size_t(m_size) * 4u, 0);
+    if (!m_mirror.assign(size_t(m_size) * size_t(m_size) * 4u)) return false;
     m_dirty = false;
     m_cache.reserve(1024);
 
@@ -153,7 +153,9 @@ bool GlyphAtlas::store(Entry& entry, int width, int height, const uint8_t* pixel
 const GlyphAtlas::Entry* GlyphAtlas::ensure(txt::FontId font, uint32_t glyph, float px,
                                             float scale, FontWeight weight, bool italic,
                                             float subpixel_x) {
-    if (!m_texture) return nullptr;
+    if (!m_texture) {
+        if (!init(m_device, m_queue, m_size > 0 ? m_size : 2048)) return nullptr;
+    }
     if (scale <= 0.0f) scale = 1.0f;
 
     // 4 horizontal subpixel variants, matching GPUI's SUBPIXEL_VARIANTS_X.
@@ -220,6 +222,19 @@ const GlyphAtlas::Entry* GlyphAtlas::ensure(txt::FontId font, uint32_t glyph, fl
 }
 
 
+void GlyphAtlas::release() {
+    m_cache.clear();
+    m_texture = wgpu::Texture();
+    m_view = wgpu::TextureView();
+    m_sampler = wgpu::Sampler();
+    m_mirror.reset();
+    m_dirty = false;
+    m_pending_clear = false;
+    m_x = kPadding;
+    m_y = kPadding;
+    m_row_h = 0;
+}
+
 void GlyphAtlas::begin_frame() {
     if (!m_pending_clear) return;
     m_pending_clear = false;
@@ -227,7 +242,7 @@ void GlyphAtlas::begin_frame() {
     m_x = kPadding;
     m_y = kPadding;
     m_row_h = 0;
-    std::fill(m_mirror.begin(), m_mirror.end(), uint8_t(0));
+    m_mirror.rezero();
     m_dirty = true;
     m_dirty_x0 = 0;
     m_dirty_y0 = 0;

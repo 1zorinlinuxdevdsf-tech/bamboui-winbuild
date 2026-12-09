@@ -151,6 +151,15 @@ El costo por frame no debe escalar con el tamaño de la ventana:
   mostrar de nuevo. Medido en scrakk-studio-n (1280×800): PSS
   631 MB → 163 MB visible / 149 MB minimizada (clang fuera −55 MB,
   fuentes lazy el resto).
+- **Sin atlas horneado incbin** (`BAMBOO_BAKE_GLYPHS` OFF por defecto):
+  el blob de ~16 MB ya no va en el `.so`; los glifos rasterizan bajo
+  demanda y el mirror del atlas es un `MirrorBuffer` mmap perezoso
+  (solo residen las filas escritas) en glifos e iconos. Dawn compartido
+  y pipeline-cache quedan bloqueados: el vendor es solo `.a` y sus
+  headers no traen la API; lo que sí se libera en trim son texturas,
+  atlas completos (con sus cachés, recreación perezosa) y, con
+  `MADV_PAGEOUT`, las páginas file-backed frías de driver/libbamboo
+  (nunca `MADV_DONTNEED` en mappings privados: devuelve ceros).
 
 ## Límites
 

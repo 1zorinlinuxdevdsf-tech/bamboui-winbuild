@@ -4,8 +4,12 @@
 #include <cstdint>
 #include <unordered_map>
 #include <vector>
+#if defined(__linux__)
+#include <sys/mman.h>
+#endif
 
 #include "../text/text_internal.hpp"
+#include "mirror_buffer.hpp"
 
 namespace bamboo::render {
 
@@ -37,6 +41,10 @@ public:
     // Runs before paint each frame: applies a deferred atlas clear queued
     // when the atlas filled mid-frame. Clearing during paint would corrupt
     // UVs already emitted into this frame's instance buffers.
+    // Drops the texture, mirror and cache (memory trim on hide/iconify).
+    // ensure() recreates everything lazily on next use.
+    void release();
+
     void begin_frame();
 
 
@@ -95,7 +103,7 @@ private:
     int m_row_h = 0;
     // CPU mirror of the atlas. New glyphs are written here during paint, then
     // the dirty rectangle is uploaded once per frame instead of once per glyph.
-    std::vector<uint8_t> m_mirror;
+    MirrorBuffer m_mirror;
     int m_dirty_x0 = 0, m_dirty_y0 = 0, m_dirty_x1 = 0, m_dirty_y1 = 0;
     bool m_dirty = false;
     std::vector<uint8_t> m_staging;

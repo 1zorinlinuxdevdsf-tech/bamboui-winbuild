@@ -7,6 +7,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "mirror_buffer.hpp"
+
 namespace bamboo::render {
 
 // RGBA atlas for SVG icons. Icons keep their original colors; an optional tint
@@ -28,6 +30,10 @@ public:
 
     // One batched upload for all icons discovered during a frame.
     void flush();
+
+    // Drops the texture, mirror and cache (memory trim on hide/iconify).
+    // ensure() recreates everything lazily on next use.
+    void release();
 
     [[nodiscard]] wgpu::TextureView view() const { return m_view; }
     [[nodiscard]] wgpu::Sampler sampler() const { return m_sampler; }
@@ -65,7 +71,7 @@ private:
     int m_y = 1;
     int m_row_h = 0;
     // CPU mirror + dirty rectangle for batched uploads.
-    std::vector<uint8_t> m_mirror;
+    MirrorBuffer m_mirror;
     int m_dirty_x0 = 0, m_dirty_y0 = 0, m_dirty_x1 = 0, m_dirty_y1 = 0;
     bool m_dirty = false;
     std::vector<uint8_t> m_staging;

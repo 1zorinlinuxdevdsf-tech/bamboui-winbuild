@@ -83,7 +83,7 @@ bool IconAtlas::init(wgpu::Device device, wgpu::Queue queue, int size) {
     sampler_desc.mipmapFilter = wgpu::MipmapFilterMode::Nearest;
     m_sampler = device.CreateSampler(&sampler_desc);
 
-    m_mirror.assign(size_t(m_size) * size_t(m_size) * 4u, 0);
+    if (!m_mirror.assign(size_t(m_size) * size_t(m_size) * 4u)) return false;
     m_dirty = false;
     m_cache.reserve(256);
     return bool(m_sampler);
@@ -139,6 +139,16 @@ bool IconAtlas::store(Entry& entry, int width, int height, const uint8_t* rgba, 
     return true;
 }
 
+void IconAtlas::release() {
+    m_cache.clear();
+    m_texture = wgpu::Texture();
+    m_view = wgpu::TextureView();
+    m_sampler = wgpu::Sampler();
+    m_mirror.reset();
+    m_dirty = false;
+    reset_packer();
+}
+
 void IconAtlas::reset_packer() {
     m_x = kPadding;
     m_y = kPadding;
@@ -147,7 +157,10 @@ void IconAtlas::reset_packer() {
 
 const IconAtlas::Entry* IconAtlas::ensure(std::string_view svg, float width, float height,
                                           float scale, uint64_t hash_a, uint64_t hash_b) {
-    if (!m_texture || svg.empty()) return nullptr;
+    if (svg.empty()) return nullptr;
+    if (!m_texture) {
+        if (!init(m_device, m_queue, m_size > 0 ? m_size : 2048)) return nullptr;
+    }
     if (scale <= 0.0f) scale = 1.0f;
 
     const int target_w = std::max(1, int(std::lround(std::max(1.0f, width) * scale)));
