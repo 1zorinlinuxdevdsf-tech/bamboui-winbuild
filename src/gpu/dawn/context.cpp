@@ -4,12 +4,21 @@
 #include <bamboo/core/log.hpp>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <string>
 #include <string_view>
+#include <vector>
 
 #include <GLFW/glfw3.h>
 
 #if defined(__linux__)
 #include <dlfcn.h>
+#include <unistd.h>
 #elif defined(_WIN32)
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
@@ -18,6 +27,110 @@
 namespace bamboo::gpu {
 
 namespace {
+
+// Dawn pipeline cache: per-pipeline compiled-program blobs keyed by Dawn
+// itself, browsed through load/store callbacks on the device descriptor.
+// Persisting them on disk makes warm launches skip the driver shader
+// compilers (the untouched libLLVM/libgpucomp pages are the single biggest
+// idle-RAM item a WebGPU app carries). One file per entry, named by a
+// 128-bit hash of the key, written atomically (tmp + rename).
+struct PipelineCacheState {
+    std::mutex mutex;
+    std::string dir;
+};
+
+PipelineCacheState& pipeline_cache_state() {
+    static PipelineCacheState state;
+    return state;
+}
+
+std::string pipeline_cache_entry_path(const std::string& dir, const uint8_t* key,
+                                      size_t key_size) {
+    uint64_t h1 = 0xcbf29ce484222325ull;
+    uint64_t h2 = 0x84222325cbf29ce4ull;
+    for (size_t i = 0; i < key_size; ++i) {
+        h1 ^= key[i];
+        h1 *= 0x100000001b3ull;
+        h2 ^= key[i];
+        h2 *= 0x100000001b3ull;
+    }
+    char name[48];
+    std::snprintf(name, sizeof(name), "%016llx%016llx.bin",
+                  static_cast<unsigned long long>(h1),
+                  static_cast<unsigned long long>(h2));
+    return dir + "/" + name;
+}
+
+size_t dawn_load_cache_data(size_t key_size, const uint8_t* key, size_t value_size,
+                            uint8_t* value, void*, void*) {
+    PipelineCacheState& st = pipeline_cache_state();
+    std::lock_guard<std::mutex> lock(st.mutex);
+    std::ifstream in(pipeline_cache_entry_path(st.dir, key, key_size), std::ios::binary);
+    if (!in) return 0;
+    std::vector<uint8_t> data((std::istreambuf_iterator<char>(in)),
+                              std::istreambuf_iterator<char>());
+    const size_t n = std::min(data.size(), value_size);
+    if (n) std::memcpy(value, data.data(), n);
+    // Full stored size: Dawn retries with a suitably sized buffer when the
+    // copy was truncated, and treats 0 as a miss.
+    return data.size();
+}
+
+void dawn_store_cache_data(size_t key_size, const uint8_t* key, size_t value_size,
+                           const uint8_t* value, void*, void*) {
+    PipelineCacheState& st = pipeline_cache_state();
+    std::lock_guard<std::mutex> lock(st.mutex);
+    const std::string path = pipeline_cache_entry_path(st.dir, key, key_size);
+    std::string tmp = path + ".tmp";
+#if defined(__linux__)
+    tmp += std::to_string(static_cast<long long>(::getpid()));
+#endif
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!out) return;
+        out.write(reinterpret_cast<const char*>(value), std::streamsize(value_size));
+        if (!out) return;
+    }
+    std::error_code ec;
+    std::filesystem::rename(tmp, path, ec);
+}
+
+bool setup_pipeline_cache(WGPUDawnCacheDeviceDescriptor& desc, std::string& isolation_key) {
+    if (const char* off = std::getenv("BAMBOO_PIPELINE_CACHE")) {
+        if (std::string_view(off) == "0") return false;
+    }
+    PipelineCacheState& st = pipeline_cache_state();
+    std::lock_guard<std::mutex> lock(st.mutex);
+    if (st.dir.empty()) {
+        std::string dir;
+        if (const char* custom = std::getenv("BAMBOO_PIPELINE_CACHE_DIR")) {
+            dir = custom;
+        } else if (const char* xdg = std::getenv("XDG_CACHE_HOME"); xdg && *xdg) {
+            dir = std::string(xdg) + "/bamboo/dawn-cache";
+        } else if (const char* home = std::getenv("HOME"); home && *home) {
+            dir = std::string(home) + "/.cache/bamboo/dawn-cache";
+        }
+        if (dir.empty()) return false;
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        if (ec) return false;
+        st.dir = std::move(dir);
+        BAMBOO_INFO("WebGPU: pipeline cache at %s", st.dir.c_str());
+    }
+    isolation_key = "bambooui";
+    // The C++ callback helpers have no converters for these raw KV
+    // signatures, so fill the C descriptor directly (its first member is
+    // the chain header, which is all nextInChain needs).
+    WGPUDawnCacheDeviceDescriptor c_desc{};
+    c_desc.chain.sType = WGPUSType_DawnCacheDeviceDescriptor;
+    c_desc.isolationKey = WGPUStringView{isolation_key.data(), isolation_key.size()};
+    c_desc.dawnLoadCacheDataCallbackInfo.callback =
+        reinterpret_cast<WGPUDawnLoadCacheDataCallback>(&dawn_load_cache_data);
+    c_desc.dawnStoreCacheDataCallbackInfo.callback =
+        reinterpret_cast<WGPUDawnStoreCacheDataCallback>(&dawn_store_cache_data);
+    desc = c_desc;
+    return true;
+}
 
 bool request_adapter(wgpu::Instance& instance, wgpu::Adapter& out) {
     wgpu::RequestAdapterOptions options{};
@@ -68,6 +181,12 @@ bool Context::init_device(bool vsync_) {
     {
         wgpu::DeviceDescriptor descriptor{};
         descriptor.label = "BamboUI device";
+        WGPUDawnCacheDeviceDescriptor cache_desc{};
+        std::string cache_isolation_key;
+        if (setup_pipeline_cache(cache_desc, cache_isolation_key)) {
+            descriptor.nextInChain =
+                reinterpret_cast<const wgpu::ChainedStruct*>(&cache_desc);
+        }
         descriptor.SetUncapturedErrorCallback(
             [](const wgpu::Device&, wgpu::ErrorType type, wgpu::StringView message) {
                 std::string_view text = message;
