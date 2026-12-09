@@ -1,0 +1,97 @@
+{
+  "$comment": "Known gaps: features of the web platform with no BamboUI equivalent yet. The porter reports every hit; when a replacement exists it is listed here as `degrade`.",
+  "version": 1,
+  "gaps": [
+    {
+      "feature": "display:grid",
+      "reason": "BamboUI layout is flexbox-only",
+      "plan": "layout emulation pass (F7)"
+    },
+    {
+      "feature": "display:table",
+      "reason": "no table layout",
+      "plan": "layout emulation pass (F7)"
+    },
+    {
+      "feature": "float:left / float:right",
+      "reason": "BamboUI layout is flexbox-only",
+      "degrade": "float siblings become a non-stretching row; right floats are pushed by spacer()"
+    },
+    {
+      "feature": "per-side borders",
+      "reason": "one border per node (width + color)",
+      "degrade": "uniform border when all sides match, otherwise reported"
+    },
+    {
+      "feature": "text-decoration",
+      "reason": "no decoration on a node; links underline through markdown runs",
+      "degrade": "reported; link underlines come from the text runs"
+    },
+    {
+      "feature": "background-image: url()",
+      "reason": "the porter does not download assets",
+      "degrade": "the background color is kept; use <img>/imagecontainer for the image"
+    },
+    {
+      "feature": "position:sticky",
+      "reason": "only relative/absolute exist",
+      "plan": "core feature request"
+    },
+    {
+      "feature": "position:fixed",
+      "reason": "overlay component exists but is not wired yet",
+      "plan": "tags/overlay mapping"
+    },
+    {
+      "feature": "inline text flow",
+      "reason": "one text node = one paragraph; no line-breaking across nodes",
+      "plan": "layout emulation pass (F7)"
+    },
+    {
+      "feature": "list markers (::marker)",
+      "reason": "marker synthesized as a text prefix",
+      "degrade": "\u2022 prefix on <li> inside <ul>"
+    },
+    {
+      "feature": "CSS gradients > 2 stops",
+      "reason": "Gradient carries from/to only",
+      "plan": "multi-stop in renderer"
+    },
+    {
+      "feature": "box-shadow glow / spread",
+      "reason": "ShadowLayer has spread, multi-layer stacks approximate glow",
+      "degrade": "first shadow only in v1"
+    },
+    {
+      "feature": "transform (rotate/skew/3d)",
+      "reason": "paint-only anim_offset/anim_scale, no rotation",
+      "plan": "renderer transform"
+    },
+    {
+      "feature": "transition / @keyframes",
+      "reason": "anim module exists, not wired to CSS yet",
+      "plan": "F5 states+animation"
+    },
+    {
+      "feature": ":focus/:active emission",
+      "reason": ":hover is emitted as hover_style; focus and active are captured but not painted",
+      "plan": "F5 states"
+    },
+    {
+      "feature": "@media queries",
+      "reason": "no breakpoints; size/feature rule bodies are captured but not applied",
+      "degrade": "@media (prefers-color-scheme: dark) is applied to match the dark host theme; plain screen/all rules apply",
+      "plan": "runtime conditions"
+    },
+    {
+      "feature": "JavaScript behaviour",
+      "reason": "out of scope by design: the porter translates UI only",
+      "degrade": "event handlers emitted as TODO stubs"
+    },
+    {
+      "feature": "CSS nesting and :has()",
+      "reason": "selectors are flat; :has() is matched as always true",
+      "plan": "selector engine pass"
+    }
+  ]
+}

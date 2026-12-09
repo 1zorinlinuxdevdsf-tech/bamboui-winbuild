@@ -1,0 +1,15 @@
+{
+  "id": "colorpicker",
+  "name": "Color Picker",
+  "version": "0.1.0",
+  "entry": "colorpicker",
+  "description": "HSV colour picker: saturation/value field, hue strip, hex input and swatches.",
+  "props": {
+    "value": { "type": "string", "default": "#808080" },
+    "width": { "type": "number", "default": 280 },
+    "show_alpha": { "type": "boolean", "default": false },
+    "show_presets": { "type": "boolean", "default": true },
+    "alpha": { "type": "number", "default": 1.0 },
+    "state_key": { "type": "string", "default": "colorpicker" }
+  }
+}

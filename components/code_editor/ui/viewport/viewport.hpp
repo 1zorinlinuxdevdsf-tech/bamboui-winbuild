@@ -1,0 +1,37 @@
+#pragma once
+
+#include <bamboo/components/code_editor/CodeEditorTypes.hpp>
+#include <bamboo/ui/element.hpp>
+
+#include <cstdint>
+#include <string_view>
+#include <utility>
+
+namespace bamboo { class Ui; struct Theme; }
+
+namespace bamboo::code_editor::logic { struct EditorState; }
+
+namespace bamboo::code_editor::ui::viewport {
+
+inline constexpr float kTopPad = 12.0f;
+inline constexpr int kOverscanLines = 24;
+
+struct Geometry {
+    float line_height = 0.0f;
+    float gutter_width = 0.0f;
+    float pad_x = 8.0f;
+};
+
+float line_height_for(float font_size);
+Geometry geometry_for(Ui& ui, const CodeEditorProps& props, logic::EditorState& state);
+
+// Width of the first byte_col bytes of line in the editor font.
+float measure_prefix(std::string_view line, uint32_t byte_col, float font_size,
+                     std::string_view font_family = "");
+
+// Builds the gutter column and the lines column for the current scroll
+// window (virtualized: spacers keep full-document geometry).
+std::pair<Element, Element> build_columns(Ui& ui, const CodeEditorProps& props,
+                                          logic::EditorState& state, const Theme& theme);
+
+} // namespace bamboo::code_editor::ui::viewport

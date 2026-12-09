@@ -1,0 +1,44 @@
+#include <bamboo/components/switch/SwitchLogic.hpp>
+
+#include <algorithm>
+#include <cmath>
+
+namespace bamboo::toggle::logic {
+
+SwitchProps resolve(SwitchProps props) {
+    if (props.width <= 0.0f) props.width = 40.0f;
+    if (props.height <= 0.0f) props.height = 22.0f;
+
+    // Negative radius means "follow the shape": a pill track and a circular
+    // thumb. An explicit value is honored up to the half point.
+    if (props.radius < 0.0f) props.radius = props.height * 0.5f;
+    props.radius = std::clamp(props.radius, 0.0f, props.height * 0.5f);
+
+    if (props.border_width < 0.0f) props.border_width = 0.0f;
+    props.inset = std::clamp(props.inset, 0.0f, props.height * 0.5f);
+
+    if (props.thumb_size <= 0.0f) props.thumb_size = props.height - props.inset * 2.0f;
+    props.thumb_size = std::clamp(props.thumb_size, 1.0f, props.height - props.inset * 2.0f);
+
+    if (props.thumb_radius < 0.0f) props.thumb_radius = props.thumb_size * 0.5f;
+    props.thumb_radius = std::clamp(props.thumb_radius, 0.0f, props.thumb_size * 0.5f);
+
+    if (props.thumb_content_size <= 0.0f) {
+        props.thumb_content_size = std::round(props.thumb_size * 0.6f);
+    }
+    props.thumb_content_size =
+        std::clamp(props.thumb_content_size, 1.0f, props.thumb_size);
+    return props;
+}
+
+float thumb_x(const SwitchProps& props, float t) {
+    const float off = props.inset;
+    const float on = props.width - props.thumb_size - props.inset;
+    return off + (on - off) * std::clamp(t, 0.0f, 1.0f);
+}
+
+float thumb_x(const SwitchProps& props) { return thumb_x(props, props.checked ? 1.0f : 0.0f); }
+
+float thumb_y(const SwitchProps& props) { return (props.height - props.thumb_size) * 0.5f; }
+
+} // namespace bamboo::toggle::logic

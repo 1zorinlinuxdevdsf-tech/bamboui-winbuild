@@ -1,0 +1,114 @@
+# BamboUI
+
+A native C++20 UI library with a fluent, Tailwind-flavoured API and a 100% GPU
+renderer on **WebGPU**. Inspired by GPUI's ergonomics, built without Rust.
+
+```cpp
+Element view(Ui& ui) {
+    return ui.components()
+        .create("base", ui, Props{}.set("padding", 32.0).set("gap", 12.0))
+        .child(ui.components().create("text", ui,
+                   Props{}.set("value", "Hello, **BamboUI**").set("size", 24.0)))
+        .child(ui.components().create("text", ui,
+                   Props{}.set("value", "Native C++ · WebGPU · zero Rust")));
+}
+```
+
+## Why
+
+- **Fluent value semantics.** `div()`, `col()`, `text()` return handles that
+  write straight into a per-frame arena. No virtual DOM, no macros, no markup.
+- **One renderer, every platform.** Dawn (WebGPU) targets Vulkan, D3D12, Metal
+  and `emdawnwebgpu` for the browser. The same WGSL shaders ship everywhere.
+- **Components are folders, not core code.** A component is
+  `components/<id>/` with `data/component.json` (identity, version, props schema
+  and defaults) plus `api/`, `syntax/`, `logic/` and `ui/`. CMake discovers
+  every folder, embeds its manifest and pairs it with one C entry point; the
+  generic `ComponentRegistry` applies defaults and distributes props. Adding a
+  component touches no core file, no switch, no factory list.
+
+## Status
+
+P0 — skeleton + renderer + text.
+
+| Layer | State |
+| --- | --- |
+| Window (GLFW) | Linux X11 / Wayland |
+| GPU context (Dawn) | Linux (Vulkan), surface from X11/Wayland |
+| Rounded rects | instanced SDF: fill, border, per-corner radius, shadow, AA |
+| Text | FreeType + HarfBuzz, inline markdown, instanced glyph quads, R8 atlas |
+| Layout | flexbox subset: row/column, grow, gap, padding, margin, align, justify, absolute |
+| Reactivity | `Signal<T>` + dirty hook, event-driven repaint |
+| Components | folder discovery + `data/component.json`; `base` (window surface) and `text` |
+
+Known gaps: `clip()` is parsed but not enforced, draw order is rects-then-glyphs
+per frame, no MSAA (analytic AA only), no retained diffing yet.
+
+## Build
+
+Requirements: CMake ≥ 3.22, Ninja, a C++20 compiler, GLFW 3, HarfBuzz,
+FreeType, and Dawn (downloaded automatically on first configure).
+
+```bash
+cmake -S . -B build -G Ninja
+cmake --build build
+./build/bamboo_text_example
+```
+
+Dawn is resolved in this order (`BAMBOO_DAWN_MODE`):
+
+- `local` (default) — `third_party/dawn`
+- `download` — fetch the pinned prebuilt release
+- `system` — `find_package(Dawn)`
+
+## Embedding in a foreign window
+
+`libbamboo.so` can now be used as a UI subsystem inside another application's
+window. Build it with `-DBAMBOO_SHARED=ON` and use the hosted API:
+
+```cpp
+#include <bamboo/core/embedded.hpp>
+
+auto ui = bamboo::Embedded::overlay(options, bamboo::Theme::dark(),
+    [](bamboo::Ui& ui) { return view(ui); });  // no App::run(), no glfwInit
+
+while (host_running) {
+    ui->tick();        // pump events, rebuild if dirty, present one frame
+    host_render_3d();
+}
+```
+
+- **`Embedded::offscreen(theme, build)` is the real embedding path**: no window
+  and no surface. Dawn renders into an offscreen texture and `render(w, h)`
+  returns premultiplied RGBA that the host composites inside **its own window**
+  with its own API (OpenGL, Vulkan, DirectX...). This is what the engine uses.
+  It also works headless — no X11 presentation / DRI3 needed.
+- `Embedded::overlay(...)` creates a floating transparent window on top of a
+  foreign window. Convenient, but it is a separate window.
+- `Embedded::attach(window, ...)` reuses a host window dedicated to BamboUI.
+- `set_pointer`, `set_mouse_down`, `set_wheel` forward input from the host
+  window into the offscreen UI. GLFW ownership stays with the host.
+
+A pure C ABI is available in `<bamboo/embedded_c.h>`:
+`bamboo_embedded_create/render/pointer/mouse/destroy`, so any native app can
+use `libbamboo.so` without C++ or GLFW.
+
+`App::run()` is unchanged for standalone apps.
+
+## Layout of the tree
+
+```
+include/bamboo/component/        core component layer: manifest · props · registry · entry
+include/bamboo/components/<id>/  public headers of one component
+src/                             core runtime (frame, layout, text, render, gpu, input)
+components/<id>/                 data · api · syntax · logic · ui
+shaders/                         WGSL, compiled into a header at configure time
+examples/                        host windows that consume components
+```
+
+See the [official documentation](docs/README.md) — start with [Creating a component](docs/components/creating-a-component.md) for the folder and manifest contract, and the [component index](docs/components/README.md) for every component and its props.
+
+## License
+
+BamboUI is MIT-licensed. Bundled Inter is licensed under the SIL Open Font
+License 1.1 (`assets/fonts/Inter-LICENSE.txt`). Dawn is BSD-3-Clause.

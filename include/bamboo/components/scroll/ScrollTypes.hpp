@@ -1,0 +1,40 @@
+#pragma once
+#include <bamboo/ui/color.hpp>
+#include <bamboo/ui/scroll.hpp>
+#include <string>
+
+namespace bamboo::scroll {
+
+// High-level options exposed by the scroll component and reused by base and
+// containers. The registry accepts the same names without the `scroll.` prefix.
+struct ScrollProps {
+    bool enabled = true;
+    ScrollbarMode mode = ScrollbarMode::Auto;
+    ScrollbarSide side = ScrollbarSide::Right;
+    // Vertical by default. Horizontal adds a bar at the bottom, so wide content
+    // inside a fixed-width panel stays reachable instead of being clipped.
+    ScrollAxis axis = ScrollAxis::Vertical;
+
+    float width = 4.0f;
+    float hover_width = 8.0f;
+    float inset = 2.0f;
+    float radius = -1.0f; // negative = capsule
+    float min_thumb = 20.0f;
+    bool reserve_space = true;
+    bool auto_bottom = false; // logs: follow the newest line
+
+    Color thumb_color = colors::transparent;
+    Color track_color = colors::transparent;
+
+    // Stable identity for the viewport offset. Empty uses a structural path.
+    std::string key{};
+
+    // Optional viewport sizing for the standalone scroll component. Base and
+    // containers leave these at zero and keep their own layout dimensions.
+    float viewport_width = 0.0f;
+    float viewport_height = 0.0f;
+    float padding = 0.0f;
+    float gap = 0.0f;
+};
+
+} // namespace bamboo::scroll

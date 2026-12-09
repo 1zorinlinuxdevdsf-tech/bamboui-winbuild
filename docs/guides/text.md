@@ -1,0 +1,102 @@
+---
+title: "Texto"
+group: guides
+order: 30
+summary: "Dos caminos con nombres parecidos: el nodo primitivo text() y el componente text. Markdown inline, wrap/ellipsis/line_clamp, pesos, medición y runs."
+---
+
+# Texto
+
+Hay dos cosas llamadas «texto» y confundirlas es el error número uno del recién llegado. Merece la pena separarlas con calma:
+
+| | Primitiva `text(s)` | Componente `"text"` |
+| --- | --- | --- |
+| Qué es | Un nodo Text pelado en el frame | Un componente con manifiesto, defaults y markdown |
+| Cómo se crea | `text("Hola")` | `ui.components().create("text", ui, Props…)` |
+| Estilo | El que encadenes a mano (`text_size`, `text_color`) | Props tipadas por manifiesto + encadenado posterior |
+| Markdown | No: una sola pasada plana, salvo que pongas runs con `text_runs()` | Sí, por defecto (ver abajo) |
+
+En la práctica mezclarás ambas: el subtítulo del ejemplo de texto es un componente con markdown; un label dentro de un botón construido a mano es la primitiva. El componente apoya además su tipo en `txt::TextProps` (`include/bamboo/components/text/TextTypes.hpp`).
+
+## El componente text, en uso
+
+```cpp
+Element title = ui.components().create(
+    "text", ui,
+    Props{}.set("value", "**BamboUI**").set("size", 38.0).set("align", "center"));
+title.text_color(ui.theme().fg);
+
+Element sub = ui.components().create(
+    "text", ui,
+    Props{}.set("value", "**negrita**, *cursiva*")
+            .set("align", "center").set("line_height", 1.6));
+```
+
+Props del manifiesto (la tabla completa y exacta está en la página del componente): `value`, `size` (15), `weight` (regular), `line_height` (1.35), `letter_spacing`, `align` (start/center/end), `wrap`, `line_clamp`, `markdown` (true) y `selectable` (true).
+
+## Markdown inline
+
+Con `markdown: true` (default), `value` se parsea con `txt::markdown::parse` (`include/bamboo/components/text/TextMarkdown.hpp`). Lo soportado, tal cual lo declara la cabecera:
+
+- strong con dobles asteriscos, emphasis con asterisco simple y ambos con triple
+- tachado y código: ~~así~~ y `codigo`
+- enlaces con destino entre paréntesis, imágenes con signo de exclamación, enlaces de referencia, autolinks entre llaves angulares y URLs desnudas
+- escapes con barra invertida, entidades HTML y saltos duros
+
+Los tramos de enlace son clicables y abren su href por la vía del sistema. Con `markdown: false` el string se pinta literal, útil para rutas, código o texto de usuario que no debe interpretarse.
+
+Es markdown inline a propósito: un nodo de texto es un párrafo. Los bloques (títulos, listas, fences) son nodos separados, como hace el ejemplo al componer subtítulos con saltos de línea explícitos.
+
+## Wrap, ellipsis y line_clamp
+
+Tres comportamientos, y el default es el único que refluye:
+
+```cpp
+Props{}.set("value", texto_largo)
+Props{}.set("value", texto_largo).set("wrap", "ellipsis")
+Props{}.set("value", texto_largo).set("line_clamp", 2)
+Props{}.set("value", "/home/julia/fichero").set("markdown", false)
+```
+
+Detalle verificado en el código del componente (`components/text/ui/ui.cpp`): los strings de `wrap` que entiende son `"nowrap"` y `"none"` (sin envolver), `"ellipsis"` y cualquier otro como wrap. El modo balance existe en el core (`TextWrap::Balance`) y se alcanza desde `Element` (`.text_wrap(TextWrap::Balance)`), no desde el prop string del componente. Los pesos string son `regular`, `medium`, `semibold` y `bold` (otro valor cae a regular).
+
+Sobre un `Element` a mano, el atajo para el caso más común es `ellipsis()`: una línea y corte, en una llamada.
+
+## Medir antes de colocar
+
+`txt::api::measure` (`include/bamboo/components/text/TextApi.hpp`) mide un run con la fuente por defecto de la UI, con o sin ancho de wrap:
+
+```cpp
+auto m = txt::api::measure("Hola", 15.0f);
+auto w = txt::api::measure(texto, 15.0f, 240.0f);
+txt::api::set_default_font("/ruta/fuente.ttf");
+txt::api::set_text_scale(1.25f);
+```
+
+## Fuentes del sistema: coste de `scan_system_fonts`
+
+`txt::api::scan_system_fonts()` (en `include/bamboo/components/text/TextApi.hpp`)
+recorre recursivamente `~/.local/share/fonts`, `~/.fonts`, `/usr/share/fonts`
+y `/usr/local/share/fonts`, y **carga cada** `.ttf/.otf/.ttc/.woff/.woff2` que
+encuentra, de forma síncrona en el hilo que llama. En máquinas con muchas
+fuentes eso tarda segundos: es un coste de arranque real si lo llamas desde
+`main`. No lo llama nadie por ti (encuéntralo solo en el harness
+`examples/font_test/`, que lo invoca antes de `App::run`); si solo necesitas
+una familia, prefiere `txt::api::load_font_file(ruta)` (registra las caras de
+un fichero, incluidos todos los rostros de un TTC) o `set_default_font(ruta)`,
+y usa `set_default_family(nombre)` para resolver por familia. Para medir con
+familia y peso concretos existe además la sobrecarga de `measure` con
+`font_family`/`weight`.
+
+## Runs de texto a mano
+
+Cuando el texto lo produce tu código (un resaltador, un diff, un editor), no necesitas markdown: construye runs (`include/bamboo/ui/text_run.hpp`) y pásalos con `text_runs()`. Cada run lleva peso, cursiva, subrayado, tachado, código, enlace (con href) o imagen, y opcionalmente un chip con fondo redondeado (menciones, píldoras de canal). El editor de código hace justo esto: su proveedor de sintaxis devuelve runs (ver la página de `code_editor`).
+
+## Selección
+
+El texto es seleccionable por defecto; las labels que actúan como chrome (pestañas, botones) lo apagan con `selectable: false` o `text_selectable(false)` para que un click nunca inicie una selección ni muestre el cursor I. El texto seleccionado alimenta los atajos de copiar del host (ver [Eventos e input](events.md)).
+
+## Siguientes pasos
+
+- [Estado](state.md) — que el texto derive de estado legible.
+- Página del componente: [text](../components/text.md).

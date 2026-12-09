@@ -1,0 +1,41 @@
+#pragma once
+#include <bamboo/bamboo.hpp>
+
+using namespace bamboo;
+
+namespace text_example {
+
+inline constexpr float kCardWidth = 402.0f;
+inline constexpr float kCardInner = 378.0f;
+
+// Shared chrome for every card in this window. It lives in its own file so a
+// card edit does not drag the shared look through the compiler.
+
+Element card_surface(const Theme& theme);
+
+// Caption text helper
+Element caption(Ui& ui, const Theme& theme, const char* value);
+
+// Card declarations
+Element media_card(Ui& ui);
+Element inputs_card(Ui& ui);
+Element slider_card(Ui& ui);
+Element panel_card(Ui& ui);
+Element buttons_card(Ui& ui);
+Element split_card(Ui& ui);
+Element shapes_card(Ui& ui);
+Element checkbox_card(Ui& ui);
+Element switch_card(Ui& ui);
+Element contextmenu_card(Ui& ui);
+Element shadows_card(Ui& ui);
+Element icons_card(Ui& ui);
+Element lift_card(Ui& ui);
+Element colorpicker_card(Ui& ui);
+Element overlay_card(Ui& ui);
+Element dragdrop_card(Ui& ui);
+
+// Full-window modal, built only while its state key is open. The view adds it
+// next to the root surface, never inside a card.
+Element overlay_modal(Ui& ui);
+
+} // namespace text_example

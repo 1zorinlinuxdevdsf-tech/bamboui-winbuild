@@ -1,0 +1,49 @@
+---
+title: "Índice de componentes"
+group: components
+order: 0
+summary: "Los 24 componentes descubiertos por carpeta en components/, su namespace tipado y el enlace a su página con las props exactas del manifiesto."
+---
+
+# Índice de componentes
+
+BamboUI descubre componentes por carpeta: cada entrada de abajo es un `components/<id>/data/component.json` real del árbol, escaneado por `cmake/BambooComponents.cmake`. El core no nombra ninguno; esta tabla tampoco inventa ninguno.
+
+Hay dos caminos para crearlos: por el registro genérico (`ui.components().create(id, ui, props)`, con defaults del manifiesto) y por la API tipada de cada uno (callbacks C++ cuando los props no bastan). Cada página enlaza su cabecera pública.
+
+| Id | Componente | API tipada | Página |
+| --- | --- | --- | --- |
+| `base` | Base | `bamboo::base::build(BaseProps)` | [base.md](base.md) |
+| `button` | Button | `bamboo::button::build(ButtonProps)` | [button.md](button.md) |
+| `checkbox` | Checkbox | `bamboo::checkbox::build(props, ui)` | [checkbox.md](checkbox.md) |
+| `code_editor` | CodeEditor | `bamboo::code_editor::build(ui, props)` | [code_editor.md](code_editor.md) |
+| `colorpicker` | Color Picker | `bamboo::colorpicker::build(ui, props)` | [colorpicker.md](colorpicker.md) |
+| `containers` | Containers | `bamboo::containers::build(props)` | [containers.md](containers.md) |
+| `contextmenu` | ContextMenu | `bamboo::menu::build(ContextMenuProps)` | [contextmenu.md](contextmenu.md) |
+| `dragdrop` | Drag & Drop | `bamboo::dragdrop::build / apply` | [dragdrop.md](dragdrop.md) |
+| `effects` | Effects | `bamboo::effects::blur(elemento, sigma)` | [effects.md](effects.md) |
+| `gifviewer` | GIF Viewer | `bamboo::gifviewer::build(props)` | [gifviewer.md](gifviewer.md) |
+| `icon` | Icon | `bamboo::icon::set(...).size().color()` | [icon.md](icon.md) |
+| `imagecontainer` | ImageContainer | `bamboo::imagecontainer::build(props)` | [imagecontainer.md](imagecontainer.md) |
+| `input` | Input | `bamboo::field::build(InputProps)` | [input.md](input.md) |
+| `multilineinput` | Multiline Input | `bamboo::multilineinput::build(props)` | [multilineinput.md](multilineinput.md) |
+| `overlay` | Overlay | `bamboo::overlay::build(props)` | [overlay.md](overlay.md) |
+| `resize` | Resize | `bamboo::resize::build(props, ui)` | [resize.md](resize.md) |
+| `scroll` | Scroll | `bamboo::scroll::build / apply` | [scroll.md](scroll.md) |
+| `select` | Select | `bamboo::select::build(ui, props)` | [select.md](select.md) |
+| `shapes` | Shapes | `bamboo::shapes::build(ShapesProps)` | [shapes.md](shapes.md) |
+| `slider` | Slider | `bamboo::slider::build(SliderProps)` | [slider.md](slider.md) |
+| `switch` | Switch | `bamboo::toggle::build(props, ui)` | [switch.md](switch.md) |
+| `text` | Text | `registro: create("text", ui, props)` | [text.md](text.md) |
+| `titlebar` | Titlebar | `bamboo::titlebar::build(props, ui)` | [titlebar.md](titlebar.md) |
+| `tooltip` | Tooltip | `bamboo::tooltip::attach / show / build` | [tooltip.md](tooltip.md) |
+
+## Conceptos que se repiten
+
+- **Centinela -1**: en radios y sombras, -1 pide el valor del tema o del preset; 0 es literal. **String vacío** en un color pide el token por defecto de esa prop.
+- **Necesita Ui**: algunos builders reciben `Ui&` porque leen o escriben estado del host o reproducen un clip. La pagina de cada uno lo dice.
+- **Props de sombra**: button, contextmenu, input, select, tooltip y overlay comparten el bloque shadow_* (ver [Sombras](../guides/shadows.md)).
+
+## Crear el tuyo
+
+[Crear un componente](creating-a-component.md) explica el contrato de carpeta completo.

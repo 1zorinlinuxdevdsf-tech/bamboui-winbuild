@@ -1,0 +1,23 @@
+build/
+build-*/
+examples/gpui_text/target/
+third_party/dawn/
+compile_commands.json
+.cache/
+*.png.tmp
+tests/out/
+
+# Build artifacts / local tooling (initial commit hygiene)
+/*.zip
+/CMakeCache.txt
+/CMakeFiles/
+/Makefile
+/cmake_install.cmake
+/CTestTestfile.cmake
+/libbamboo.so
+/libbamboo_treesitter.a
+/bamboo_discord_example
+/bamboo_layout_system_example
+/.kolargrep/
+/.scrakk/
+examples/*/target/

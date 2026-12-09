@@ -1,0 +1,10 @@
+prefix=${pcfiledir}/../..
+exec_prefix=${prefix}
+libdir=${prefix}/@CMAKE_INSTALL_LIBDIR@
+includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
+
+Name: BamboUI
+Description: GPU UI toolkit (single shared object, dependencies bundled)
+Version: @PROJECT_VERSION@
+Libs: -L${libdir} -lbamboo -Wl,-rpath,${libdir}
+Cflags: -I${includedir}

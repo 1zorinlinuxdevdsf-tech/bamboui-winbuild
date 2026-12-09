@@ -1,0 +1,13 @@
+{
+  "id": "effects",
+  "name": "Effects",
+  "version": "0.1.0",
+  "entry": "effects",
+  "description": "Backdrop effects. blur blurs what is painted behind the node (CSS backdrop-filter) with an optional vertical mask gradient; the first effect of the family.",
+  "props": {
+    "kind": { "type": "string", "default": "blur" },
+    "blur": { "type": "number", "default": 8 },
+    "mask_top": { "type": "number", "default": 0 },
+    "mask_bottom": { "type": "number", "default": 1 }
+  }
+}

@@ -1,0 +1,145 @@
+---
+title: "BamboUI — Documentación oficial"
+group: start
+order: 0
+summary: "Punto de entrada: qué es BamboUI, cómo empezar y el mapa completo de la documentación."
+---
+
+# BamboUI — Documentación oficial
+
+**BamboUI** es una librería de UI nativa en **C++20** con una API fluida de sabor Tailwind y un renderer 100% GPU sobre **WebGPU** (Dawn). Sin Rust, sin DOM virtual y sin macros de markup: escribes C++, encadenas llamadas sobre handles por valor y el core pinta rects redondeados, texto, imágenes e iconos en una sola pasada instanciada.
+
+```cpp
+#include <bamboo/bamboo.hpp>
+using namespace bamboo;
+
+Element view(Ui& ui) {
+    return ui.components()
+        .create("base", ui, Props{}.set("padding", 32.0).set("gap", 12.0))
+        .child(ui.components().create("text", ui,
+                   Props{}.set("value", "Hola, **BamboUI**").set("size", 24.0)))
+        .child(ui.components().create("text", ui,
+                   Props{}.set("value", "Nativo · C++20 · WebGPU")));
+}
+
+int main() {
+    return App::run(WindowOptions{.title = "Hola"}, Theme::dark(), view);
+}
+```
+
+> Esta documentación se escribe desde el código, no desde la intención. Cada página cita la ruta real que la justifica (`include/`, `components/<id>/`, `src/`, `examples/` o `cmake/`). Si un ejemplo usa un identificador, ese identificador existe en el árbol.
+
+## Arranque rápido
+
+1. **Instala y compila** — [Instalación](getting-started/install.md): CMake ≥ 3.22, Ninja, compilador C++20, GLFW 3, HarfBuzz, FreeType, ICU y Dawn (en `third_party/dawn` o descargado en la primera configuración).
+2. **Primera ventana** — [Quick start](getting-started/quickstart.md): el `main.cpp` mínimo y qué hace cada línea.
+3. **Primera app real** — [Tu primera app](getting-started/your-first-app.md): un contador con slider y switch controlados desde el estado del host.
+4. **Layout** — [Layout](guides/layout.md): `div()`, `row()`, `col()`, flex, block y grid sin salir de `Element`.
+5. **Componentes** — [Índice de componentes](components/README.md): los 24 componentes descubiertos por carpeta, con sus props exactas.
+
+## Mapa de la documentación
+
+### Getting started
+
+| Documento | Qué cubre |
+| --- | --- |
+| [Instalación](getting-started/install.md) | Dependencias, modos de Dawn, build de ejemplos e instalación con `cmake --install`. |
+| [Quick start](getting-started/quickstart.md) | La ventana mínima: `WindowOptions`, `Theme` y `view(Ui&)`. |
+| [Estructura del proyecto](getting-started/project-structure.md) | Qué vive en `include/`, `src/`, `components/`, `examples/` y `port/`. |
+| [Tu primera app](getting-started/your-first-app.md) | Tutorial completo: contador + slider + switch sobre `Ui::state()`. |
+
+### Guías (por tarea)
+
+| Documento | Qué cubre |
+| --- | --- |
+| [Layout](guides/layout.md) | Flex, block, grid, tamaños, espaciado, posición absoluta y capas de paint. |
+| [Estilo y tema](guides/styling-and-theme.md) | `Theme`, tokens, `Color`, gradientes, radios, bordes y la gramática de colores string. |
+| [Texto](guides/text.md) | El nodo primitivo, el componente `text`, markdown inline, wrap/ellipsis/clamp y medición. |
+| [Estado](guides/state.md) | `Ui::state()` (del host, sobrevive al hot-reload) frente a `Signal<T>`. Componentes controlados. |
+| [Eventos e input](guides/events.md) | Click, hover, drag, texto editable, atajos, foco y portapapeles vía `Ui`. |
+| [Scroll](guides/scroll.md) | `ScrollOptions`, barras cápsula, eje horizontal, `auto_bottom` y virtualización. |
+| [Sombras](guides/shadows.md) | El sistema único de sombras: presets, dirección, dispersión por eje, intensidad y opacidad. |
+| [Overlays, menús y tooltips](guides/overlays-menus-tooltips.md) | `overlay`, `contextmenu`, `select`, `tooltip` y `Ui::show_overlay()`. |
+| [Arrastrar y soltar](guides/drag-and-drop.md) | Items, grupos, targets, `DropEvent` y `dragdrop::apply()`. |
+| [Animaciones](guides/animations.md) | Clips como datos JSON, clips de estado, transiciones de hover y el lift genérico. |
+| [Imágenes, iconos y formas](guides/images-icons-shapes.md) | `imagecontainer`, `gifviewer`, el pack de iconos SVG, `shapes` y blur de fondo. |
+| [Embebido](guides/embedding.md) | `Embedded::offscreen/overlay/attach`, el ABI C y cuándo no usar `App::run()`. |
+| [Hot-reload](guides/hot-reload.md) | Editar la vista con la ventana abierta: módulo compartido, REPL en proceso y contrato ABI. |
+| [Porter (HTML/CSS → C++)](guides/porter.md) | El CLI `bui`: registro de equivalencias, gaps declarados y cómo ejecutar lo portado. |
+| [Devtools](guides/devtools.md) | El inspector en un segundo proceso: árbol, picker, consola y formato de cable. |
+| [Benchmarks](guides/benchmarks.md) | Warm start, fases de arranque, contadores de trabajo y cómo leer `bench.py` sin engañarte. |
+| [WebView embebido](guides/webview.md) | Páginas web del sistema dentro de la ventana (`Ui::show_webview`), opcionales por plataforma. |
+
+### Componentes
+
+| Documento | Qué cubre |
+| --- | --- |
+| [Índice de componentes](components/README.md) | Los 24 ids de `components/*/data/component.json`, su namespace tipado y su página. |
+| [Crear un componente](components/creating-a-component.md) | El contrato de carpeta `data/api/syntax/logic/ui`, el manifiesto y el entry C. |
+| Una página por componente (`components/<id>.md`) | Props exactas del manifiesto (tipo y default), API tipada mínima y ejemplo real de `examples/text/cards/`. |
+
+### Referencia
+
+| Documento | Qué cubre |
+| --- | --- |
+| [API C++](reference/cpp-api.md) | Mapa de cabeceras públicas en `include/bamboo/`. |
+| [API de `Element`](reference/element-api.md) | Todos los mutadores fluidos, agrupados por familia. |
+| [Manifiestos](reference/manifests.md) | Cada campo de `component.json` y de un clip de animación. |
+| [Variables de entorno](reference/environment-variables.md) | Cada `BAMBOO_*` que el runtime o CMake lee de verdad, y dónde. |
+
+### Arquitectura
+
+| Documento | Qué cubre |
+| --- | --- |
+| [Resumen](architecture/overview.md) | Build → layout → paint → GPU: el recorrido de un frame. |
+| [Renderer](architecture/renderer.md) | Dawn/WebGPU, shaders WGSL/SPIR-V, atlas horneado y efectos de blur. |
+| [Layout y texto](architecture/layout-and-text.md) | El motor flex/block/grid y la pila FreeType + HarfBuzz + ICU. |
+| [Sistema de componentes](architecture/component-system.md) | Descubrimiento en CMake, `ComponentRegistry`, defaults y recarga de manifiestos en caliente. |
+
+### Desarrollo
+
+| Documento | Qué cubre |
+| --- | --- |
+| [Setup de desarrollo](contributing/setup.md) | Build, tests (`ctest`), ejemplos y la herramienta de benchmarks. |
+| [Reglas de arquitectura](contributing/architecture-rules.md) | Los invariantes que mantienen el core genérico y los componentes como carpetas. |
+
+## Rutas de lectura
+
+- **Primera vez** → [Quick start](getting-started/quickstart.md) → [Tu primera app](getting-started/your-first-app.md) → [Layout](guides/layout.md).
+- **Diseñar una pantalla** → [Estilo y tema](guides/styling-and-theme.md) → [Texto](guides/text.md) → el componente que necesites en [Índice de componentes](components/README.md).
+- **Estado en serio** (sliders, switches, filtros) → [Estado](guides/state.md) → [Eventos e input](guides/events.md); con la ventana abierta mientras programas → [Hot-reload](guides/hot-reload.md).
+- **Usarlo dentro de otro motor/app** → [Embebido](guides/embedding.md).
+- **Traer una web existente** → [Porter](guides/porter.md).
+- **Contribuir al framework** → [Sistema de componentes](architecture/component-system.md) → [Crear un componente](components/creating-a-component.md) → [Reglas de arquitectura](contributing/architecture-rules.md).
+
+## De un vistazo
+
+```text
+main.cpp ──App::run(options, theme, view)──▶ ventana GLFW + superficie Dawn
+   view(Ui&) ──▶ Frame (arena por frame) ──▶ layout ──▶ paint ──▶ WebGPU
+                    ▲                              │
+        componentes por carpeta            shaders WGSL/SPIR-V
+        (registry + manifiesto)            atlas de glifos horneado
+```
+
+- **Vista** — una función `Element(Ui&)` que se llama en cada rebuild. No hay árbol retenido que diffear: se reconstruye y el frame se recicla.
+- **Componentes** — carpetas en `components/<id>/` descubiertas por CMake. El core no nombra ningún id; añadir uno no toca ningún fichero del core.
+- **Estado** — lo que debe sobrevivir a un rebuild (o a un hot-reload) vive en `Ui::state()` o en tu modelo, nunca en un `static` de la vista.
+
+## Límites honestos
+
+Están en el código y en el `README.md` del repo; se repiten donde importan:
+
+- La ventana y el contexto GPU probados en este árbol son **Linux** (GLFW X11/Wayland + Dawn/Vulkan); el WebView embebido es Linux/WebKitGTK y es opcional: sin él la app sigue corriendo, solo que no muestra páginas.
+- Sin MSAA: el anti-aliasing es analítico (SDF en los shaders), no multisampling.
+- El porter traduce **UI**, no comportamiento JS, y declara cada gap CSS en voz alta en vez de descartarlo en silencio.
+
+## Cómo se mantiene esta documentación
+
+Estas páginas son la fuente de verdad en `docs/` del propio repo. Las tablas de props de `components/<id>.md` se generan desde `components/<id>/data/component.json`, así que un default cambiado en el manifiesto y la doc divergen de forma visible en el diff en vez de pudrirse en silencio. Si añades un componente, añade también su página siguiendo [Crear un componente](components/creating-a-component.md).
+
+## Siguientes pasos
+
+- [Instalación](getting-started/install.md) — compila tu primer ejemplo.
+- [Quick start](getting-started/quickstart.md) — la ventana mínima explicada.
+- [Índice de componentes](components/README.md) — qué puedes crear hoy, con qué props.

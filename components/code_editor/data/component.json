@@ -1,0 +1,41 @@
+{
+  "id": "code_editor",
+  "name": "CodeEditor",
+  "version": "0.1.0",
+  "entry": "code_editor",
+  "description": "Full editor surface: piece-table buffer, own selection, gutter, virtualized scrolling, tree-sitter decorations via a host SyntaxProvider.",
+  "props": {
+    "value": {
+      "type": "string",
+      "default": ""
+    },
+    "size": {
+      "type": "number",
+      "default": 14
+    },
+    "syntax": {
+      "type": "string",
+      "default": "none"
+    },
+    "selectable": {
+      "type": "boolean",
+      "default": true
+    },
+    "read_only": {
+      "type": "boolean",
+      "default": false
+    },
+    "font_family": {
+      "type": "string",
+      "default": "monospace"
+    },
+    "selection_bezier": {
+      "type": "boolean",
+      "default": true
+    },
+    "auto_pair": {
+      "type": "boolean",
+      "default": true
+    }
+  }
+}

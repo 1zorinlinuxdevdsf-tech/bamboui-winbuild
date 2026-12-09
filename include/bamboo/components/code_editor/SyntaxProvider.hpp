@@ -1,0 +1,45 @@
+#pragma once
+
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace bamboo::code_editor {
+
+// The editor asks, the host answers. BamboUI defines this interface; an
+// application (Scrakk Studio, an example, a test) implements it from whatever
+// source it likes: bundled grammars, dlopen'd parsers, .sef packages, WASM.
+//
+// The editor never ships grammars itself: with no provider attached, or a
+// language the provider does not know, the editor is plain text.
+struct GrammarHandle {
+    void* parser = nullptr; // host payload (e.g. const TSLanguage*)
+    explicit operator bool() const { return parser != nullptr; }
+};
+
+struct LangConfig {
+    std::string line_comment;                    // "#" / "//"
+    std::string block_comment_start;             // "/*" (empty when none)
+    std::string block_comment_end;               // "*/"
+    std::vector<std::pair<std::string, std::string>> brackets; // (open, close)
+    std::string indent_unit = "    ";            // one indent level, visual
+};
+
+class SyntaxProvider {
+public:
+    virtual ~SyntaxProvider() = default;
+
+    // Grammar for a language id. The handle stays owned by the provider.
+    virtual GrammarHandle grammar_for(std::string_view lang_id) const = 0;
+
+    // Query source (.scm text) for a kind: "highlights", "indent", "folds",
+    // "injections", "locals", ... Absent kind = that decoration is off.
+    virtual std::optional<std::string> query_for(std::string_view lang_id,
+                                                 std::string_view kind) const = 0;
+
+    virtual LangConfig config_for(std::string_view /*lang_id*/) const { return {}; }
+};
+
+} // namespace bamboo::code_editor

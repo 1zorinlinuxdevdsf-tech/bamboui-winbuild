@@ -1,0 +1,109 @@
+---
+title: "Benchmarks"
+group: guides
+order: 160
+summary: "Warm start medido con justicia: qué emite el core en el primer frame (BAMBOO_BENCH), cómo leer las fases, qué contadores explican la diferencia entre apps y por qué los absolutos dependen de la máquina."
+---
+
+# Benchmarks
+
+## Qué es el warm start
+
+- **Cold start**: primer lanzamiento del binario. Para un frío real hay que vaciar la caché de páginas del SO (echo 3 sobre /proc/sys/vm/drop_caches, necesita root). `tools/bench.py --drop-caches` lo intenta por ti.
+- **Warm start**: lanzamientos posteriores del mismo binario. El ejecutable, la librería, las fuentes, los temas y los iconos ya están en la caché del kernel. Es el número que importa para «abrir la app otra vez» y el que se usa para comparar unos ejemplos con otros.
+- **Hot start**: reconstrucción dentro del mismo proceso (hot reload) o reapertura de un overlay. No crea ventana ni GPU: se mide con los tests de recarga, no con este runner.
+- **WGSL frente a SPIR-V**: dos rutas de inicialización de shaders. La primera compila Tint dentro del proceso; la segunda usa blobs generados en build.
+
+El core emite **una línea JSON** en el primer frame presentado si defines
+`BAMBOO_BENCH=1`, y la añade al fichero `BAMBOO_BENCH_OUT`:
+
+```json
+{"event":"startup","total_ms":...,"build_ms":...,"gpu_ms":...,
+ "device_ms":...,"pipelines_ms":...,"draw_ms":...,"cpu_ms":...,
+ "nodes":800,"draw_calls":5,"rects":120,"glyphs":557,"images":91,
+ "gpu_bytes_uploaded":515584,"gpu_textures":2,"gpu_buffers":5,
+ "gpu_pipelines":4,"gpu_shader_modules":8,"peak_rss_kb":137312}
+```
+
+Cualquier herramienta puede consumirla; el runner incluido la enriquece con
+CPU y RAM del proceso y, si existe `nvidia-smi`, con VRAM por PID. El
+snapshot completo (`bench::Snapshot` en
+`include/bamboo/core/bench.hpp`) incluye además el desglose de draw en
+paint/upload/present y los contadores de texto y blur acumulados.
+
+## Cómo ejecutar
+
+```bash
+cmake -S . -B build && cmake --build build -j8
+python3 tools/bench.py --runs 5
+```
+
+También existe el target `cmake --build build --target bench`, que
+ejecuta el runner con la configuración por defecto. Para la corrida justa
+(frío + cálido, WGSL y SPIR-V, tests y un solo informe) está
+`tools/fairbench.sh`: nunca cierra procesos, a propósito.
+
+Opciones útiles:
+
+```bash
+python3 tools/bench.py --runs 3 --warmup 1 --apps bamboo_discord_example bamboo_text_example
+python3 tools/bench.py --drop-caches --runs 1     # cold real (root)
+BAMBOO_SPIRV=1 python3 tools/bench.py --runs 3    # todas las apps con SPIR-V
+python3 tools/bench.py --load-target 1.0 --cooldown 2 --retries 3 --cpu 2
+```
+
+### Corridas contaminadas
+
+Un arranque medido con carga alta no es comparable: el runner guarda load1 en
+cada muestra, **descarta** las que superan --load-target (1.5 por defecto) y
+las repite hasta --retries veces, con un enfriamiento de --cooldown segundos
+entre lanzamientos. La columna de descartes del informe cuenta esas
+repeticiones; la mediana solo usa muestras limpias. --cpu N fija afinidad con
+taskset si quieres eliminar migraciones de núcleo.
+
+Salida: `build/bench/results.json` (datos crudos + percentiles) y
+`build/bench/report.md` (tabla de medianas).
+
+## Cómo leer las fases
+
+| fase | qué mide | quién la paga |
+| --- | --- | --- |
+| glfw | glfwInit, ventana, captura de handles nativos | hilo UI |
+| text | inicialización del texto, fuente por defecto, métricas | hilo UI |
+| components | descarga de manifiestos y clips embebidos | hilo UI |
+| build + layout | construcción del view, flex, shaping de texto | hilo UI |
+| gpu | espera del hilo UI al worker | hilo UI |
+| device / surface / pipelines | Dawn device, surface y pipelines | worker (solapado con build) |
+| draw | primer paint, subidas de atlas y present | hilo UI |
+
+`cpu_ms` es tiempo de procesador, no reloj: si cpu_ms se acerca a
+total_ms, el arranque está limitado por CPU. Si total_ms crece pero cpu_ms no,
+el cuello está en el driver/GPU o en la presentación.
+
+## Métricas de trabajo (no tiempo)
+
+- `nodes`: nodos del árbol del primer frame. Explica por qué un editor es más lento que una app plana: más nodos implican más shaping, más rects, más glifos.
+- `draw_calls`: llamadas de dibujo del primer render pass.
+- `rects / glyphs / images`: instancias enviadas al GPU.
+- `gpu_bytes_uploaded`: píxeles nuevos subidos a los atlas. En el primer frame cada glifo y cada icono únicos se rasterizan y se suben una vez.
+- `gpu_textures, gpu_buffers, gpu_pipelines, gpu_shader_modules`: objetos WebGPU creados durante el arranque.
+- `peak_rss_kb`: pico de memoria residente hasta el primer frame.
+
+## Bases medidas (históricas, de esta máquina)
+
+La corrida archivada en el antiguo `docs/BENCHMARKS.md` se midió con
+carga alta (load ≈ 8) y Vulkan software, así que **sus absolutos no son un
+objetivo**: sirven para comparar apps y rutas entre sí en igualdad de
+condiciones. Las lecturas estructurales que esa corrida dejó, y que siguen
+valiendo como método:
+
+- En aquella corrida, el binario layout_system construía ~800 nodos y sube ~0,5 MB de atlas; border_resize, ~9 nodos y ~0,1 MB. Ahí está la diferencia estructural entre un editor y una app plana.
+- text sube ~19,8 MB al GPU: muchos glifos nuevos en el primer frame.
+- SPIR-V no ganó en esa corrida (en discord las pipelines pasaron de ~98 ms a ~357 ms), por lo que el default sigue siendo WGSL y SPIR-V es opt-in.
+
+Re-mide en tu máquina antes de citar un número en un informe.
+
+## Siguientes pasos
+
+- [Devtools](devtools.md) — inspeccionar el árbol que el benchmark midió.
+- [Setup de desarrollo](../contributing/setup.md) — tests y targets disponibles.

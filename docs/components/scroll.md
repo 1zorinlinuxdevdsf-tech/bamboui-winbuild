@@ -1,0 +1,55 @@
+---
+title: "Scroll (scroll)"
+group: components
+order: 170
+summary: "Vertical, horizontal or two-axis scrolling viewport with thin capsule scrollbars."
+---
+
+# Scroll — `scroll`
+
+Vertical, horizontal or two-axis scrolling viewport with thin capsule scrollbars.
+
+- Manifiesto: `components/scroll/data/component.json` (id `scroll`, version `0.1.0`)
+- API tipada: `bamboo::scroll::build / apply`
+- Cabecera: `include/bamboo/components/scroll/ScrollApi.hpp`
+
+## Cómo se crea
+
+apply(el, props) pone el comportamiento sobre cualquier layout; build crea un viewport fijo. Mismo parser de props que base y containers.
+
+Por el registro (defaults del manifiesto + tus props encima):
+
+```cpp
+Element el = ui.components().create("scroll", ui, Props{});
+```
+
+## Props del manifiesto
+
+Tabla generada desde `components/scroll/data/component.json`: tipo y default exactos del manifiesto. Un color string vacío significa el token de tema que fije el componente para esa prop.
+
+| Prop | Tipo | Default |
+| --- | --- | --- |
+| `width` | number | `0` |
+| `height` | number | `0` |
+| `padding` | number | `0` |
+| `gap` | number | `0` |
+| `scroll` | boolean | `true` |
+| `scrollbar` | string | `"auto"` |
+| `scrollbar_side` | string | `"right"` |
+| `scroll_axis` | string | `"vertical"` |
+| `scroll_horizontal` | boolean | `false` |
+| `scrollbar_width` | number | `4` |
+| `scrollbar_hover_width` | number | `8` |
+| `scrollbar_inset` | number | `2` |
+| `scrollbar_radius` | number | `-1` |
+| `scrollbar_min_thumb` | number | `20` |
+| `scrollbar_reserve` | boolean | `true` |
+| `scrollbar_color` | string | `""` |
+| `scrollbar_track_color` | string | `""` |
+| `scroll_key` | string | `""` |
+
+## Relacionado
+
+- [Índice de componentes](README.md)
+- [Crear un componente](creating-a-component.md)
+- [Referencia de manifiestos](../reference/manifests.md)

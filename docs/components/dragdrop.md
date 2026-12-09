@@ -1,0 +1,55 @@
+---
+title: "Drag & Drop (dragdrop)"
+group: components
+order: 80
+summary: "Behavior that turns any box into a draggable item, a drop target, or both, with groups that travel together."
+---
+
+# Drag & Drop — `dragdrop`
+
+Behavior that turns any box into a draggable item, a drop target, or both, with groups that travel together.
+
+- Manifiesto: `components/dragdrop/data/component.json` (id `dragdrop`, version `0.1.0`)
+- API tipada: `bamboo::dragdrop::build / apply`
+- Cabecera: `include/bamboo/components/dragdrop/DragDropApi.hpp`
+
+## Cómo se crea
+
+Es un comportamiento, no un widget: apply(el, props) decora un nodo existente como origen, destino o ambos. Ver la guía de arrastrar y soltar.
+
+Por el registro (defaults del manifiesto + tus props encima):
+
+```cpp
+Element el = ui.components().create("dragdrop", ui, Props{});
+```
+
+## Props del manifiesto
+
+Tabla generada desde `components/dragdrop/data/component.json`: tipo y default exactos del manifiesto. Un color string vacío significa el token de tema que fije el componente para esa prop.
+
+| Prop | Tipo | Default |
+| --- | --- | --- |
+| `mode` | string | `"both"` |
+| `key` | string | `""` |
+| `group` | string | `""` |
+| `accepts` | string | `"*"` |
+| `enabled` | boolean | `true` |
+| `width` | number | `0` |
+| `height` | number | `0` |
+| `padding` | number | `0` |
+| `gap` | number | `0` |
+| `direction` | string | `"column"` |
+| `align` | string | `"stretch"` |
+| `justify` | string | `"start"` |
+| `background` | string | `""` |
+| `border` | boolean | `false` |
+| `border_width` | number | `1` |
+| `border_color` | string | `""` |
+| `radius` | number | `0` |
+| `clip` | boolean | `false` |
+
+## Relacionado
+
+- [Índice de componentes](README.md)
+- [Crear un componente](creating-a-component.md)
+- [Referencia de manifiestos](../reference/manifests.md)

@@ -1,0 +1,119 @@
+---
+title: "API C++"
+group: reference
+order: 10
+summary: "Mapa de las cabeceras públicas de include/bamboo/: qué incluye cada una, quién la consume y por qué el umbrella header se queda genérico."
+---
+
+# API C++ (referencia)
+
+La superficie pública vive en `include/bamboo/`. Esta página es el mapa
+honesto de ese directorio: si una cabecera no está aquí, o es interna
+(`src/`) o no existe.
+
+## El umbrella
+
+```cpp
+#include <bamboo/bamboo.hpp>
+using namespace bamboo;
+
+Element view(Ui& ui) {
+    return div().flex_col().gap_3().p_6()
+        .child(ui.components().create("text", ui, Props{}.set("value", "Hola")));
+}
+```
+
+`bamboo.hpp` incluye el core genérico (componente, app, eventos, frame,
+log, atajos, color, elemento, señal, estilo, scroll, tema, unidades) y **a
+ningún componente concreto**. Incluye la cabecera de un componente solo cuando
+necesitas su API tipada o su lógica, como hace el ejemplo con
+`<bamboo/components/slider/SliderApi.hpp>`.
+
+## Core — `include/bamboo/core/`
+
+| Cabecera | Contenido |
+| --- | --- |
+| `app.hpp` | `WindowOptions`, la interfaz `Ui` (tema, registro, escala, tamaño, repaint, foco de editables y de superficies (`request_focus`/`surface_focused`/`focus_edit`), portapapeles completo (`can_*`/`get_clipboard_text`/`set_clipboard_text`), diálogo de fichero (`pick_file`), temporizadores, overlay de ventana, controles de ventana, estado, splits, scroll (`scroll_offset`/`scroll_offset_x`/`set_scroll_offset`) y anim) y `App::run` (dos sobrecargas). |
+| `embedded.hpp` | `Embedded`: modos attach/overlay/offscreen, tick/render y reenvío de input del host. |
+| `embedded_c.h` | (en la raíz de bamboo) ABI C: handles opacos y helpers de construcción de vistas sin C++. |
+| `frame.hpp` | `Frame` y `Node`: la arena por frame, rects, selección de texto, regiones de enlace y callbacks por nodo. Lo consumes vía `Element`, rara vez directo. |
+| `events.hpp` | `PointerEvent` / `KeyEvent` para hosts que conducen su propio input. |
+| `state.hpp` | `State`: el almacén del host (float/int/bool/string por clave, con hook de cambio). |
+| `dragdrop.hpp` | `DropEvent`, `DragSession` y las consultas dragdrop:: de solo lectura del gesto en curso. |
+| `shortcuts.hpp` | `Shortcut` (SelectAll/Copy/Cut/Paste) y la política global en `shortcuts::`. |
+| `hot.hpp` / `hot_module.hpp` | Configuración y contrato del módulo recargable (símbolos, ABI, estado de recarga por fases). |
+| `inspector.hpp` | `inspect_tree` e `inspect_path_at`: lectura textual del frame sin ventana. |
+| `bench.hpp` | `bench::Snapshot`/`Counters`: el JSON del primer frame para benchmarks. |
+| `log.hpp` | Niveles y macros `BAMBOO_TRACE/INFO/WARN/ERROR`, más el sink único para el espejo de devtools. |
+
+## UI — `include/bamboo/ui/`
+
+| Cabecera | Contenido |
+| --- | --- |
+| `element.hpp` | `Element` fluido y las primitivas `div/row/col/text/spacer`. La referencia de mutadores está en [Element](element-api.md). |
+| `style.hpp` | `Style` (el bloque POD por nodo) y los enums de layout/pintura: FlexDirection, Align, Justify, Display, GridTemplate y tracks, TextWrap, Gradient, Effect. |
+| `theme.hpp` | `Theme` con los presets dark/light y el acceso global current()/set(). |
+| `color.hpp` | `Color`, rgb/rgba/oklch/with_alpha/mix y colors::transparent/white/black. |
+| `signal.hpp` | `Signal<T>` y su hook global de notificación. |
+| `units.hpp` | `Length` (px/pct/auto), `Edges`, `Radius4` y kAuto. |
+| `shadow.hpp` | `ShadowLayer/Stack`, constantes de cota y geometría de sombra compartida con el renderer. |
+| `scroll.hpp` | `ScrollOptions` y los enums de barra/eje/reveal, más el default global de reveal. |
+| `text_run.hpp` | `TextRun`: un tramo de texto con estilo (peso, cursiva, código, enlace, chip). |
+| `webview.hpp` | `webview::Options/View/create/pump/available`: la página del sistema dentro de la ventana. |
+
+## Sistema de componentes — `include/bamboo/component/`
+
+| Cabecera | Contenido |
+| --- | --- |
+| `props.hpp` | `Props`: la bolsa string/number/boolean que el registro distribuye (setters fluidos y lectores con fallback). |
+| `manifest.hpp` | `Manifest/PropSpec` y `parse_manifest`. |
+| `registry.hpp` | `ComponentRegistry`: install/update_manifest/register_builder/create/animation/defaults, y load_components (la tabla generada). |
+| `entry.hpp` | El macro `BAMBOO_COMPONENT_ENTRY` que exporta el símbolo C de cada componente. |
+
+## Componentes — `include/bamboo/components/<id>/`
+
+Cada carpeta pública refleja un manifiesto. Patrón habitual de un componente:
+`<X>Types.hpp` (sus props tipadas), `<X>Api.hpp` (su build tipado),
+más `<X>Syntax/Logic` cuando expone esos ayudantes. Los namespaces
+no siempre coinciden con el id — tres casos a tatuarse:
+
+| Id | Namespace C++ | Por qué |
+| --- | --- | --- |
+| switch | `bamboo::toggle` | switch es palabra clave en C++ |
+| input | `bamboo::field` | Nombre histórico del campo de texto |
+| contextmenu | `bamboo::menu` | El panel y sus filas viven en menu:: |
+
+`code_editor` es el caso especial: además de Types y CodeSyntax trae
+`CodeEditorApi.hpp` (build tipado `code_editor::build(ui, props)`, buffer,
+zoom, símbolos) y `SyntaxProvider.hpp` (la interfaz que el host implementa);
+ver su página. El texto no tiene build tipado: se crea por registro o con
+la primitiva `text()`, y `bamboo::txt::api` cubre medición (incluida la
+sobrecarga por familia+peso) y carga de fuentes (`set_default_font`,
+`load_font_file`, `scan_system_fonts`, `set_default_family`,
+`load_google_fonts`).
+
+El índice completo, id a id, está en
+[Índice de componentes](../components/README.md).
+
+## Animación — `include/bamboo/anim/`
+
+| Cabecera | Contenido |
+| --- | --- |
+| `anim.hpp` | `Anim` (step/play/hold/motion/mix, poll_assets, active) y `AnimStep`: lo que un componente consume durante el build. |
+| `AnimClip.hpp` | `anim::Clip/Channel` y parse_clip: la forma en runtime de un clip JSON. |
+| `Lift.hpp` | `lift(ui, element, opciones)`, LiftTrigger y LiftHandle. |
+
+## Devtools y JSON
+
+| Cabecera | Contenido |
+| --- | --- |
+| `devtools/devtools.hpp` | open/close/toggle/attached/port, picker y selección, publish. |
+| `json/json.hpp` | El lector JSON mínimo compartido por manifiestos y clips (sin dependencias). |
+
+`src/json/json.hpp` es la misma pieza en el lado de implementación:
+el porter la comparte como único fichero común con el core.
+
+## Siguientes pasos
+
+- [Referencia de Element](element-api.md) — cada mutador fluido.
+- [Índice de componentes](../components/README.md) — cabecera por componente.

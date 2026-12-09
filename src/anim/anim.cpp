@@ -1,0 +1,424 @@
+#include <bamboo/anim/anim.hpp>
+
+#include <bamboo/component/registry.hpp>
+#include <bamboo/core/log.hpp>
+
+#include "library.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <limits>
+#include <string>
+#include <utility>
+
+namespace bamboo {
+
+namespace {
+
+double clock_seconds() {
+    using clock = std::chrono::steady_clock;
+    return std::chrono::duration<double>(clock::now().time_since_epoch()).count();
+}
+
+float clamp01(float u) { return u < 0.0f ? 0.0f : (u > 1.0f ? 1.0f : u); }
+
+} // namespace
+
+Anim::Anim() : m_library(std::make_unique<anim::Library>()) {}
+Anim::~Anim() = default;
+
+void Anim::attach(const ComponentRegistry& registry) {
+    if (m_registry == &registry) return;
+    m_registry = &registry;
+    m_players.clear();
+    m_calls.clear();
+    m_warned.clear();
+    // A different registry means different clip bindings.
+    if (m_loaded) reload();
+}
+
+void Anim::set_live(bool live) {
+    if (m_live == live) return;
+    m_live = live;
+    m_players.clear();
+    m_calls.clear();
+    m_warned.clear();
+    m_wake = 0.0;
+    m_last_poll = 0.0;
+}
+
+void Anim::set_asset_root(std::string root) {
+    m_asset_root = std::move(root);
+    if (m_loaded) reload();
+}
+
+void Anim::ensure_loaded() const {
+    if (m_loaded) return;
+    m_loaded = true;
+    m_library->load(m_asset_root);
+}
+
+void Anim::begin_build() { m_calls.clear(); }
+
+void Anim::reload() {
+    m_loaded = false;
+    m_players.clear();
+    m_calls.clear();
+    m_warned.clear();
+    m_last_poll = 0.0;
+    ensure_loaded();
+}
+
+std::string Anim::instance_key(std::string_view component, std::string_view role) {
+    std::string base(component);
+    base += '/';
+    base += role;
+    const int index = m_calls[base]++;
+    base += '#';
+    base += std::to_string(index);
+    return base;
+}
+
+void Anim::retarget(Player& player, float target, double now) {
+    // Retarget from the value on screen, not from the clip's start: a switch
+    // toggled twice in a row reverses without a jump. `out` only tracks the
+    // last asked value, and paint-only players are sampled (const) every frame
+    // without writing it, so while one is mid-flight (a splitter press) it is
+    // still at its old value: derive the current sample from the clock.
+    float current = player.out;
+    if (player.active && player.clip && player.clip->duration > 0.0f) {
+        const double elapsed = now - player.start;
+        const float phase =
+            clamp01(float(elapsed / double(player.clip->duration)));
+        current = player.from + (player.to - player.from) * player.clip->eased(phase);
+    }
+    player.from = current;
+    player.out = current;
+    player.to = target;
+    player.start = now;
+    player.end = now + (player.clip ? double(player.clip->duration) : 0.0);
+    player.active = player.clip && player.clip->duration > 0.0f;
+    player.touched = now;
+    if (player.active) {
+        m_wake = m_wake == 0.0 ? player.end : std::min(m_wake, player.end);
+    }
+}
+
+void Anim::reject(std::string_view component, const anim::Clip& clip) const {
+    std::string key(component);
+    key += '|';
+    key += clip.id;
+    if (!m_warned.insert(std::move(key)).second) return;
+    BAMBOO_WARN("anim: clip '%s' (scope=%s target=%s) rejected for component '%s'",
+                clip.id.c_str(), clip.scope.c_str(), clip.target.c_str(),
+                std::string(component).c_str());
+}
+
+AnimStep Anim::sampled(const std::string& key, const anim::Clip* clip, float target,
+                       bool retain, bool loop, bool paint_only) {
+    const double now = clock_seconds();
+    const bool want_loop = loop && clip->loop;
+    if (loop && !clip->loop) {
+        const std::string warning = clip->id + "|loop";
+        if (m_warned.insert(warning).second) {
+            BAMBOO_WARN("anim: '%s' is not loopable; playing it once", clip->id.c_str());
+        }
+    }
+
+    Player& player = m_players[key];
+    if (!player.clip || player.clip != clip) {
+        // First sight of this instance: it is already where its props say, so
+        // a window opening with ten switches never plays ten animations. A
+        // loop that the code explicitly requested starts at its beginning.
+        player = Player{};
+        player.clip = clip;
+        player.looping = want_loop;
+        player.paint_only = paint_only;
+        player.start = now;
+        player.touched = now;
+        if (want_loop) {
+            player.from = 0.0f;
+            player.to = 1.0f;
+            player.out = 0.0f;
+            player.phase = 0.0f;
+            player.end = now + double(clip->duration);
+            player.active = true;
+            m_wake = m_wake == 0.0 ? player.end : std::min(m_wake, player.end);
+            return AnimStep(player.out, clip, player.phase, key, true);
+        }
+        const float initial = retain ? 0.0f : target;
+        player.from = initial;
+        player.to = initial;
+        player.out = initial;
+        player.phase = 1.0f;
+        player.end = now;
+        player.active = false;
+        return AnimStep(initial, clip, 1.0f, key, false);
+    }
+    player.paint_only = paint_only;
+
+    if (want_loop != player.looping) {
+        player.looping = want_loop;
+        if (want_loop) {
+            player.from = player.out;
+            player.to = 1.0f;
+            player.phase = 0.0f;
+            player.start = now;
+            player.end = now + double(clip->duration);
+            player.active = true;
+        } else {
+            player.from = player.out;
+            player.start = now;
+            player.end = now + double(clip->duration);
+            player.active = player.to != player.from;
+            if (player.active) m_wake = m_wake == 0.0 ? player.end
+                                                      : std::min(m_wake, player.end);
+        }
+    }
+
+    if (!player.looping) {
+        const float next = retain ? player.to : target;
+        if (next != player.to) retarget(player, next, now);
+    }
+    player.touched = now;
+
+    if (player.looping) {
+        const double duration = double(clip->duration);
+        const double elapsed = now - player.start;
+        const float u = duration > 0.0
+                            ? float(std::fmod(elapsed, duration) / duration)
+                            : 0.0f;
+        player.phase = clamp01(u);
+        player.out = player.from + (player.to - player.from) * clip->eased(player.phase);
+        player.active = true;
+        // A loop never sleeps: the host rebuilds while it is visible.
+        const double frame = now + 1.0 / 120.0;
+        m_wake = m_wake == 0.0 ? frame : std::min(m_wake, frame);
+        return AnimStep(player.out, clip, player.phase, key, true);
+    }
+
+    const double elapsed = now - player.start;
+    const float u = clip->duration > 0.0f ? float(elapsed / double(clip->duration)) : 1.0f;
+    if (u >= 1.0f) {
+        player.phase = 1.0f;
+        player.out = player.to;
+        player.active = false;
+    } else {
+        player.phase = clamp01(u);
+        player.out = player.from + (player.to - player.from) * clip->eased(player.phase);
+        player.active = true;
+        m_wake = m_wake == 0.0 ? player.end : std::min(m_wake, player.end);
+    }
+    return AnimStep(player.out, clip, player.phase, key, player.active);
+}
+
+AnimStep Anim::step(std::string_view component, std::string_view role, float target,
+                    bool loop) {
+    if (!m_live) return AnimStep(target);
+    ensure_loaded();
+
+    const std::string key = instance_key(component, role);
+    const std::string_view clip_id =
+        m_registry ? m_registry->animation(component, role) : std::string_view{};
+    const anim::Clip* clip = clip_id.empty() ? nullptr : m_library->find(clip_id);
+    if (!clip) return AnimStep(target);
+    if (!clip->allows(component)) {
+        reject(component, *clip);
+        return AnimStep(target);
+    }
+    return sampled(key, clip, target, false, loop);
+}
+
+AnimStep Anim::play(std::string_view component, std::string_view role,
+                    std::string_view clip_id, float target, bool loop) {
+    if (!m_live) return AnimStep(target);
+    ensure_loaded();
+
+    const std::string key = instance_key(component, role);
+    const anim::Clip* clip = clip_id.empty() ? nullptr : m_library->find(clip_id);
+    if (!clip) return AnimStep(target);
+    if (!clip->allows(component)) {
+        reject(component, *clip);
+        return AnimStep(target);
+    }
+    return sampled(key, clip, target, false, loop);
+}
+
+AnimStep Anim::hold(std::string_view component, std::string_view role,
+                    std::string_view clip_id, bool loop) {
+    if (!m_live) return AnimStep(0.0f);
+    ensure_loaded();
+
+    const std::string key = instance_key(component, role);
+    const anim::Clip* clip = clip_id.empty() ? nullptr : m_library->find(clip_id);
+    if (!clip) return AnimStep(0.0f);
+    if (!clip->allows(component)) {
+        reject(component, *clip);
+        return AnimStep(0.0f);
+    }
+    return sampled(key, clip, 0.0f, true, loop);
+}
+
+AnimStep Anim::motion(std::string_view component, std::string_view role,
+                      std::string_view clip_id, bool loop) {
+    if (!m_live) return AnimStep(0.0f);
+    ensure_loaded();
+
+    const std::string key = instance_key(component, role);
+    const anim::Clip* clip = clip_id.empty() ? nullptr : m_library->find(clip_id);
+    if (!clip) return AnimStep(0.0f);
+    if (!clip->allows(component)) {
+        reject(component, *clip);
+        return AnimStep(0.0f);
+    }
+    return sampled(key, clip, 0.0f, true, loop, true);
+}
+
+AnimStep Anim::sample(std::string_view key) const {
+    const auto it = m_players.find(std::string(key));
+    if (it == m_players.end() || !it->second.clip) return AnimStep(0.0f);
+
+    const Player& player = it->second;
+    const double now = clock_seconds();
+    const double duration = double(player.clip->duration);
+    const double elapsed = now - player.start;
+
+    if (player.looping) {
+        const float u = duration > 0.0
+                            ? float(std::fmod(elapsed, duration) / duration)
+                            : 0.0f;
+        const float phase = clamp01(u);
+        const float out =
+            player.from + (player.to - player.from) * player.clip->eased(phase);
+        return AnimStep(out, player.clip, phase, std::string(key), true);
+    }
+
+    const float u = duration > 0.0 ? float(elapsed / duration) : 1.0f;
+    if (u >= 1.0f) {
+        return AnimStep(player.to, player.clip, 1.0f, std::string(key), false);
+    }
+    const float phase = clamp01(u);
+    const float out =
+        player.from + (player.to - player.from) * player.clip->eased(phase);
+    return AnimStep(out, player.clip, phase, std::string(key), true);
+}
+
+void Anim::set_target(std::string_view key, float target) {
+    if (!m_live) return;
+    const auto it = m_players.find(std::string(key));
+    if (it == m_players.end() || !it->second.clip) return;
+    Player& player = it->second;
+    if (target == player.to && !player.looping) {
+        player.touched = clock_seconds();
+        return;
+    }
+    player.looping = false;
+    retarget(player, target, clock_seconds());
+}
+
+void Anim::toggle_target(std::string_view key) {
+    set_target(key, target(key) >= 0.5f ? 0.0f : 1.0f);
+}
+
+float Anim::target(std::string_view key) const {
+    const auto it = m_players.find(std::string(key));
+    return it == m_players.end() ? 0.0f : it->second.to;
+}
+
+const anim::Clip* Anim::clip(std::string_view id) const {
+    ensure_loaded();
+    return m_library->find(id);
+}
+
+double Anim::now() const { return clock_seconds(); }
+
+float Anim::mix(std::string_view clip_id, float from, float to, double start) const {
+    return mix(std::string_view{}, clip_id, from, to, start);
+}
+
+float Anim::mix(std::string_view component, std::string_view clip_id, float from,
+                float to, double start) const {
+    if (!m_live) return to;
+    const anim::Clip* found = clip(clip_id);
+    if (!found || found->duration <= 0.0f) return to;
+    if (!found->allows(component)) {
+        reject(component, *found);
+        return to;
+    }
+
+    const double elapsed = clock_seconds() - start;
+    if (elapsed >= double(found->duration)) return to;
+    if (elapsed <= 0.0) return from;
+    const float u = float(elapsed / double(found->duration));
+    return from + (to - from) * found->eased(u);
+}
+
+bool Anim::poll_assets(bool force) {
+    if (!m_live) return false;
+    ensure_loaded();
+
+    const double now = clock_seconds();
+    // Clip JSONs are assets edited by hand; a 1 s poll is plenty and keeps
+    // file stats off the hot frame path.
+    if (!force && now - m_last_poll < 1.0) return false;
+    m_last_poll = now;
+    if (!m_library->reload_if_changed()) return false;
+
+    // Players point into the old clip table.
+    m_players.clear();
+    m_calls.clear();
+    m_warned.clear();
+    m_wake = 0.0;
+    BAMBOO_INFO("anim: clips reloaded from disk");
+    return true;
+}
+
+bool Anim::active() const {
+    for (const auto& [key, player] : m_players) {
+        (void)key;
+        // Paint-only players are sampled by the render pass; rebuilding for
+        // them would move work from a repaint into the whole tree.
+        if (player.active && !player.paint_only) return true;
+    }
+    return false;
+}
+
+void Anim::tick() {
+    if (!m_live) {
+        m_wake = 0.0;
+        return;
+    }
+    const double now = clock_seconds();
+    m_wake = 0.0;
+    for (auto it = m_players.begin(); it != m_players.end();) {
+        Player& player = it->second;
+        if (player.active) {
+            if (player.looping) {
+                const double frame = now + 1.0 / 120.0;
+                m_wake = m_wake == 0.0 ? frame : std::min(m_wake, frame);
+            } else if (now >= player.end) {
+                player.out = player.to;
+                player.phase = 1.0f;
+                player.active = false;
+            } else {
+                const double wake = player.paint_only ? now + 1.0 / 120.0 : player.end;
+                m_wake = m_wake == 0.0 ? wake : std::min(m_wake, wake);
+            }
+        }
+        // A component that stopped asking (its node is gone) must not keep a
+        // player forever. A loop is cleaned faster: nobody is sampling it, and
+        // it would otherwise keep rebuilding the host. Paint-only players are
+        // exempt: hover and click retarget them from node keys long after their
+        // last build, so reaping an idle one would swallow the next trigger.
+        const double idle = player.looping ? 1.5 : 4.0;
+        if (!player.paint_only && (!player.active || player.looping) &&
+            now - player.touched > idle) {
+            it = m_players.erase(it);
+            continue;
+        }
+        ++it;
+    }
+}
+
+} // namespace bamboo

@@ -1,0 +1,72 @@
+#pragma once
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace bamboo::anim {
+
+// One animated value over the clip's normalized time. Frames are stored already
+// eased and evenly spaced at the clip's tick rate, so playing a clip is a lerp
+// between two neighbours and never a curve evaluation.
+struct Channel {
+    std::string name;
+    std::vector<float> frames;
+
+    [[nodiscard]] float sample(float u) const;
+};
+
+// A clip is data: what moves, for how long and with which curve. The runtime
+// owns no timing of its own, so retuning an animation is editing a .anim.json.
+//
+// Two authoring forms land in the same runtime shape:
+//   - "channels": dense frames per channel, what an exporter bakes;
+//   - "keys": sparse values with an easing name, baked at load into frames.
+struct Clip {
+    std::string id;      // "<scope>/<role>/<name>", e.g. "switch/state/thumb"
+    std::string scope;   // "global" or a component id
+    std::string target;  // "*" for everyone, otherwise the owning component id
+    std::string role;    // state, feedback, enter, exit, transition, loop
+    std::string source;  // file or "embedded", for logs
+    int tick_rate = 60;  // frames per second in the stored table
+    // Authoring capability, not a playback decision: a clip may loop only when
+    // the code that plays it also asks for a loop.
+    bool loop = false;
+    float duration = 0.0f; // seconds; "duration_ms" or derived from the frames
+    std::vector<Channel> channels;
+
+    [[nodiscard]] bool valid() const { return !id.empty() && duration > 0.0f; }
+
+    // Runtime gate: a clip owned by one component may only play for that
+    // component, and a clip targeted at one component may only play there.
+    [[nodiscard]] bool allows(std::string_view component) const {
+        const bool scope_ok = scope == "global" || scope == component;
+        const bool target_ok = target == "*" || target == component;
+        return scope_ok && target_ok;
+    }
+
+    [[nodiscard]] const Channel* channel(std::string_view name) const {
+        for (const Channel& channel : channels) {
+            if (channel.name == name) return &channel;
+        }
+        return nullptr;
+    }
+
+    [[nodiscard]] float sample(std::string_view name, float u, float fallback = 0.0f) const {
+        const Channel* found = channel(name);
+        return found ? found->sample(u) : fallback;
+    }
+
+    // The curve the clip declares in "t", or the identity. Everything a
+    // component does with a state clip is a function of this value.
+    [[nodiscard]] float eased(float u) const {
+        const Channel* curve = channel("t");
+        return curve ? curve->sample(u) : (u < 0.0f ? 0.0f : (u > 1.0f ? 1.0f : u));
+    }
+};
+
+// Parses one clip document. Returns std::nullopt and fills `error` on malformed
+// input: a missing id, an id without a scope, empty frames or no timing at all.
+std::optional<Clip> parse_clip(std::string_view json, std::string* error = nullptr);
+
+} // namespace bamboo::anim

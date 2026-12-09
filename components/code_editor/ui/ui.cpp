@@ -1,0 +1,115 @@
+#include "CodeEditorUi.hpp"
+
+#include "../logic/decorations/registry.hpp"
+#include "../logic/editor_state.hpp"
+#include "input/commands.hpp"
+#include "viewport/viewport.hpp"
+
+#include <bamboo/components/scroll/ScrollApi.hpp>
+#include <bamboo/core/app.hpp>
+#include <bamboo/ui/theme.hpp>
+
+#include <algorithm>
+
+namespace bamboo::code_editor::ui {
+
+namespace {
+
+using namespace logic;
+
+void sync_host_value(EditorState& state, const CodeEditorProps& props) {
+    if (!state.has_synced) {
+        state.buffer.set_text(props.value);
+        state.selection.collapse(0);
+        state.synced_value = props.value;
+        state.has_synced = true;
+        return;
+    }
+    // The host loaded new content only when the buffer is not carrying user
+    // edits (buffer still equals the last accepted host value).
+    if (props.value != state.synced_value && state.buffer.text() == state.synced_value) {
+        state.buffer.set_text(props.value);
+        state.selection.collapse(0);
+        state.undo.clear();
+        state.motion.goal_valid = false;
+        state.synced_value = props.value;
+    }
+}
+
+} // namespace
+
+Element build(Ui& ui, const CodeEditorProps& props_in) {
+    CodeEditorProps props = props_in;
+    if (props.name.empty()) props.name = "code_editor";
+    EditorState& state = editor_state_for(props.name);
+    // Zoom scales the host's base size for everything built below (lines,
+    // gutter, hit-testing, virtual row height); last_font_size tracks the
+    // effective size so reveal/zoom math stays in built pixels.
+    if (props.size > 0.0f) props.size *= state.zoom;
+    state.last_font_size = props.size;
+    // The editor always renders in a mono font by default: an explicit props
+    // family wins, otherwise the engine-wide editor default applies (the
+    // embedded Obel Mono chain unless the host changed it via the API).
+    props.font_family = resolve_editor_font_family(props.font_family, state);
+    state.effective_font_family = props.font_family;
+    if (state.selection_bezier_override)
+        props.selection_bezier = *state.selection_bezier_override;
+    state.effective_selection_bezier = props.selection_bezier;
+    // Auto-pairing seeds from props.auto_pair until the host configures
+    // rules through the public API (which marks the engine as touched).
+    if (!state.autopair.user_touched()) state.autopair.set_enabled(props.auto_pair);
+    sync_host_value(state, props);
+
+    if (state.syntax.provider() != props.syntax_provider || state.lang_seen != props.syntax) {
+        state.syntax.set_provider(props.syntax_provider, props.syntax);
+        state.provider_seen = props.syntax_provider;
+        state.lang_seen = props.syntax;
+        state.decorations = decorations::make_decorations(state.syntax);
+        state.syntax_seen_revision = UINT32_MAX;
+    }
+    if (state.syntax.has_parser() && state.syntax.parsed_revision() != state.buffer.revision()) {
+        state.syntax.on_buffer_changed(state.buffer);
+        for (auto& decoration : state.decorations) {
+            decoration->on_buffer_changed(state.buffer.dirty_start(),
+                                          state.buffer.dirty_end());
+        }
+        state.syntax_seen_revision = state.buffer.revision();
+    }
+
+    const Theme& theme = ui.theme();
+
+    Element root = div().flex_row().size_full().bg(theme.surface);
+    root.key(props.name);
+    root.focusable();
+    root.clip();
+    input::attach_pointer(root, state, ui, props);
+    root.on_key([&state, &ui, props](int key, int action, int mods) {
+        return input::handle_key(state, ui, props, key, action, mods);
+    });
+    root.on_char([&state, &ui, props](unsigned int codepoint) {
+        return input::handle_char(state, ui, props, codepoint);
+    });
+
+    auto [gutter, lines] = viewport::build_columns(ui, props, state, theme);
+    // The gutter lives inside the scroll content so rect-shifted scrolling
+    // (no rebuild) keeps numbers glued to their lines.
+    Element content = div().flex_row();
+    content.child(gutter);
+    content.child(lines);
+
+    bamboo::scroll::ScrollProps scroll;
+    scroll.key = props.name + "::scroll";
+    scroll.axis = ScrollAxis::Both;
+    scroll.reserve_space = false;
+    Element viewport_el = bamboo::scroll::build(scroll);
+    viewport_el.grow(1.0f).full_width().bg(theme.surface);
+    viewport_el.virtualized(true)
+        .virtual_row_height(viewport::line_height_for(props.size))
+        .virtual_overscan_rows(float(viewport::kOverscanLines));
+    viewport_el.child(content);
+    root.child(viewport_el);
+
+    return root;
+}
+
+} // namespace bamboo::code_editor::ui

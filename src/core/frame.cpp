@@ -1,0 +1,193 @@
+#include <bamboo/core/frame.hpp>
+#include <cassert>
+
+namespace bamboo {
+
+namespace {
+thread_local Frame* g_frame = nullptr;
+}
+
+void Frame::begin(float width, float height, uint32_t generation) {
+    // Capacity is retained on purpose so steady-state frames do not allocate,
+    // but a one-off peak (a huge list, a search popup) should not pin its
+    // memory forever. Shrink when usage collapses to a quarter of the pool.
+    const size_t pool = m_nodes.size();
+    if (pool >= 4096 && m_prev_count * 4 < pool) {
+        m_nodes.resize(m_prev_count + 64);
+        m_nodes.shrink_to_fit();
+    }
+    // A first frame grows one Node at a time through emplace_back; reserving a
+    // sensible floor avoids a chain of reallocations (Node is a large struct).
+    if (m_nodes.empty()) m_nodes.reserve(512);
+    m_prev_count = m_next;
+    m_next = 0;
+    m_generation = generation;
+    m_viewport = Rect{0.0f, 0.0f, width, height};
+    m_root = create(NodeKind::Container);
+}
+
+void Frame::reset() {
+    m_nodes.clear();
+    m_nodes.shrink_to_fit();
+    m_next = 0;
+    m_prev_count = 0;
+    m_root = kInvalidNode;
+    m_selection = TextSelection{};
+}
+
+NodeId Frame::create(NodeKind kind, std::string_view text) {
+    const NodeId id = NodeId(m_next++);
+    if (id >= m_nodes.size()) {
+        m_nodes.emplace_back();
+    }
+    Node& n = m_nodes[id];
+    n.kind = kind;
+    n.style = Style{};
+    n.text.assign(text);
+    n.icon_svg.clear();
+    n.image_path.clear();
+    n.image_fit = ImageFit::Stretch;
+    n.icon_tint = colors::white;
+    n.icon_tinted = false;
+    n.runs.clear();
+    n.links.clear();
+    n.component.clear();
+    n.hover_clip.clear();
+    n.hover_mix = 0.0f;
+    n.hover_from = 0.0f;
+    n.hover_to = 0.0f;
+    n.hover_start = 0.0;
+    n.motion_clip.clear();
+    n.motion_key.clear();
+    n.motion_on_hover = false;
+    n.motion_press_clip.clear();
+    n.motion_press_key.clear();
+    n.motion_on_press = false;
+    n.key.clear();
+    n.scroll_key.clear();
+    n.resize_key.clear();
+    n.editable = false;
+    n.draggable = false;
+    n.drag_vertical = false;
+    n.drag_item = false;
+    n.drag_key.clear();
+    n.drag_group.clear();
+    n.drag_axis = DragAxis::Free;
+    n.drag_bounds = false;
+    n.drop_target = false;
+    n.drop_accept.clear();
+    n.multiline = false;
+    n.resizable = false;
+    n.resize_grip = false;
+    n.resize_min_w = 80.0f;
+    n.resize_min_h = 44.0f;
+    n.splitter = false;
+    n.split_axis = FlexDirection::Row;
+    n.split_ratio = 0.5f;
+    n.split_min_a = 40.0f;
+    n.split_min_b = 40.0f;
+    n.split_radius = 12.0f;
+    n.split_style_panels = true;
+    n.split_key.clear();
+    n.disabled_shortcuts = 0;
+    n.text_placeholder = false;
+    n.text_selectable = true;
+    n.focused = false;
+    n.caret = 0;
+    n.children.clear();
+    n.parent = kInvalidNode;
+    n.rect = Rect{};
+    n.on_click = nullptr;
+    n.on_right_click = nullptr;
+    n.on_click_outside = nullptr;
+    n.on_drag = nullptr;
+    n.on_drag_xy = nullptr;
+    n.on_drag_start = nullptr;
+    n.on_drop = nullptr;
+    n.on_text_change = nullptr;
+    n.on_enter = nullptr;
+    n.on_escape = nullptr;
+    n.on_hover_enter = nullptr;
+    n.on_hover_leave = nullptr;
+    n.hovered = false;
+    n.has_hover_style = false;
+    n.hover_style = Style{};
+    n.font = 0;
+    n.resolved_font_size = 0.0f;
+    n.resolved_text_color = Color{};
+    n.measured_text_w = 0.0f;
+    n.measured_text_h = 0.0f;
+    n.measure_valid = false;
+    n.measure_avail_w = -1.0f;
+    n.measure_avail_h = -1.0f;
+    n.measure_calls = 0;
+    n.height_filled = false;
+    n.text_layout_valid = false;
+    n.text_layout_gen = 0;
+    n.text_layout_w = -1.0f;
+    n.text_layout_rect_x = 0.0f;
+    n.text_layout_rect_y = 0.0f;
+    n.icon_hash_a = 0;
+    n.icon_hash_b = 0;
+    n.scroll_offset = 0.0f;
+    n.scroll_max = 0.0f;
+    n.scroll_content_h = 0.0f;
+    n.scroll_target = 0.0f;
+    n.scroll_animating = false;
+    n.scrollbar_visible = false;
+    n.scrollbar_hovered = false;
+    n.scroll_container_hovered = false;
+    n.scrollbar_track = Rect{};
+    n.scrollbar_thumb = Rect{};
+    n.scroll_offset_x = 0.0f;
+    n.scroll_max_x = 0.0f;
+    n.scroll_content_w = 0.0f;
+    n.scroll_target_x = 0.0f;
+    n.scroll_animating_x = false;
+    n.scrollbar_x_visible = false;
+    n.scrollbar_x_hovered = false;
+    n.scrollbar_x_track = Rect{};
+    n.scrollbar_x_thumb = Rect{};
+    n.intrinsic_w = 0.0f;
+    n.intrinsic_h = 0.0f;
+    n.text_lines = 0;
+    // Paint/identity state must not leak from the previous tenant of this
+    // pool slot: a reused slot otherwise keeps painting the old node's
+    // shape (e.g. a removed selection overlay's polygon landing on the
+    // next div created in its place).
+    n.shape_paint = ShapePaint{};
+    n.selection_bezier = false;
+    n.inspector_chrome = false;
+    n.virtualized = false;
+    n.virtual_row_height = 0.0f;
+    n.virtual_overscan_rows = 12.0f;
+    n.focusable = false;
+    n.baseline = 0.0f;
+    return id;
+}
+
+void Frame::append(NodeId parent, NodeId child) {
+    assert(parent < m_nodes.size() && child < m_nodes.size());
+    if (parent >= m_nodes.size() || child >= m_nodes.size()) {
+        // A component rebuilt the frame mid-tree (hot reload does this). Keep
+        // the pool large enough that the append can never write past the end.
+        m_nodes.resize(std::max<std::size_t>(m_nodes.size(),
+                                             std::size_t(std::max(parent, child)) + 1));
+    }
+    Node& p = m_nodes[parent];
+    p.children.push_back(child);
+    m_nodes[child].parent = parent;
+}
+
+namespace detail {
+
+Frame& frame() {
+    assert(g_frame != nullptr && "bamboo::detail::frame() used outside App::run()");
+    return *g_frame;
+}
+
+void set_frame(Frame* f) { g_frame = f; }
+
+} // namespace detail
+
+} // namespace bamboo

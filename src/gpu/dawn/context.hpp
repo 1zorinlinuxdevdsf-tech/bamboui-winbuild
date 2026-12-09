@@ -1,0 +1,61 @@
+#pragma once
+#include <dawn/webgpu_cpp.h>
+#include <cstdint>
+
+struct GLFWwindow;
+
+namespace bamboo::gpu {
+
+// Thin WebGPU (Dawn) context: instance → adapter → device → surface.
+// The rest of BamboUI only sees logical pixels; this layer owns the swapchain.
+class Context {
+public:
+    // Native handles are read from GLFW on the UI thread, then handed to the
+    // worker so the whole Dawn init (device + surface + pipelines) stays off
+    // the first-frame path. GLFW itself is never called from the worker.
+    struct NativeSurface {
+        void* display = nullptr;
+        void* handle = nullptr;
+        uint64_t x11_window = 0;
+        bool wayland = false;
+        int width = 1;
+        int height = 1;
+    };
+
+    bool init(GLFWwindow* window, bool vsync);
+    // Device half: no window, no GLFW calls.
+    bool init_device(bool vsync);
+    // Called on the UI thread: only GLFW accessors, no Dawn objects.
+    bool capture_native(GLFWwindow* window, NativeSurface& out);
+    // Called on the worker: owns every Dawn surface call.
+    bool create_surface(const NativeSurface& native);
+    // Convenience for hosts that init on a single thread.
+    bool init_surface(GLFWwindow* window);
+    bool configure(int width, int height);
+    void shutdown();
+
+    wgpu::TextureView begin_frame();
+    void end_frame();
+
+    [[nodiscard]] bool valid() const { return bool(device); }
+
+    wgpu::Instance instance;
+    wgpu::Adapter adapter;
+    wgpu::Device device;
+    wgpu::Queue queue;
+    wgpu::Surface surface;
+    wgpu::TextureFormat format = wgpu::TextureFormat::BGRA8Unorm;
+    wgpu::PresentMode present_mode = wgpu::PresentMode::Fifo;
+
+    int width = 0;
+    int height = 0;
+    bool vsync = true;
+
+private:
+    // Guards configure() until the worker has a surface; the UI thread still
+    // calls refresh_metrics() while the worker is creating one.
+    bool m_initialized = false;
+    wgpu::TextureView m_view;
+};
+
+} // namespace bamboo::gpu

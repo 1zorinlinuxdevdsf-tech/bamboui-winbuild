@@ -1,0 +1,21 @@
+{
+  "id": "slider",
+  "name": "Slider",
+  "version": "0.1.0",
+  "entry": "slider",
+  "description": "Draggable horizontal or vertical range control with oval or cube shapes.",
+  "props": {
+    "value": { "type": "number", "default": 0 },
+    "min": { "type": "number", "default": 0 },
+    "max": { "type": "number", "default": 100 },
+    "step": { "type": "number", "default": 1 },
+    "width": { "type": "number", "default": 240 },
+    "height": { "type": "number", "default": 28 },
+    "track_height": { "type": "number", "default": 4 },
+    "thumb_size": { "type": "number", "default": 16 },
+    "shape": { "type": "string", "default": "oval" },
+    "orientation": { "type": "string", "default": "horizontal" },
+    "radius": { "type": "number", "default": -1 },
+    "disabled": { "type": "boolean", "default": false }
+  }
+}

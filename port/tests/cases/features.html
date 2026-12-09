@@ -1,0 +1,35 @@
+<!doctype html>
+<html>
+<head>
+<style>
+:root { --accent: #ff0000; --pad: 8px; font-size: 20px; }
+* { margin: 0; }
+body > main .card { background: var(--accent); padding: calc(4px + 2px); }
+main > .card + .card { color: rgb(10, 20, 30); }
+p:not(.muted) { font-weight: bold; }
+li:first-child { color: #00ff00; }
+@media screen { .card { gap: 3px; } }
+@media print { .card { gap: 99px; } }
+.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; width: 300px; }
+.grid .cell { background: #101010; color: #ffffff; }
+.moved { transform: translate(4px, 6px) scale(1.5); }
+</style>
+</head>
+<body>
+<main>
+  <div class="card">uno &amp; dos &#8226; tres</div>
+  <div class="card">dos</div>
+  <p>hola <strong>mundo</strong> <a href="https://x.dev">link</a><br>linea2</p>
+  <p class="muted">muted</p>
+  <ul><li>a</li><li>b</li></ul>
+  <button>Boton</button>
+  <input type="submit" value="Enviar">
+  <div class="grid">
+    <div class="cell">A</div>
+    <div class="cell">B</div>
+    <div class="cell">C</div>
+  </div>
+  <div class="moved">move</div>
+</main>
+</body>
+</html>

@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "global/feedback/hover",
+  "scope": "global",
+  "target": "*",
+  "role": "feedback",
+  "description": "Enter and leave of any hover style. Near-instant.",
+  "tick_rate": 120,
+  "keys": [
+    { "at": 0, "values": { "t": 0 } },
+    { "at": 1, "values": { "t": 1 }, "ease": "linear" }
+  ]
+}

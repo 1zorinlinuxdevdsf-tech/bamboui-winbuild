@@ -1,0 +1,23 @@
+{
+  "id": "base",
+  "name": "Base",
+  "version": "0.1.0",
+  "entry": "base",
+  "description": "Full-window themed surface that hosts other components.",
+  "props": {
+    "padding": { "type": "number", "default": 32 },
+    "gap": { "type": "number", "default": 12 },
+    "scroll": { "type": "boolean", "default": true },
+    "scrollbar": { "type": "string", "default": "auto" },
+    "scrollbar_side": { "type": "string", "default": "right" },
+    "scrollbar_width": { "type": "number", "default": 4 },
+    "scrollbar_hover_width": { "type": "number", "default": 8 },
+    "scrollbar_inset": { "type": "number", "default": 2 },
+    "scrollbar_radius": { "type": "number", "default": -1 },
+    "scrollbar_min_thumb": { "type": "number", "default": 20 },
+    "scrollbar_reserve": { "type": "boolean", "default": true },
+    "scrollbar_color": { "type": "string", "default": "" },
+    "scrollbar_track_color": { "type": "string", "default": "" },
+    "scroll_key": { "type": "string", "default": "" }
+  }
+}

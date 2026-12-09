@@ -1,0 +1,285 @@
+---
+title: "CodeEditor (code_editor)"
+group: components
+order: 40
+summary: "Editor completo como superficie enfocable: buffer piece-table, selección propia, gutter, scroll virtualizado y decoraciones tree-sitter modulares vía SyntaxProvider del host."
+---
+
+# CodeEditor — `code_editor`
+
+Un editor de código completo en un solo componente-superficie. No es un
+campo de texto multilínea: posee su buffer (piece-table), su selección, su
+historial, su scroll virtualizado y su sistema de decoraciones. La sintaxis
+llega por una interfaz que el componente **pide** y el host implementa
+(gramáticas + queries `.scm`); BamboUI no trae lenguajes compilados.
+
+- Manifiesto: `components/code_editor/data/component.json` (id `code_editor`)
+- API tipada: `bamboo::code_editor::build(ui, props)` en
+  `include/bamboo/components/code_editor/CodeEditorApi.hpp`
+- Por registro: `create("code_editor", ui, props)` (sin provider: texto plano)
+
+## Uso
+
+```cpp
+bamboo::code_editor::CodeEditorProps props;
+props.name = "code_editor_" + path;   // identidad del documento (clave de estado)
+props.value = content;                // valor inicial / recarga externa
+props.syntax = "python";              // id de lenguaje para el provider
+props.syntax_provider = &my_provider; // host: gramáticas + .scm (o nullptr)
+props.on_change = [](const std::string& text) { mark_dirty(); };
+
+Element editor = bamboo::code_editor::build(ui, props);
+
+// Al guardar / cerrar:
+std::string text = bamboo::code_editor::buffer_text(props.name);
+bamboo::code_editor::close_editor(props.name);
+```
+
+El estado sobrevive entre rebuilds bajo `props.name`. Si el host cambia
+`value` mientras el buffer no tiene ediciones del usuario, el editor recarga
+(consumo); si el usuario editó, el valor viejo del host se ignora.
+
+## Props del manifiesto
+
+| Prop | Tipo | Default |
+| --- | --- | --- |
+| `value` | string | `""` |
+| `size` | number | `14` |
+| `syntax` | string | `"none"` (sin provider: plano) |
+| `selectable` | boolean | `true` (legacy, ignorado) |
+| `read_only` | boolean | `false` |
+| `font_family` | string | `"monospace"` (Obel Mono embebido, ver abajo) |
+| `selection_bezier` | boolean | `true` (selección Bézier estilo Monaco; `false` = bandas cuadradas) |
+| `auto_pair` | boolean | `true` (autopairing de brackets/comillas, ver abajo) |
+
+## Fuente del editor (mono por defecto)
+
+El editor **siempre** usa una fuente monoespaciada por defecto, definida por
+el motor — no por el host ni por el tema de la app:
+
+- **Obel Mono** viene embebida en `libbamboo.so` (la mono del editor de
+  Innerta y de scrakk-web), con **Lilex** (Regular/Bold/Italic/BoldItalic)
+  como cadena de fallback embebida. Sin archivos junto al ejecutable ni
+  fuentes del sistema.
+- La familia genérica `"monospace"` resuelve en este orden: Obel Mono →
+  Lilex → JetBrains Mono → Fira Code → Cascadia Code → Source Code Pro →
+  Roboto Mono → Ubuntu Mono → DejaVu Sans Mono → Liberation Mono → cualquier
+  familia registrada con «mono» en el nombre.
+- `CodeEditorProps.font_family` por defecto es `"monospace"`. Vacío también
+  significa el default mono del motor. Otro valor es una familia explícita
+  (debe estar registrada vía `txt::api::load_*`).
+
+Para cambiarla está la API pública (`CodeEditorApi.hpp`):
+
+```cpp
+#include <bamboo/components/code_editor/CodeEditorApi.hpp>
+
+// Todas las instancias sin familia explícita:
+bamboo::code_editor::set_default_editor_font_family("JetBrains Mono");
+
+// Una sola instancia (por props.name):
+bamboo::code_editor::set_editor_font_family("mi_editor", "Fira Code");
+std::string actual = bamboo::code_editor::editor_font_family("mi_editor");
+
+// Volver al default embebido (Obel Mono):
+bamboo::code_editor::set_default_editor_font_family("");
+```
+
+Precedencia: override por instancia > `props.font_family` explícito >
+default del motor. La fuente por defecto de la UI
+(`txt::api::set_default_family`, p. ej. la que aplica un tema) **no** llega
+al editor: si una app quiere que su tema mande también en el editor, llama
+explícitamente a `set_default_editor_font_family()` al activar el tema.
+
+## Zoom y shortcuts registrables
+
+El zoom es una escala por instancia sobre `props.size` (1.0 = 100%, rango
+`kEditorMinZoom`..`kEditorMaxZoom`), aplicada en cada build del editor. Al
+cambiarla se reescala el offset de scroll (mismo contenido anclado) y se
+marca el árbol para reconstruir de inmediato: el cambio se ve al instante,
+sin necesidad de otro gesto.
+
+```cpp
+#include <bamboo/components/code_editor/CodeEditorApi.hpp>
+using namespace bamboo::code_editor;
+
+zoom_editor_in(ui, "mi_editor");            // x1.1
+zoom_editor_out(ui, "mi_editor");           // /1.1
+reset_editor_zoom(ui, "mi_editor");         // 1.0
+set_editor_zoom(ui, "mi_editor", 1.5f);     // escala exacta (clamp)
+float z = editor_zoom("mi_editor");
+global_default_zoom: set_default_editor_zoom(1.25f); // instancias nuevas
+```
+
+Las teclas que disparan el zoom viven en un **registro de shortcuts del
+componente** (global a todas las instancias, reasignable por la app):
+
+| Acción | Combos por defecto |
+| --- | --- |
+| `ZoomIn` | Ctrl+=, Ctrl+KP_Add, Ctrl+RightBracket |
+| `ZoomOut` | Ctrl+-, Ctrl+KP_Subtract, Ctrl+Slash |
+| `ZoomReset` | Ctrl+0, Ctrl+KP_0 |
+
+GLFW identifica las teclas por posición US, así que en layouts donde `+`/`-`
+están en otra posición llegan como RightBracket/Slash (p. ej. latam: la
+tecla física `+` se reporta como RightBracket); por eso los defaults cubren
+ambas. Mantener la tecla repite (zoom continuo).
+
+```cpp
+using namespace bamboo::code_editor;
+// Reemplazar, agregar o quitar bindings (se aplican a todas las instancias):
+set_editor_shortcuts(EditorShortcutAction::ZoomIn,
+                     {{GLFW_KEY_EQUAL, kShortcutModControl}});
+add_editor_shortcut(EditorShortcutAction::ZoomOut,
+                    {GLFW_KEY_KP_SUBTRACT, kShortcutModControl});
+clear_editor_shortcuts(EditorShortcutAction::ZoomReset);
+auto combos = editor_shortcuts(EditorShortcutAction::ZoomIn); // consultar
+```
+
+Un combo es `{key, mods}`: `key` = código GLFW (`GLFW_KEY_*`) y `mods` =
+bits requeridos (`kShortcutModShift/Control/Alt/Super`, mismos valores que
+`GLFW_MOD_*`). Coincide si la tecla es exacta y todos los bits están
+presentes en el evento; conviene incluir modificadores para no pisar la
+escritura.
+
+## Autopairing
+
+Al tipear un carácter de apertura se inserta su cierre con el caret en el
+medio; tipear el cierre cuando ya es el siguiente carácter lo saltea;
+Backspace entre el par borra ambos; Enter entre el par lo expande
+(apertura, línea nueva indentada, cierre en su propia línea). La lógica
+vive en `logic/autopairing/` como engine por datos con una carpeta
+por tipo de par (`brackets/`, `quotes/`, `angle/`, `comment/`, cada una
+con su `logic.cpp`) agregadas por `registry.*` (`AutopairRule
+{open, close}` como strings, así que valen reglas multi-carácter), no en
+los comandos de input: agregar un par es agregar una regla.
+
+Defaults por carpeta de tipo (`brackets/`, `quotes/`, `markdown/`,
+`comment/`): `()`, `[]`, `{}`, fullwidth/CJK, comillas rectas y curvas
+(`"`, `'`, backtick, `“”`, `‘’`, `«»`), `**`, `__`, `~~`, `/*...*/` y
+`<!--...-->`; más `tags/` dinámico: `>` tras `<name ...>` inserta
+`</name>` (sin disparar en comparaciones `a<b` ni auto-cerrados `<br/>`). Las comillas
+simétricas nunca se auto-cierran tras un carácter de palabra (apóstrofos
+como en `don't` quedan planos). Con selección activa nunca hay pairing
+(tipear reemplaza, como siempre).
+
+Por host, por instancia: `set_editor_autopairs` reemplaza la tabla,
+`add_editor_autopair` agrega/reemplaza por apertura,
+`clear_editor_autopairs` la vacía, y `set_editor_autopair_enabled` es el
+interruptor maestro (por encima de `props.auto_pair`, que solo siembra
+el estado inicial). La selección Bézier se controla aparte con
+`set_editor_selection_bezier`.
+
+## API para el host
+
+`include/bamboo/components/code_editor/CodeEditorApi.hpp` — lo que el
+componente expone a la app dueña. Todo se direcciona por `props.name` (un
+nombre desconocido devuelve valores vacíos o el default, sin crashear):
+
+| Función | Qué hace |
+| --- | --- |
+| `build(ui, props)` | Construye la superficie del editor completa |
+| `buffer_text(name)` | Texto actual del buffer, con las ediciones del usuario |
+| `close_editor(name)` | Descarta el estado de la instancia (al cerrar su tab/documento) |
+| `document_symbols(name)` | Símbolos planos del documento: `{kind, name, start_offset, end_offset, line, end_line}` (líneas 0-based, `end_line` inclusivo), en orden de documento |
+| `breadcrumb_trail(name)` | Cadena de símbolos que contiene el caret, de afuera hacia adentro: `{kind, name, offset}` |
+| `caret_offset(name)` / `caret_line(name)` | Offset y línea (0-based) del caret |
+| `reveal_offset(ui, name, offset)` | Coloca el caret en un offset, enfoca el editor y lo desplaza hasta que la línea queda a la vista |
+| `set_editor_zoom` / `editor_zoom` / `zoom_editor_in` / `zoom_editor_out` / `reset_editor_zoom` | Zoom por instancia (ver sección anterior) |
+| `set_editor_shortcuts` / `add_editor_shortcut` / `clear_editor_shortcuts` / `editor_shortcuts` | Registro de shortcuts reasignable (ZoomIn/ZoomOut/ZoomReset) |
+| `set_editor_autopairs` / `add_editor_autopair` / `clear_editor_autopairs` / `editor_autopairs` / `set_editor_autopair_enabled` / `editor_autopair_enabled` | Tabla de reglas de autopairing por instancia (ver sección siguiente) |
+| `set_editor_selection_bezier` / `editor_selection_bezier` | Forma de la selección: polígono Bézier (Monaco) o bandas cuadradas |
+
+- `document_symbols` sale de la query `tags.scm` del provider (`@definition.*`
+  + `@name`); sin tags para el lenguaje, el motor cae a un recorrido genérico
+  de nodos con campo `name` de tipo declarativo (class/struct/function/
+  method/enum/…). Se cachea por revisión del buffer.
+- `breadcrumb_trail` es la cadena contenedora ya resuelta: el host solo
+  pinta las migas. La navegación al click es `reveal_offset` sobre el offset
+  del símbolo.
+- Consumidor típico: breadcrumbs y outline leen `document_symbols` +
+  `caret_line` en cada frame y navegan con `reveal_offset` (ejemplo:
+  `features/breadcrumbs/` en Scrakk Studio native).
+- La fuente se cambia con `set_default_editor_font_family` /
+  `set_editor_font_family` / `editor_font_family` (sección anterior).
+
+## La interfaz del provider (la pide BamboUI)
+
+`include/bamboo/components/code_editor/SyntaxProvider.hpp`:
+
+```cpp
+class SyntaxProvider {
+  virtual GrammarHandle grammar_for(std::string_view lang_id) const = 0;
+  virtual std::optional<std::string> query_for(std::string_view lang_id,
+                                               std::string_view kind) const = 0;
+  virtual LangConfig config_for(std::string_view lang_id) const;
+};
+```
+
+- `grammar_for` devuelve un handle opaco del host (p. ej. `const TSLanguage*`
+  de una gramática tree-sitter cargada con dlopen). El motor nunca compila
+  gramáticas: cada app decide qué lenguajes trae y cómo.
+- `query_for(kind)` devuelve el texto `.scm`: `highlights`, `indent`,
+  `folds`, `injections`… Sin query de un tipo, su decoración no existe.
+- `config_for` aporta comentarios, brackets e indent unit.
+
+En Scrakk Studio la implementación vive tras su sistema de extensiones
+(type `langs`, paquetes `.sef` builtin y de usuario con `parser.so` +
+`queries/*.scm`): el editor pide, la app responde. QUÉ lenguajes existen es
+decisión del host; CÓMO se piden es contrato del componente.
+
+## Anatomía interna (componente-app)
+
+```text
+logic/buffer/        piece-table (original + add buffer, undo por inversión)
+                     line-index incremental, revision + rango sucio por edit
+logic/selection/     selección propia (anchor/focus, multi-cursor futuro)
+logic/movement/      motions: palabra/línea/página con goal column
+logic/history/       undo/redo con coalescing de tecleo y borrado
+logic/syntax_client/ tree-sitter incremental (ts_tree_edit + reparse)
+logic/decorations/   contrato común + registry + una carpeta por decoración
+  highlight/         highlights.scm -> runs por línea (captura -> token de tema)
+  indent_guides/     modelo whitespace (estilo Innerta): columna visual del
+                     prefijo real medida en la fuente del editor (tab = unidad
+                     renderizada, espacios = unidad inferida del archivo),
+                     líneas en blanco heredan el mínimo vecino; conteo
+                     ceil(columna/unidad), guías en columnas múltiplo de la unidad
+  folds/             folds.scm (@fold) -> chevron en el gutter
+  bracket_match/     pareja de brackets del config alrededor del caret
+  word_highlight/    ocurrencias de la palabra bajo el caret en la ventana
+ui/viewport/         líneas visibles + gutter + spacers (virtualización)
+ui/input/            teclado/char/puntero → comandos del buffer
+```
+
+Reglas que hacen esto eficiente y mantenible:
+
+- **Una decoración = un folder = una query (o config) + un painter de datos.**
+  El registry solo instancia las que el provider alimenta. Añadir una es un
+  folder nuevo y una línea en el registry; nada más la conoce. Las
+  decoraciones pintan como datos (`LineDecor`: runs, rects, vlines, sufijo de
+  gutter) y el viewport las convierte a Elements recortados por su clip.
+- **Invalidación incremental**: cada edit bumpa la revision y declara su
+  rango sucio; el árbol se re-parsea con `ts_tree_edit` y cada decoración
+  solo recalcula si su rango cacheado se solapa.
+- **Selección propia, no global**: anchor/focus por documento, bandas
+  recortadas al viewport de la tab por construcción del layout. Nada de
+  selección del frame: sin parpadeo ni escapes del contenedor.
+- **Virtualización**: solo se construyen las líneas de la ventana
+  (±40 de overscan, 140 máx.) con spacers de altura exacta; el host del
+  scroll reconstruye la ventana al salir del overscan declarado
+  (`virtual_overscan_rows`, 24 en el editor; default 12 en el motor).
+
+## Foco y eventos
+
+La raíz del editor es una **superficie enfocable** (`Element::focusable()`):
+un press le da el foco de teclado (por `key()`), y key/char/puntero llegan a
+sus handlers antes que a los campos de texto del host. Ver la guía
+[Crear un componente](creating-a-component.md) §«Componentes que son apps
+completas».
+
+## Relacionado
+
+- [Índice de componentes](README.md)
+- [Crear un componente](creating-a-component.md)
+- [Referencia de manifiestos](../reference/manifests.md)
+- [Superficies y foco](../guides/events.md)

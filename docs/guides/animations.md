@@ -1,0 +1,95 @@
+---
+title: "Animaciones"
+group: guides
+order: 100
+summary: "Las animaciones son datos JSON, no código: clips declarados en animations/, qué consume cada forma (clips de estado y transiciones de hover), el runtime Anim y el lift genérico."
+---
+
+# Animaciones
+
+Principio del sistema: **ningún tiempo, curva ni valor vive en C++**. Todo clip es un JSON en `animations/<scope>/<name>.json`, validado al configurar (`cmake/BambooAnims.cmake`) y embebido en la librería. Retocar una animación es editar un fichero y recompilar (o ni eso: ver «Hot reload de clips»).
+
+## El formato del clip
+
+```json
+{
+  "schema": 1,
+  "id": "switch/state/thumb",
+  "scope": "switch",
+  "target": "switch",
+  "role": "state",
+  "description": "Thumb travel.",
+  "tick_rate": 120,
+  "keys": [
+    { "at": 0,   "values": { "t": 0 } },
+    { "at": 170, "values": { "t": 1 }, "ease": "out_cubic" }
+  ]
+}
+```
+
+- `id` sigue la convención scope/role/name, y `scope` debe coincidir con su prefijo; `target` es quién puede reproducirlo (asterisco cualquiera, o el id de un solo componente).
+- `at` va en milisegundos. Sin `duration_ms`, la última key fija la duración; con él, toda la línea temporal se reescala conservando forma y easings.
+- Easings conocidos (vocabulario cerrado en `src/anim/clip.cpp`): in_cubic, out_cubic, in_out_cubic, out_quint, in_out_sine, out_back. Cualquier otro nombre —incluido `linear`— cae al fallback identidad. El único canal que todo componente usa es `t` (la curva).
+- Un clip también puede venir horneado como `channels` densos por canal (lo que exporta una herramienta); ambas formas autorales aterrizan en la misma tabla de frames ya eased a `tick_rate`.
+- `loop` declara que el clip puede repetirse; nunca lo hace solo. Quien reproduce debe pedirlo también, y pedir loop sobre un clip que no lo declara avisa una vez y lo reproduce una sola vez.
+
+El formato completo campo a campo está en la [referencia de manifiestos](../reference/manifests.md).
+
+## Qué reproduce qué: dos formas, un runtime
+
+1. **Clips de estado.** El manifiesto del componente los enlaza por rol (p. ej. el switch enlaza state a switch/state/thumb en su `component.json`). Cada vez que el componente pregunta, el clip viaja hacia un objetivo 0..1: un toggle a mitad de camino se redirige en el sitio, sin reiniciar. El progreso eased y los demás canales se muestrean en el mismo instante (el checkbox usa opacity y scale del mismo gesto).
+2. **Paint de hover.** El core guarda el estilo de hover como estilo alternativo del nodo objetivo y lo aplica al entrar/salir. Ojo, estado actual del código: en `App::run` el cambio es un snap instantáneo a objetivo 0/1 (`begin_hover_transition` fija `hover_mix` y limpia el clip; `advance_hover` es no-op), así que el clip `global/feedback/hover` existe como dato pero esta ruta **no interpola** el hover frame a frame. El renderer sí sabe mezclar por un `hover_mix` intermedio si un host lo fijara entre 0 y 1.
+
+Alcance y destino se hacen cumplir al reproducir: un clip de scope switch con target switch solo suena dentro del switch. Un enlace equivocado cae al valor final al instante y avisa una sola vez por pareja (componente, clip), para que un binding mal puesto nunca pinte un frame equivocado.
+
+## El runtime: Anim
+
+`ui.anim()` es el objeto. En una ventana abierta vía `App` está vivo; en builds headless queda inerte y todo aterriza en su valor final, que es lo que hace deterministas los tests.
+
+```cpp
+AnimStep s = ui.anim().step("switch", "state", checked ? 1.0f : 0.0f);
+AnimStep p = ui.anim().play("button", "feedback", "global/feedback/lift", lifted ? 1.0f : 0.0f);
+AnimStep h = ui.anim().hold("button", "feedback", "global/feedback/lift");
+ui.anim().set_target(h.key(), 1.0f);
+ui.anim().toggle_target(h.key());
+AnimStep m = ui.anim().motion("button", "feedback", "global/feedback/lift");
+```
+
+Quién conduce los frames tampoco es magia: un clip de estado se muestrea mientras el componente se construye, así que para verlo moverse el árbol debe reconstruirse en cada frame del viaje. El host lo sabe: `ui.anim().active()` es true mientras algo viaja, y `App` marca el frame sucio mientras lo sea, reconstruyendo una última vez al llegar para aterrizar exacto en el objetivo. Un componente construido sin `Ui` se queda donde digan sus props, que es lo que los tests quieren.
+
+Para el hover no hay avance por frames: entrar/salir fija la mezcla al instante y pide repaint, sin rebuild. El paint nunca paga layout por un hover. (El motion/lift sí se evalúa por frame y camina ancestros; ver la sección siguiente y [Eventos e input](events.md).)
+
+## Lift: el levantamiento genérico
+
+`animations/global/lift.json` levanta cualquier elemento con una transformación solo-paint. El clip guarda el offset_y final (y scale u offset_x opcionales); `t` es la curva, así que el mismo clip sube al entrar y baja al salir:
+
+```cpp
+Element button = ui.components().create("button", ui, props);
+lift(ui, button, {.component = "button", .trigger = LiftTrigger::Hover});
+lift(ui, chip, {.component = "button", .trigger = LiftTrigger::Click});
+LiftHandle handle = lift(ui, manual, {.trigger = LiftTrigger::Manual});
+handle.set(true); handle.toggle(); bool up = handle.lifted();
+```
+
+- `Hover` sigue el puntero sobre el nodo (el core lo reevalúa contra el árbol colocado, así que un rebuild no se traga el leave). Es además la única superficie de hover que **camina ancestros**: un lift en un ancestro se activa sobre un descendiente, y viceversa (ver la semántica completa en [Eventos e input](events.md)).
+- `Click` alterna al pulsar y conserva el click propio del componente.
+- `Manual` no adjunta nada: el `LiftHandle` devuelto se usa desde cualquier callback.
+
+Solo cambia la pintura: layout e hit-testing se quedan donde está el elemento. `LiftOptions::component` es opcional; déjalo vacío solo para clips globales.
+
+## Hot reload de clips
+
+`ui.anim().poll_assets()` corre desde el bucle de `App` como mucho cada 1 s (intervalo de poll en Anim::poll_assets): reescanea, compara un hash de contenido por fichero y reconstruye la librería solo si algo cambió. La recarga es transaccional — un JSON roto conserva la última versión buena de ese clip, y borrar un fichero vuelve a su copia embebida — y resetea todos los players para que nada se muestree de una tabla que ya no existe.
+
+## Añadir un clip nuevo
+
+1. Crea `animations/<scope>/<name>.json` (un solo fichero).
+2. Enlázalo donde haga falta: el bloque `animations` del `component.json` del componente.
+3. Recompila: la tabla se regenera y el clip entra en vigor.
+
+Reglas para quien edita clips: un clip de scope switch/target switch solo puede sonar dentro del switch (todo lo demás lleva target asterisco); sin `duration_ms` la duración sale de los frames ((frames menos 1) dividido por tick_rate); y los ids son globales — si collides, renombra, no dupliques.
+
+## Siguientes pasos
+
+- [Referencia de manifiestos](../reference/manifests.md) — cada campo del clip.
+- [Estado](state.md) — el viaje de ida y vuelta que un clip de estado necesita.

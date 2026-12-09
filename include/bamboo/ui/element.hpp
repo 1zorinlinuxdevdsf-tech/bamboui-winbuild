@@ -1,0 +1,689 @@
+#pragma once
+#include <bamboo/core/dragdrop.hpp>
+#include <bamboo/core/frame.hpp>
+#include <bamboo/core/shortcuts.hpp>
+#include <bamboo/ui/style.hpp>
+#include <bamboo/ui/scroll.hpp>
+#include <bamboo/ui/theme.hpp>
+#include <functional>
+#include <initializer_list>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace bamboo {
+
+// Fluent, value-type element handle. Every mutator writes through to the
+// frame arena immediately, so a chain like
+//
+//   div().flex_col().gap_3().child(text("hi"))
+//
+// never allocates and never leaves dangling references.
+class Element {
+public:
+    constexpr Element() = default;
+    explicit constexpr Element(NodeId id) : m_id(id) {}
+
+    [[nodiscard]] constexpr NodeId id() const { return m_id; }
+    [[nodiscard]] constexpr bool valid() const { return m_id != kInvalidNode; }
+    [[nodiscard]] Rect rect() const { return detail::frame().node(m_id).rect; }
+
+    // ── flex ───────────────────────────────────────────────────────────────
+    Element& flex() { st().direction = FlexDirection::Row; return *this; }
+    Element& flex_row() { return flex(); }
+    Element& flex_col() { st().direction = FlexDirection::Column; return *this; }
+    Element& grow(float v = 1.0f) { st().grow = v; return *this; }
+    Element& shrink(float v = 1.0f) { st().shrink = v; return *this; }
+    Element& basis(Length v) { st().flex_basis = v; return *this; }
+    // Wraps flow children onto new lines when the main axis runs out of room.
+    Element& wrap() { st().wrap = FlexWrap::Wrap; return *this; }
+    Element& nowrap() { st().wrap = FlexWrap::NoWrap; return *this; }
+
+    Element& items(Align a) { st().align_items = a; return *this; }
+    Element& items_start() { return items(Align::Start); }
+    Element& items_center() { return items(Align::Center); }
+    Element& items_end() { return items(Align::End); }
+    Element& items_stretch() { return items(Align::Stretch); }
+    Element& items_baseline() { return items(Align::Baseline); }
+
+    Element& justify(Justify j) { st().justify = j; return *this; }
+    Element& justify_start() { return justify(Justify::Start); }
+    Element& justify_center() { return justify(Justify::Center); }
+    Element& justify_end() { return justify(Justify::End); }
+    Element& justify_between() { return justify(Justify::SpaceBetween); }
+
+    // ── layout mode ────────────────────────────────────────────────────────
+    // CSS block flow: children stack vertically and fill the width.
+    Element& block() { st().display = Display::Block; return *this; }
+    Element& grid() { st().display = Display::Grid; return *this; }
+    // n equal columns / rows.
+    Element& grid_cols(int n) { st().grid_cols = equal_tracks(n); return *this; }
+    Element& grid_rows(int n) { st().grid_rows = equal_tracks(n); return *this; }
+    Element& grid_cols(GridTemplate t) { st().grid_cols = t; return *this; }
+    Element& grid_rows(GridTemplate t) { st().grid_rows = t; return *this; }
+    // repeat(auto-fill, minmax(min_width, 1fr)): as many equal columns as fit.
+    Element& grid_auto_fill(float min_width) {
+        st().grid_cols = GridTemplate{};
+        st().grid_cols.auto_fill = min_width;
+        return *this;
+    }
+    Element& grid_col(int c) { st().grid_column = c; return *this; }
+    Element& grid_row(int r) { st().grid_row = r; return *this; }
+    Element& grid_span(int cols, int rows = 1) {
+        st().grid_column_span = cols > 0 ? cols : 1;
+        st().grid_row_span = rows > 0 ? rows : 1;
+        return *this;
+    }
+    Element& order(int v) { st().order = v; return *this; }
+    Element& align_content(AlignContent a) { st().align_content = a; return *this; }
+    // Auto margins (margin(kAuto)) absorb the free space of the main axis.
+    Element& margin_auto_x() { st().margin.left = kAuto; st().margin.right = kAuto; return *this; }
+    Element& margin_auto_y() { st().margin.top = kAuto; st().margin.bottom = kAuto; return *this; }
+
+    Element& gap(float v) { st().gap = v; return *this; }
+    Element& gap_1() { return gap(4.0f); }
+    Element& gap_2() { return gap(8.0f); }
+    Element& gap_3() { return gap(12.0f); }
+    Element& gap_4() { return gap(16.0f); }
+    Element& gap_5() { return gap(20.0f); }
+    Element& gap_6() { return gap(24.0f); }
+
+    // ── sizing ─────────────────────────────────────────────────────────────
+    Element& w(Length v) { st().width = v; return *this; }
+    Element& h(Length v) { st().height = v; return *this; }
+    Element& size(Length w_, Length h_) { st().width = w_; st().height = h_; return *this; }
+    Element& size_full() { st().width = pct(100.0f); st().height = pct(100.0f); return *this; }
+    // width / height; 0 disables.
+    Element& aspect_ratio(float value) { st().aspect_ratio = value; return *this; }
+    Element& full_width() { st().width = pct(100.0f); return *this; }
+    Element& min_w(Length v) { st().min_w = v; return *this; }
+    Element& min_h(Length v) { st().min_h = v; return *this; }
+    Element& max_w(Length v) { st().max_w = v; return *this; }
+    Element& max_h(Length v) { st().max_h = v; return *this; }
+
+    // ── spacing ────────────────────────────────────────────────────────────
+    Element& p(float v) { st().padding = all(v); return *this; }
+    Element& px(float v) { st().padding.left = v; st().padding.right = v; return *this; }
+    Element& py(float v) { st().padding.top = v; st().padding.bottom = v; return *this; }
+    Element& pt(float v) { st().padding.top = v; return *this; }
+    Element& pr(float v) { st().padding.right = v; return *this; }
+    Element& pb(float v) { st().padding.bottom = v; return *this; }
+    Element& pl(float v) { st().padding.left = v; return *this; }
+
+    Element& p_1() { return p(4.0f); }
+    Element& p_2() { return p(8.0f); }
+    Element& p_3() { return p(12.0f); }
+    Element& p_4() { return p(16.0f); }
+    Element& p_5() { return p(20.0f); }
+    Element& p_6() { return p(24.0f); }
+    Element& p_8() { return p(32.0f); }
+
+    Element& m(float v) { st().margin = all(v); return *this; }
+    Element& mx(float v) { st().margin.left = v; st().margin.right = v; return *this; }
+    Element& my(float v) { st().margin.top = v; st().margin.bottom = v; return *this; }
+
+    // ── position ───────────────────────────────────────────────────────────
+    Element& absolute() { st().position = PositionMode::Absolute; return *this; }
+    // Layout components do not overlap by default. Opt in for badges, overlays
+    // or any deliberate collision.
+    Element& allow_overlap(bool value = true) {
+        st().overlap = value ? Overlap::Allow : Overlap::Avoid;
+        return *this;
+    }
+    Element& top(float v) { st().top = v; return *this; }
+    Element& right(float v) { st().right = v; return *this; }
+    Element& bottom(float v) { st().bottom = v; return *this; }
+    Element& left(float v) { st().left = v; return *this; }
+
+    // ── paint ──────────────────────────────────────────────────────────────
+    Element& bg(Color c) { st().bg = c; return *this; }
+    // Paints a linear ramp across this node's box instead of a flat fill. The
+    // angle is in degrees: 0 is left to right, 90 is top to bottom. Both stops
+    // keep their own alpha, so `bg_gradient(fg, transparent)` fades out.
+    Element& bg_gradient(Color from, Color to, float angle = 0.0f) {
+        Style& s = st();
+        s.gradient.from = from;
+        s.gradient.to = to;
+        s.gradient.angle = angle;
+        s.gradient.enabled = true;
+        return *this;
+    }
+    Element& opacity(float v) { st().opacity = v; return *this; }
+
+    // Backdrop effect (see components/effects). `blur` is the gaussian sigma.
+    Element& effect(Effect value) { st().effect = value; return *this; }
+    Element& blur(float sigma) {
+        st().effect.kind = EffectKind::Blur;
+        st().effect.blur = sigma;
+        return *this;
+    }
+    Element& blur_mask(float top, float bottom) {
+        st().effect.mask_top = top;
+        st().effect.mask_bottom = bottom;
+        return *this;
+    }
+    // Paints this subtree on its own layer above the base tree. Higher numbers
+    // sit on top; 0 keeps the normal tree order.
+    Element& index(int v) { st().index = v; return *this; }
+
+    Element& rounded(float r) { st().radius = Radius4{r, r, r, r}; return *this; }
+    Element& rounded_full() { return rounded(9999.0f); }
+    Element& rounded_sm() { return rounded(Theme::current().radius_sm); }
+    Element& rounded_md() { return rounded(Theme::current().radius_md); }
+    Element& rounded_lg() { return rounded(Theme::current().radius_lg); }
+    Element& rounded_xl() { return rounded(Theme::current().radius_xl); }
+    Element& rounded_tl(float r) { st().radius.tl = r; return *this; }
+    Element& rounded_tr(float r) { st().radius.tr = r; return *this; }
+    Element& rounded_br(float r) { st().radius.br = r; return *this; }
+    Element& rounded_bl(float r) { st().radius.bl = r; return *this; }
+
+    Element& border(float width, Color c) {
+        st().border_width = width;
+        st().border_color = c;
+        return *this;
+    }
+    Element& border_color(Color c) { st().border_color = c; return *this; }
+    // ── shadows ────────────────────────────────────────────────────────────
+    // The paint is derived from this node's own box and radii; the layer only
+    // says how far, how soft and what color. A transparent color keeps the
+    // theme's token, so no component owns a shadow hex.
+    Element& shadow(const ShadowLayer& layer) {
+        ShadowStack& stack = st().shadows;
+        stack.layers[0] = layer;
+        stack.count = 1;
+        return *this;
+    }
+    // Layers stack far to near, up to kMaxShadowLayers. Extra ones are ignored.
+    Element& shadow_add(const ShadowLayer& layer) {
+        ShadowStack& stack = st().shadows;
+        if (stack.count >= kMaxShadowLayers) return *this;
+        stack.layers[stack.count++] = layer;
+        return *this;
+    }
+    Element& shadow_stack(std::initializer_list<ShadowLayer> layers) {
+        ShadowStack& stack = st().shadows;
+        stack.count = 0;
+        for (const ShadowLayer& layer : layers) {
+            if (stack.count >= kMaxShadowLayers) break;
+            stack.layers[stack.count++] = layer;
+        }
+        return *this;
+    }
+    Element& no_shadow() {
+        st().shadows.count = 0;
+        return *this;
+    }
+    // Compatibilidad: la firma anterior de una sola capa.
+    Element& shadow(float blur, float dy, Color c) {
+        return shadow(ShadowLayer{0.0f, dy, blur, 0.0f, c});
+    }
+    // Presets: los tamaños salen del tema, el color queda implícito para que
+    // cambiar de tema repinte sin reconstruir.
+    Element& shadow_sm() {
+        const Theme& theme = Theme::current();
+        return shadow(ShadowLayer{0.0f, theme.shadow_dy_sm, theme.shadow_blur_sm, 0.0f,
+                                  colors::transparent});
+    }
+    Element& shadow_md() {
+        const Theme& theme = Theme::current();
+        return shadow(ShadowLayer{0.0f, theme.shadow_dy_md, theme.shadow_blur_md, 0.0f,
+                                  colors::transparent});
+    }
+    Element& shadow_lg() {
+        const Theme& theme = Theme::current();
+        return shadow(ShadowLayer{0.0f, theme.shadow_dy_lg, theme.shadow_blur_lg, 0.0f,
+                                  colors::transparent});
+    }
+    // Elevation on hover: copies the current paint so only the shadow changes.
+    Element& shadow_hover(const ShadowLayer& layer) {
+        Style hover = st();
+        hover.shadows.layers[0] = layer;
+        hover.shadows.count = 1;
+        return hover_style(hover);
+    }
+    // Paint-only motion: the whole subtree shifts, this node's own paint also
+    // scales about its center. Neither reflows nor moves a hit region.
+    Element& anim_offset(float x, float y) {
+        st().anim_offset_x = x;
+        st().anim_offset_y = y;
+        return *this;
+    }
+    Element& anim_scale(float s) { st().anim_scale = s; return *this; }
+
+    Element& clip() { st().clip = true; return *this; }
+
+    // ── text style surface (generic: any node may render text) ─────────────────
+    // Named scales and presets belong to the component that owns them.
+    Element& text_size(float v) { st().font_size = v; return *this; }
+    Element& text_color(Color c) { st().text_color = c; return *this; }
+    Element& text_runs(std::vector<TextRun> runs) {
+        detail::frame().node(m_id).runs = std::move(runs);
+        return *this;
+    }
+    // Paints an analytic shape inscribed in this node's box: a rounded rect, a
+    // line at any angle, a triangle/polygon or an ellipse, each with its own
+    // stroke width. One SDF instance, same cost as a plain rect.
+    Element& shape(const ShapePaint& paint) {
+        detail::frame().node(m_id).shape_paint = paint;
+        return *this;
+    }
+
+    // Fills an arbitrary closed polygon (points in node-box-local logical
+    // px) with bezier-rounded corners - the Monaco-style selection blob.
+    Element& polygon_points(std::vector<std::pair<float, float>> points, Color fill,
+                            float corner_radius = 0.0f) {
+        ShapePaint paint;
+        paint.kind = ShapeKind::Polygon;
+        paint.fill = fill;
+        paint.corner_radius = corner_radius;
+        paint.points.reserve(points.size());
+        for (const auto& pt : points) paint.points.push_back({pt.first, pt.second});
+        detail::frame().node(m_id).shape_paint = paint;
+        return *this;
+    }
+
+    // Attaches a monochrome SVG rendered inside this node's box.
+    // Draws the icon stretched over the node box (ignore its natural aspect).
+    Element& icon_stretch() { st().icon_stretch = true; return *this; }
+
+    Element& icon_svg(std::string svg) {
+        Node& n = detail::frame().node(m_id);
+        n.icon_svg = std::move(svg);
+        // Hash it once here: hashing it in the renderer cost two passes over
+        // every icon's source on every frame.
+        uint64_t a = 0xCBF29CE484222325ull, b = 0x27D4EB2F165667C5ull;
+        for (const char c : n.icon_svg) {
+            a ^= uint8_t(c);
+            a *= 0x100000001B3ull;
+            b ^= uint8_t(c);
+            b *= 0x100000001B3ull;
+        }
+        n.icon_hash_a = a;
+        n.icon_hash_b = b;
+        return *this;
+    }
+    Element& image_path(std::string path) {
+        detail::frame().node(m_id).image_path = std::move(path);
+        return *this;
+    }
+    Element& image_fit(ImageFit fit) {
+        detail::frame().node(m_id).image_fit = fit;
+        return *this;
+    }
+    Element& icon_tint(Color c) {
+        Node& n = detail::frame().node(m_id);
+        n.icon_tint = c;
+        n.icon_tinted = true;
+        return *this;
+    }
+
+    Element& editable(bool value = true) {
+        detail::frame().node(m_id).editable = value;
+        return *this;
+    }
+    Element& multiline(bool value = true) {
+        detail::frame().node(m_id).multiline = value;
+        return *this;
+    }
+    Element& selection_bezier(bool value = true) {
+        detail::frame().node(m_id).selection_bezier = value;
+        return *this;
+    }
+    Element& text_placeholder(bool value = true) {
+        detail::frame().node(m_id).text_placeholder = value;
+        return *this;
+    }
+
+    // User-resizable boxes. The grip is normally an absolute child placed in a
+    // corner; dragging it updates the nearest resizable parent.
+    Element& resizable(bool value = true) {
+        detail::frame().node(m_id).resizable = value;
+        return *this;
+    }
+    Element& resize_grip(bool value = true) {
+        detail::frame().node(m_id).resize_grip = value;
+        return *this;
+    }
+    Element& resize_key(std::string_view key) {
+        detail::frame().node(m_id).resize_key.assign(key);
+        return *this;
+    }
+    Element& resize_limits(float min_w_, float min_h_) {
+        Node& n = detail::frame().node(m_id);
+        n.resize_min_w = min_w_;
+        n.resize_min_h = min_h_;
+        return *this;
+    }
+
+    // Split bar between two flow siblings. The bar keeps its own thickness and
+    // the host gives the two adjacent siblings the remaining main-axis space.
+    Element& splitter(FlexDirection axis) {
+        Node& n = detail::frame().node(m_id);
+        n.splitter = true;
+        n.split_axis = axis;
+        return *this;
+    }
+    Element& split_ratio(float v) {
+        detail::frame().node(m_id).split_ratio = v;
+        return *this;
+    }
+    Element& split_limits(float min_a, float min_b) {
+        Node& n = detail::frame().node(m_id);
+        n.split_min_a = min_a;
+        n.split_min_b = min_b;
+        return *this;
+    }
+    Element& split_radius(float r) {
+        detail::frame().node(m_id).split_radius = r;
+        return *this;
+    }
+    Element& split_style_panels(bool v) {
+        detail::frame().node(m_id).split_style_panels = v;
+        return *this;
+    }
+    Element& split_key(std::string_view key) {
+        detail::frame().node(m_id).split_key.assign(key);
+        return *this;
+    }
+    Element& font_weight(FontWeight w_) { st().font_weight = w_; return *this; }
+    Element& font_family(std::string_view name) { st().font_family = std::string(name); return *this; }
+    Element& letter_spacing(float v) { st().letter_spacing = v; return *this; }
+    Element& leading(float v) { st().line_height = v; return *this; }
+    // Discord's squircle: the rect SDF's corners take a power-norm of this
+    // exponent instead of a circle (4 is Discord's). Needs rounded(half size).
+    Element& superellipse(float power) { st().superellipse = power; return *this; }
+    Element& text_align(TextAlign a) { st().text_align = a; return *this; }
+    Element& text_wrap(TextWrap w_) { st().text_wrap = w_; return *this; }
+        Element& line_clamp(int lines) {
+        st().line_clamp = lines;
+        return *this;
+    }
+
+    // Text selection is on by default; chrome labels turn it off so a click
+    // there never starts a selection or shows the I-beam.
+    Element& text_selectable(bool value = true) {
+        detail::frame().node(m_id).text_selectable = value;
+        return *this;
+    }
+    // Texto en una sola linea: lo que no entra se corta con "..." en vez de
+    // bajar a la linea siguiente. Es el modo que quieren las filas, los titulos
+    // y cualquier texto que no puede cambiar de alto.
+    Element& ellipsis() {
+        st().text_wrap = TextWrap::Ellipsis;
+        st().line_clamp = 1;
+        return *this;
+    }
+    Element& translate_pct(float x, float y) {
+        st().translate_pct_x = x;
+        st().translate_pct_y = y;
+        return *this;
+    }
+    Element& text_offset(float x, float y) {
+        st().text_offset_x = x;
+        st().text_offset_y = y;
+        return *this;
+    }
+
+    // Alternate paint used while the node is hovered. Copy the current style
+    // first so unrelated fields keep their base values.
+    Element& hover_style(const Style& s) {
+        Node& n = detail::frame().node(m_id);
+        n.has_hover_style = true;
+        n.hover_style = s;
+        return *this;
+    }
+
+    // ── composition ────────────────────────────────────────────────────────
+    Element& child(Element&& c) {
+        if (c.m_id != kInvalidNode) detail::frame().append(m_id, c.m_id);
+        return *this;
+    }
+    Element& child(const Element& c) {
+        if (c.m_id != kInvalidNode) detail::frame().append(m_id, c.m_id);
+        return *this;
+    }
+
+    template <class F>
+    Element& when(bool condition, F&& fn) {
+        if (condition) fn(*this);
+        return *this;
+    }
+
+    Element& on_click(std::function<void()> fn) {
+        detail::frame().node(m_id).on_click = std::move(fn);
+        return *this;
+    }
+
+    // Pointer position inside this element when the right button goes down.
+    Element& on_right_click(std::function<void(float, float)> fn) {
+        detail::frame().node(m_id).on_right_click = std::move(fn);
+        return *this;
+    }
+
+    // Runs when a pointer press lands outside this element's subtree. Overlays
+    // use it to close themselves when you click anywhere else.
+    Element& on_click_outside(std::function<void()> fn) {
+        detail::frame().node(m_id).on_click_outside = std::move(fn);
+        return *this;
+    }
+
+    Element& on_drag(std::function<void(float)> fn) {
+        Node& n = detail::frame().node(m_id);
+        n.on_drag = std::move(fn);
+        n.draggable = bool(n.on_drag);
+        return *this;
+    }
+    Element& drag_vertical(bool value = true) {
+        detail::frame().node(m_id).drag_vertical = value;
+        return *this;
+    }
+    // Drag surface that needs both axes: local normalized (x, y) with the
+    // origin at the top-left. The press itself arrives here too, so a 2D pad
+    // can jump straight to the point that was clicked.
+    Element& on_drag_xy(std::function<void(float, float)> fn) {
+        Node& n = detail::frame().node(m_id);
+        n.on_drag_xy = std::move(fn);
+        n.draggable = bool(n.on_drag_xy);
+        return *this;
+    }
+    // ── drag & drop ────────────────────────────────────────────────────────
+    // Any node can be picked up: a button, a card, a whole container. `key` is
+    // the payload identity a drop target receives; `group` (optional) ties
+    // several items together, and grabbing one of them moves them all. A node
+    // can be a source and a target at the same time, so A can be dropped on B
+    // and B on A.
+    Element& drag_item(std::string key, std::string group = {}) {
+        Node& n = detail::frame().node(m_id);
+        n.drag_item = true;
+        n.drag_key = std::move(key);
+        n.drag_group = std::move(group);
+        return *this;
+    }
+
+    // Axis the picked-up node travels along: `Free` follows the pointer in
+    // both axes, the other two keep the grabbed point under the cursor while
+    // sliding along one axis, clamped to the nearest `drag_bounds` ancestor.
+    Element& drag_axis(DragAxis axis) {
+        detail::frame().node(m_id).drag_axis = axis;
+        return *this;
+    }
+
+    // Marks this node as the box a one-axis drag is clamped to: the pill
+    // stops at its edges instead of leaving the strip lane.
+    Element& drag_bounds(bool value = true) {
+        detail::frame().node(m_id).drag_bounds = value;
+        return *this;
+    }
+
+    // Accepts items dropped on this node. `accepts` is "*" (or empty) for any
+    // payload, or a comma separated list of item keys and group names.
+    Element& drop_target(std::string accepts = "*",
+                         std::function<void(const DropEvent&)> on_drop = {}) {
+        Node& n = detail::frame().node(m_id);
+        n.drop_target = true;
+        n.drop_accept = std::move(accepts);
+        n.on_drop = std::move(on_drop);
+        return *this;
+    }
+
+    // Handler only: keeps whatever `drop_target` already configured.
+    Element& on_drop(std::function<void(const DropEvent&)> fn) {
+        detail::frame().node(m_id).on_drop = std::move(fn);
+        return *this;
+    }
+
+    Element& on_drag_start(std::function<void()> fn) {
+        detail::frame().node(m_id).on_drag_start = std::move(fn);
+        return *this;
+    }
+
+    // Reports the full UTF-8 buffer when an editable node changes. The host
+    // invokes it before the next build, so it is safe to update app state here.
+    Element& on_text_change(std::function<void(const std::string&)> fn) {
+        detail::frame().node(m_id).on_text_change = std::move(fn);
+        return *this;
+    }
+
+    // Enter while this node (or a descendant, e.g. a text field's editor) is
+    // focused. Returning true from a handler is not needed: it consumes Enter
+    // instead of inserting a newline.
+    Element& on_enter(std::function<void()> fn) {
+        detail::frame().node(m_id).on_enter = std::move(fn);
+        return *this;
+    }
+    // Escape pressed while this node (or a descendant) has keyboard focus.
+    Element& on_escape(std::function<void()> fn) {
+        detail::frame().node(m_id).on_escape = std::move(fn);
+        return *this;
+    }
+
+    // Marks this node as a focusable surface for components that behave like
+    // full apps (own buffer, own selection, own keyboard model). A press on
+    // the node or a descendant focuses it (by key()); key/char events are
+    // offered to on_key/on_char first, and only unconsumed events reach the
+    // host's text-edit fields. The node needs a key() to survive rebuilds.
+    Element& focusable(bool value = true) {
+        detail::frame().node(m_id).focusable = value;
+        return *this;
+    }
+    // Key event for a focused surface: GLFW key/action/mods. Return true to
+    // consume (the host's editing fields and window shortcuts are skipped).
+    Element& on_key(std::function<bool(int key, int action, int mods)> fn) {
+        detail::frame().node(m_id).on_key = std::move(fn);
+        return *this;
+    }
+    // Character event (committed text) for a focused surface. Return true to
+    // consume.
+    Element& on_char(std::function<bool(unsigned int codepoint)> fn) {
+        detail::frame().node(m_id).on_char = std::move(fn);
+        return *this;
+    }
+    // Pointer press on this surface (local px). Implies a capture: move/up
+    // keep coming here until release, and the release click is consumed.
+    Element& on_pointer_down(std::function<void(float, float)> fn) {
+        detail::frame().node(m_id).on_pointer_down = std::move(fn);
+        return *this;
+    }
+    Element& on_pointer_move(std::function<void(float, float)> fn) {
+        detail::frame().node(m_id).on_pointer_move = std::move(fn);
+        return *this;
+    }
+    Element& on_pointer_up(std::function<void(float, float)> fn) {
+        detail::frame().node(m_id).on_pointer_up = std::move(fn);
+        return *this;
+    }
+
+    // Scroll behavior. Base and containers enable this from their own props;
+    // any layout node can opt in when it needs a clipped scrolling viewport.
+    Element& scroll_enabled(bool value = true) {
+        st().scroll.enabled = value;
+        return *this;
+    }
+    Element& scroll_options(const ScrollOptions& options) {
+        st().scroll = options;
+        return *this;
+    }
+    Element& scroll_reveal(ScrollbarReveal reveal) {
+        st().scroll.reveal = reveal;
+        return *this;
+    }
+    Element& scroll_reveal_on_hover(bool value = true) {
+        st().scroll.reveal = value ? ScrollbarReveal::OnContainerHover
+                                    : ScrollbarReveal::Visible;
+        return *this;
+    }
+    Element& scroll_key(std::string_view key) {
+        detail::frame().node(m_id).scroll_key.assign(key);
+        return *this;
+    }
+    Element& virtualized(bool value = true) {
+        detail::frame().node(m_id).virtualized = value;
+        return *this;
+    }
+    Element& virtual_row_height(float value) {
+        detail::frame().node(m_id).virtual_row_height = value;
+        return *this;
+    }
+    Element& virtual_overscan_rows(float value) {
+        detail::frame().node(m_id).virtual_overscan_rows = value;
+        return *this;
+    }
+
+    // Per-node shortcut policy. The host still consults the global
+    // bamboo::shortcuts policy, so either layer can disable a binding.
+    Element& shortcut_enabled(Shortcut shortcut, bool value = true) {
+        Node& n = detail::frame().node(m_id);
+        if (value) {
+            n.disabled_shortcuts &= ~shortcut_mask(shortcut);
+        } else {
+            n.disabled_shortcuts |= shortcut_mask(shortcut);
+        }
+        return *this;
+    }
+    Element& disable_shortcut(Shortcut shortcut) {
+        return shortcut_enabled(shortcut, false);
+    }
+    Element& shortcuts_enabled(bool value) {
+        Node& n = detail::frame().node(m_id);
+        n.disabled_shortcuts = value ? 0 : (shortcut_mask(Shortcut::SelectAll) |
+                                            shortcut_mask(Shortcut::Copy) |
+                                            shortcut_mask(Shortcut::Cut) |
+                                            shortcut_mask(Shortcut::Paste));
+        return *this;
+    }
+
+    Element& on_hover_enter(std::function<void()> fn) {
+        detail::frame().node(m_id).on_hover_enter = std::move(fn);
+        return *this;
+    }
+
+    Element& on_hover_leave(std::function<void()> fn) {
+        detail::frame().node(m_id).on_hover_leave = std::move(fn);
+        return *this;
+    }
+
+    Element& key(std::string_view k) {
+        detail::frame().node(m_id).key.assign(k);
+        return *this;
+    }
+
+    [[nodiscard]] Style& style() { return st(); }
+    [[nodiscard]] const Style& style() const { return detail::frame().node(m_id).style; }
+
+private:
+    Style& st() { return detail::frame().node(m_id).style; }
+
+    NodeId m_id = kInvalidNode;
+};
+
+// ── Primitives ──────────────────────────────────────────────────────────────
+inline Element div() { return Element(detail::frame().create(NodeKind::Container)); }
+inline Element row() { return div().flex(); }
+inline Element col() { return div().flex_col(); }
+inline Element text(std::string_view value) {
+    return Element(detail::frame().create(NodeKind::Text, value));
+}
+inline Element spacer() { return div().grow(); }
+
+} // namespace bamboo

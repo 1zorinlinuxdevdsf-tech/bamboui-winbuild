@@ -1,0 +1,21 @@
+#include "../renderer.hpp"
+
+namespace bamboo::render {
+
+// Barrier dispatch lives here so the generic machinery in renderer.cpp (paint
+// order, the scene target, segment drawing) never knows which effect it is
+// running. A new backdrop effect adds its EffectKind, an execute_*_op in its
+// own folder under src/render/effects/, and one case below.
+void Renderer::execute_effect_op(const BlurOp& op, wgpu::CommandEncoder& encoder,
+                                 const wgpu::BindGroup& globals_bg, float scale) {
+    switch (op.kind) {
+        case EffectKind::Blur:
+            execute_blur_op(op, encoder, globals_bg, scale);
+            break;
+        case EffectKind::None:
+        default:
+            break;
+    }
+}
+
+} // namespace bamboo::render

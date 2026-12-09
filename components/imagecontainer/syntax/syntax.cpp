@@ -1,0 +1,105 @@
+#include <bamboo/components/imagecontainer/ImageContainerSyntax.hpp>
+
+#include <bamboo/ui/theme.hpp>
+
+#include <algorithm>
+#include <string_view>
+
+namespace bamboo::imagecontainer::syntax {
+
+namespace {
+
+std::string_view trim(std::string_view value) {
+    while (!value.empty() && (value.front() == ' ' || value.front() == '\t')) {
+        value.remove_prefix(1);
+    }
+    while (!value.empty() && (value.back() == ' ' || value.back() == '\t')) {
+        value.remove_suffix(1);
+    }
+    return value;
+}
+
+int hex_digit(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+bool parse_hex(std::string_view text, Color& out) {
+    if (text.size() < 2 || text.front() != '#') return false;
+    text.remove_prefix(1);
+    if (text.size() != 3 && text.size() != 6 && text.size() != 8) return false;
+    for (char c : text) {
+        if (hex_digit(c) < 0) return false;
+    }
+    if (text.size() == 3) {
+        out = Color{uint8_t(hex_digit(text[0]) * 17), uint8_t(hex_digit(text[1]) * 17),
+                    uint8_t(hex_digit(text[2]) * 17), 255};
+        return true;
+    }
+    const auto byte = [&](size_t i) {
+        return uint8_t(hex_digit(text[i]) * 16 + hex_digit(text[i + 1]));
+    };
+    out = Color{byte(0), byte(2), byte(4), text.size() == 8 ? byte(6) : uint8_t(255)};
+    return true;
+}
+
+Color parse_color(std::string_view text, Color fallback) {
+    text = trim(text);
+    if (text.empty()) return fallback;
+    if (text == "none" || text == "transparent") return colors::transparent;
+
+    const Theme& theme = Theme::current();
+    if (text == "bg") return theme.bg;
+    if (text == "surface") return theme.surface;
+    if (text == "surface_alt") return theme.surface_alt;
+    if (text == "fg") return theme.fg;
+    if (text == "fg_muted") return theme.fg_muted;
+    if (text == "border") return theme.border;
+    if (text == "primary") return theme.primary;
+    if (text == "primary_fg") return theme.primary_fg;
+    if (text == "danger") return theme.danger;
+    if (text == "success") return theme.success;
+
+    Color parsed;
+    if (parse_hex(text, parsed)) return parsed;
+    return fallback;
+}
+
+float corner(float value, float fallback) {
+    return value >= 0.0f ? value : fallback;
+}
+
+} // namespace
+
+ImageFit image_fit(Fit fit) {
+    switch (fit) {
+        case Fit::Stretch: return ImageFit::Stretch;
+        case Fit::Contain: return ImageFit::Contain;
+        case Fit::Cover: return ImageFit::Cover;
+    }
+    return ImageFit::Cover;
+}
+
+void apply(Element& el, const ImageContainerProps& props, float width, float height) {
+    const Theme& theme = Theme::current();
+    const float border_width = props.border ? props.border_width : 0.0f;
+    const Color border =
+        border_width > 0.0f ? parse_color(props.border_color, theme.border)
+                            : colors::transparent;
+    const Color background = parse_color(props.background, colors::transparent);
+    const float radius = props.radius < 0.0f ? theme.radius_md : props.radius;
+
+    el.w(px(width))
+        .h(px(height))
+        .bg(background)
+        .border(border_width, border)
+        .rounded_tl(corner(props.radius_tl, radius))
+        .rounded_tr(corner(props.radius_tr, radius))
+        .rounded_br(corner(props.radius_br, radius))
+        .rounded_bl(corner(props.radius_bl, radius))
+        .opacity(props.opacity);
+}
+
+} // namespace bamboo::imagecontainer::syntax

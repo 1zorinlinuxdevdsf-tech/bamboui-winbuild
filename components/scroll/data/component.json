@@ -1,0 +1,27 @@
+{
+  "id": "scroll",
+  "name": "Scroll",
+  "version": "0.1.0",
+  "entry": "scroll",
+  "description": "Vertical, horizontal or two-axis scrolling viewport with thin capsule scrollbars.",
+  "props": {
+    "width": { "type": "number", "default": 0 },
+    "height": { "type": "number", "default": 0 },
+    "padding": { "type": "number", "default": 0 },
+    "gap": { "type": "number", "default": 0 },
+    "scroll": { "type": "boolean", "default": true },
+    "scrollbar": { "type": "string", "default": "auto" },
+    "scrollbar_side": { "type": "string", "default": "right" },
+    "scroll_axis": { "type": "string", "default": "vertical" },
+    "scroll_horizontal": { "type": "boolean", "default": false },
+    "scrollbar_width": { "type": "number", "default": 4 },
+    "scrollbar_hover_width": { "type": "number", "default": 8 },
+    "scrollbar_inset": { "type": "number", "default": 2 },
+    "scrollbar_radius": { "type": "number", "default": -1 },
+    "scrollbar_min_thumb": { "type": "number", "default": 20 },
+    "scrollbar_reserve": { "type": "boolean", "default": true },
+    "scrollbar_color": { "type": "string", "default": "" },
+    "scrollbar_track_color": { "type": "string", "default": "" },
+    "scroll_key": { "type": "string", "default": "" }
+  }
+}

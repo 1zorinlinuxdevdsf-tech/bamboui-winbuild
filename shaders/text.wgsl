@@ -1,0 +1,136 @@
+// BamboUI · text pipeline
+// Instanced glyph quads sampling an R8 glyph atlas.
+
+struct Globals {
+    resolution: vec2<f32>,
+    _pad: vec2<f32>,
+};
+
+@group(0) @binding(0) var<uniform> globals: Globals;
+
+struct Glyph {
+    rect: vec4<f32>,   // x, y, w, h (logical px)
+    uv: vec4<f32>,     // u0, v0, u1, v1
+    color: vec4<f32>,  // premultiplied
+    clip: vec4<f32>,   // x, y, w, h; w/h <= 0 means no clip
+    params: vec4<f32>, // x: 1 = premultiplied color glyph (emoji)
+};
+
+@group(0) @binding(1) var<storage, read> glyphs: array<Glyph>;
+@group(0) @binding(2) var atlas_tex: texture_2d<f32>;
+@group(0) @binding(3) var atlas_sampler: sampler;
+
+// The colour arrives as a flat varying, so a glyph fragment samples the atlas
+// and nothing else: no storage-buffer load per pixel.
+struct VSOut {
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) @interpolate(flat) color: vec4<f32>,
+    @location(2) @interpolate(flat) params: vec4<f32>,
+};
+
+const QUAD: array<vec2<f32>, 6> = array<vec2<f32>, 6>(
+    vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(0.0, 1.0),
+    vec2<f32>(1.0, 0.0), vec2<f32>(1.0, 1.0), vec2<f32>(0.0, 1.0),
+);
+
+@vertex
+fn vs_main(@builtin(vertex_index) vid: u32,
+           @builtin(instance_index) iid: u32) -> VSOut {
+    let g = glyphs[iid];
+    let q = QUAD[vid];
+
+    var origin = vec2<f32>(g.rect.x, g.rect.y);
+    var size = vec2<f32>(g.rect.z, g.rect.w);
+    var uv0 = g.uv.xy;
+    var uv1 = g.uv.zw;
+
+    // Clip by shrinking the quad: a glyph outside its viewport rasterises no
+    // fragments at all, and no texture is fetched for it.
+    if (g.clip.z > 0.0 && g.clip.w > 0.0) {
+        let lo = max(origin, vec2<f32>(g.clip.x, g.clip.y));
+        let hi = min(origin + size,
+                     vec2<f32>(g.clip.x + g.clip.z, g.clip.y + g.clip.w));
+        if (hi.x <= lo.x || hi.y <= lo.y) {
+            var culled: VSOut;
+            culled.position = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+            culled.uv = g.uv.xy;
+            culled.color = g.color;
+            culled.params = g.params;
+            return culled;
+        }
+        // The visible part keeps the texture coordinates of the whole quad,
+        // so a half-clipped glyph still samples the right texels.
+        let inv = vec2<f32>(1.0) /
+                  max(vec2<f32>(g.rect.z, g.rect.w), vec2<f32>(0.000001, 0.000001));
+        uv0 = mix(g.uv.xy, g.uv.zw, (lo - origin) * inv);
+        uv1 = mix(g.uv.xy, g.uv.zw, (hi - origin) * inv);
+        origin = lo;
+        size = hi - lo;
+    }
+
+    let p = origin + q * size;
+
+    var out: VSOut;
+    out.position = vec4<f32>(
+        (p.x / globals.resolution.x) * 2.0 - 1.0,
+        1.0 - (p.y / globals.resolution.y) * 2.0,
+        0.0, 1.0);
+    out.uv = mix(uv0, uv1, q);
+    out.color = g.color;
+    out.params = g.params;
+    return out;
+}
+
+// Contrast + gamma correction for glyph coverage, adapted from Windows
+// Terminal and GPUI (zed-industries/gpui, MIT). Blending happens in sRGB
+// space, so raw coverage makes text look too thin or too heavy depending on
+// the background; this restores the intended perceptual weight.
+const GAMMA_RATIOS: vec4<f32> = vec4<f32>(0.14805, -0.89468, 1.47588, -0.32467);
+const GRAYSCALE_ENHANCED_CONTRAST: f32 = 1.0;
+
+fn color_brightness(color: vec3<f32>) -> f32 {
+    // REC. 601 luminance: perceived brightness of the text colour.
+    return dot(color, vec3<f32>(0.30, 0.59, 0.11));
+}
+
+fn light_on_dark_contrast(enhanced_contrast: f32, color: vec3<f32>) -> f32 {
+    let brightness = color_brightness(color);
+    // Dark text on a light background gets the full contrast boost; light
+    // text on dark already reads heavy and gets none.
+    let multiplier = clamp(4.0 * (0.75 - brightness), 0.0, 1.0);
+    return enhanced_contrast * multiplier;
+}
+
+fn enhance_contrast(alpha: f32, k: f32) -> f32 {
+    return alpha * (k + 1.0) / (alpha * k + 1.0);
+}
+
+fn apply_alpha_correction(a: f32, b: f32, g: vec4<f32>) -> f32 {
+    let brightness_adjustment = g.x * b + g.y;
+    let correction = brightness_adjustment * a + (g.z * b + g.w);
+    return a + a * (1.0 - a) * correction;
+}
+
+@fragment
+fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
+    // RGBA atlas: R/G/B carry per-subpixel coverage (LCD) or replicated
+    // grayscale coverage. Using the RGB mask preserves horizontal subpixel
+    // sharpness (Chromium-style); the alpha is the max coverage so blending
+    // stays correct at edges.
+    let mask = textureSample(atlas_tex, atlas_sampler, in.uv);
+    // Color glyphs (emoji) are premultiplied texels: emit as-is, no tint.
+    if (in.params.x > 0.5) {
+        return vec4<f32>(mask.rgb * in.color.a, mask.a * in.color.a);
+    }
+    let cov = mask.rgb;
+    let alpha = max(cov.r, max(cov.g, cov.b));
+    let k = light_on_dark_contrast(GRAYSCALE_ENHANCED_CONTRAST, in.color.rgb);
+    let corrected = apply_alpha_correction(enhance_contrast(alpha, k),
+                                          color_brightness(in.color.rgb),
+                                          GAMMA_RATIOS);
+    // Keep the per-channel shape of the mask while the overall opacity follows
+    // the corrected coverage.
+    let ratio = select(0.0, corrected / max(alpha, 1e-5), alpha > 0.0);
+    return vec4<f32>(in.color.rgb * cov * ratio, in.color.a * corrected);
+}

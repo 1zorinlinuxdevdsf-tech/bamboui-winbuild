@@ -1,0 +1,165 @@
+---
+title: "Layout y texto"
+group: architecture
+order: 30
+summary: "Los dos pases de layout (medir con memo, colocar) sobre flex/block/grid, y la pila de texto: FreeType + HarfBuzz + ICU, fuente embebida con fallback, runs y medición."
+---
+
+# Layout y texto
+
+Dos subsistemas sostienen todo lo demás: colocar cajas y romper texto. Se
+evalúan por separado y comparten una caché por generación, porque medir un
+subárbol muchas veces al mismo ancho es el coste caliente de cualquier frame.
+
+## Layout: medir, colocar y (aparte) desplazar
+
+`src/layout/layout.cpp` implementa `layout::compute` en dos pases
+sobre el `Frame`:
+
+1. **Medir** — tamaños intrínsecos bottom-up. Un nodo se re-mide solo si su
+   ancho disponible cambió desde la última visita (el memo guarda generación,
+   ancho y llamantes por nodo): el wrap y el camino de filas re-miden hijos
+   varias veces al mismo ancho, y la segunda visita es un no-op.
+2. **Colocar** — rects finales dentro del viewport, con la herencia resuelta
+   (fuente, tamaño y color de texto efectivos, baseline del primer hijo en
+   flujo para alinear por baseline).
+
+Modos de contenedor (`Display`): **flex** (el default: row/column, wrap,
+grow/shrink/basis, gap, align/justify, orden estable, posición absoluta,
+capas de solape explícitas), **block** (flujo vertical CSS: hijos apilados a
+ancho completo) y **grid** (tracks px/fr/auto hasta 12, colocación 0-based con
+spans, y auto-fill tipo repeat(auto-fill, minmax(min, 1fr))). Los porcentajes
+se resuelven contra el espacio definido del padre; aspect-ratio deriva el
+eje auto desde el definido.
+
+El scroll **no** pasa por aquí en régimen: la rueda anima un objetivo y
+`step_scroll` desplaza los rects ya colocados de cada viewport en
+movimiento, devolviendo true mientras dure el gesto. Solo el modo
+virtualizado reconstruye al rodar, porque debe pintar otra ventana de filas.
+
+## Texto: FreeType + HarfBuzz + ICU
+
+`src/text/` es la pila completa:
+
+- `font_db.cpp` — la base de fuentes: la Inter embebida como fuente por
+  defecto (leída desde memoria, sin fichero en disco) más un registro por
+  **familia** (peso/itálica desde los metadatos FreeType de cada cara). Vías
+  de carga: `set_default_font(ruta)` (una TTF/OTF por defecto),
+  `load_font_file(ruta)` (registra las caras de un fichero, todas las de un
+  TTC), `scan_system_fonts()` (escaneo síncrono de las carpetas de fuentes
+  del sistema: ver su coste en la guía de texto) y `load_google_fonts(url)`
+  (css2 → TTFs cacheados en `~/.cache/bamboo/fonts`, vía `font_fetcher.cpp`).
+  Un codepoint sin cubrir cae a `fallback_font()`, que carga perezosamente
+  caras Noto (p. ej. hebreo/árabe) la primera vez que falta un glifo.
+- `text_layout.cpp` — shaping con HarfBuzz (clusters por glifo), quiebre
+  de línea con las oportunidades de ICU (incluye bidi y grafemas), y
+  colocación de runs con enlaces clicables (regiones en coordenadas de
+  ventana), clamp de líneas y ellipsis.
+- El resultado se cachea por nodo entre frames (generación + ancho + texto):
+  un repaint (hover, caret, reflow por scroll) reutiliza el layout modelado
+  en vez de volver a romper líneas.
+
+Los componentes deciden qué texto llega: el nodo de texto pelado lleva una
+pasada plana; el componente text parsea markdown inline a runs
+(`components/text/syntax/markdown.cpp`) antes de llamar al layout. El
+core transporta runs, no parsea nada.
+
+## Medición al servicio de la vista
+
+El layout de texto es también una API pública de medición
+(`txt::api::measure` con y sin ancho de wrap), útil para reservar
+espacio antes de construir o para virtualizar filas de alto variable. El
+contador de llamadas y el tiempo de texto forman parte de los contadores de
+benchmark: en una app con mucho texto, text_ms y text_calls explican la
+diferencia mejor que el total.
+
+## Rendimiento a resoluciones altas
+
+El costo por frame no debe escalar con el tamaño de la ventana:
+
+- **Texto**: la tokenización (ICU) y el shaping por chunk se cachean sin
+  dependencia del ancho de wrap (`tokenize_cached`, `prepared_doc_cached`);
+  el wrap se rehace por ancho desde avances cacheados. La búsqueda de
+  fuentes es por mapa ordenado (`lower_bound`), no lineal sobre el registro.
+- **Medida**: el memo de layout reusa mediciones de una línea ya medida en
+  la misma generación; las pasadas flex no re-miden lo idéntico.
+- **Scroll virtualizado**: la ventana se reconstruye al salir del overscan
+  declarado (`virtual_overscan_rows`, 24 en el editor; default 12). El
+  patrón de host es leer `ui.scroll_offset(key)` al construir y recortar
+  la ventana; en Embedded el store por key ahora existe igual que en
+  AppState (offsets/targets persistidos entre rebuilds, aplicables en
+  `rebuild()`), y `set_wheel` persiste el target del gesto.
+- **Damage parcial (activo por defecto)**: los subárboles sin cambios
+  quedan en una textura retenida y solo se repintan los rects dañados,
+  con scissor **por rect** (nunca la unión: un fondo de contenedor emitido
+  por intersectar un rect no debe borrar contenido sano entre rects).
+  Los rects de daño se intersectan con el viewport y se descartan los
+  degenerados (ancho/alto 0, nodos fuera de pantalla); si un pase
+  calculado daría scissor vacío se salta entero — dibujar sin scissor
+  pintaría los fondos de contenedor emitidos (raíz incluida, a pantalla
+  completa) sobre la retenida sin repintar el contenido, borrando la UI
+  hasta el próximo hover/selección que la repinta por partes.
+  `BAMBOO_PARTIAL=0` lo desactiva (pintado directo a superficie). Ante
+  blur en escena, churn estructural alto o daño que cubre la mayor parte
+  del viewport se cae a repintado completo (fallbacks intactos).
+  Verificado píxel a píxel contra el pintado completo (harness offline y
+  A/B en ventana a 800p/1080p: abrir, tipear, borrar, drag, scrolls,
+  modal). El snapshot usa arena de paths (sin allocs por nodo), hashes por
+  combines, expansión de daño en un pase y memoización de subárboles
+  (`sub_hash`: `paint()` saltea subárboles intactos fuera del daño).
+  Costos medidos a 1080p con `BAMBOO_FPS_LOG=1` (`snap=` snapshot+decisión,
+  `snapw=` solo el walk): drag paint 0.03–0.05 ms (memo), tipeo 0.16 ms.
+  El scroll glide reutiliza el retenido por traslación: si todo el cambio
+  es un contenedor scroll desplazándose en píxeles enteros de dispositivo
+  (el glide se cuantiza a enteros en `step_scroll`, sin perder
+  monotonicidad ni el asentamiento exacto), la región válida se copia
+  desplazada vía la textura de escena y solo se repintan las franjas
+  expuestas, los tracks de scrollbar y el contenido que cambió bajo el
+  desplazamiento (hover, ediciones). Delta fraccionario, escala no entera
+  o cualquier cambio fuera del contenedor abortan al daño normal.
+  Medido a 1080p: 326 frames traducidos en ráfagas explorer+editor,
+  paint de glide 0.14–0.20 ms (antes ~0.65 ms a frame completo).
+  Sin texturas por capa: el retenido de escena completa más la
+  memoización ya retienen los subárboles estáticos caros — un panel
+  sintético de 320 tarjetas repinta en 0.09–0.19 ms con un overlay
+  dinámico encima, contra 1.2–2.7 ms a frame completo; hover y drag en
+  ventana miden 0.03–0.05 ms. Una caché de capas por subárbol agregaría
+  memoria y pases de blit sin ganancia medible sobre ese costo.
+- **FPS en tiempo real**: `BAMBOO_FPS_LOG=1` imprime cada 60 frames
+  presentados el fps sostenido y promedios por fase
+  (texto/paint/blur/present) desde los contadores de benchmark.
+
+## Presupuesto de memoria (rama optimize-memory)
+
+- **Fuentes del sistema perezosas**: `scan_system_fonts()` registra
+  metadata (familia/peso/cursiva) con una cara temporal y la destruye;
+  la cara real abre en el primer uso (`FontDb::get` →
+  `ensure_loaded`), y los bytes CBDT de caras a color solo entonces.
+  Antes cada archivo escaneado quedaba mapeado de por vida (las caras
+  CJK solas sumaban ~48 MB file-backed y >100 MB de heap en FT).
+- **Sin clang en el build por defecto**: `BAMBOO_HOT_REPL` ahora es OFF
+  por defecto (`cmake/BambooHot.cmake`); sin él no se enlazan
+  libclang/libLLVM en `libbamboo.so` y la recarga en caliente sigue por
+  el camino de build del sistema. Activarlo es opt-in de desarrollo.
+- **Caché de imágenes con presupuesto**: 64 MB de texturas raster en
+  LRU (`ImageCache::collect_garbage`, al inicio de cada frame).
+- **Trim al minimizar**: al pasar la ventana a iconificada, el loop en
+  `src/core/app.cpp` llama `Renderer::trim_memory()` — libera
+  retenida/escena/pirámide/cache de blur, achica los buffers de
+  instancias a su tamaño inicial, limpia snapshot+arena y la caché de
+  imágenes, y hace `malloc_trim`. Todo se recrea perezosamente al
+  mostrar de nuevo. Medido en scrakk-studio-n (1280×800): PSS
+  631 MB → 163 MB visible / 149 MB minimizada (clang fuera −55 MB,
+  fuentes lazy el resto).
+
+## Límites
+
+- Flex es un subconjunto, suficiente para apps reales pero no CSS completo:
+  sin márgenes negativos de verdad ni alineaciones exóticas del spec.
+- Un solo estilo de shaping por run (peso/cursiva del run); el color y los
+  chips de fondo son pintura, no afectan a la medición.
+
+## Siguientes pasos
+
+- [Guía de Layout](../guides/layout.md) — la superficie fluida.
+- [Guía de Texto](../guides/text.md) — markdown, wrap y runs.

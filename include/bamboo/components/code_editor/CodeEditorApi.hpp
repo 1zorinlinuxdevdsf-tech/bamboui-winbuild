@@ -1,0 +1,107 @@
+#pragma once
+#include <bamboo/components/code_editor/CodeEditorTypes.hpp>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace bamboo { class Ui; }
+
+namespace bamboo::code_editor {
+
+// Builds a full editor surface (buffer, selection, gutter, scrolling,
+// keyboard/pointer input) as one focusable component. State survives
+// rebuilds under props.name; distinct names are distinct documents.
+Element build(Ui& ui, const CodeEditorProps& props);
+
+// Current buffer text for the named editor (empty when unknown).
+std::string buffer_text(std::string_view name);
+
+// Drops the named editor's state (call when its tab/document closes).
+void close_editor(std::string_view name);
+
+// --- Editor font -------------------------------------------------------------
+// Editors render in a monospace font by default: the engine embeds Obel Mono
+// (the Innerta / scrakk-web editor mono, with Lilex as fallback chain) and
+// the generic family "monospace" resolves to it. The UI/theme default font
+// never reaches the editor on its own. Change the editor font with:
+//   * CodeEditorProps::font_family per build (explicit family), or
+//   * set_default_editor_font_family() for every default editor, or
+//   * set_editor_font_family(name, ...) for one editor instance.
+// An empty family resets to the embedded "monospace" default.
+void set_default_editor_font_family(std::string_view family);
+std::string default_editor_font_family(); // "monospace" until changed
+void set_editor_font_family(std::string_view editor_name, std::string_view family);
+std::string editor_font_family(std::string_view editor_name); // effective family
+
+// --- Zoom + registrable shortcuts --------------------------------------------
+// Zoom is a per-editor scale over CodeEditorProps::size (1.0 = 100%). The
+// built-in ZoomIn/ZoomOut/ZoomReset shortcut actions change it (defaults:
+// Ctrl+= / Ctrl+KP_Add, Ctrl+- / Ctrl+KP_Subtract, Ctrl+0 / Ctrl+KP_0), and
+// these calls do the same from host code. The scroll offset rescales with
+// the size so the same content stays anchored.
+void set_editor_zoom(Ui& ui, std::string_view editor_name, float scale);
+float editor_zoom(std::string_view editor_name);
+void zoom_editor_in(Ui& ui, std::string_view editor_name);
+void zoom_editor_out(Ui& ui, std::string_view editor_name);
+void reset_editor_zoom(Ui& ui, std::string_view editor_name);
+// Zoom applied to editor states created afterwards (existing ones keep
+// theirs). 1.0 = 100%.
+void set_default_editor_zoom(float scale);
+float default_editor_zoom();
+
+// Selection highlight shape: Monaco-style bezier polygon when on (the
+// per-editor default comes from CodeEditorProps::selection_bezier, true),
+// plain squared bands when off. The per-editor setter wins over props.
+void set_editor_selection_bezier(Ui& ui, std::string_view editor_name, bool on);
+bool editor_selection_bezier(std::string_view editor_name);
+
+// Auto-pairing rule table for one editor (defaults cover the usual code
+// characters; see default rules in logic/autopairing). set replaces the
+// table, add appends/replaces by opener, clear empties it (pairing off
+// rule-wise), and the enabled flag is the master switch on top of rules.
+void set_editor_autopairs(std::string_view editor_name, std::vector<EditorAutopair> pairs);
+void add_editor_autopair(std::string_view editor_name, std::string open, std::string close);
+void clear_editor_autopairs(std::string_view editor_name);
+std::vector<EditorAutopair> editor_autopairs(std::string_view editor_name);
+void set_editor_autopair_enabled(std::string_view editor_name, bool on);
+bool editor_autopair_enabled(std::string_view editor_name);
+
+// Rebind the shortcuts of an action (engine-wide, every editor instance).
+// set replaces the combo list, add appends one combo, clear unbinds the
+// action. A combo matches on GLFW key code + required modifier bits
+// (kShortcutMod*); combos should carry modifiers so they do not shadow
+// typing. Hosts use this to move zoom (or future actions) to their own keys.
+void set_editor_shortcuts(EditorShortcutAction action,
+                          const std::vector<EditorShortcutCombo>& combos);
+void add_editor_shortcut(EditorShortcutAction action, EditorShortcutCombo combo);
+void clear_editor_shortcuts(EditorShortcutAction action);
+std::vector<EditorShortcutCombo> editor_shortcuts(EditorShortcutAction action);
+
+// Flat document symbols (tags.scm definitions, else generic name-field
+// declarations), in document order. Lines are 0-based, end_line inclusive.
+struct DocumentSymbol {
+    std::string kind; // "class", "function", "method", ...
+    std::string name;
+    uint32_t start_offset = 0;
+    uint32_t end_offset = 0;
+    uint32_t line = 0;
+    uint32_t end_line = 0;
+};
+std::vector<DocumentSymbol> document_symbols(std::string_view editor_name);
+
+// Ancestor chain at the caret, outermost first (breadcrumb trail).
+struct BreadcrumbItem {
+    std::string kind;
+    std::string name;
+    uint32_t offset = 0;
+};
+std::vector<BreadcrumbItem> breadcrumb_trail(std::string_view editor_name);
+
+uint32_t caret_offset(std::string_view editor_name);
+uint32_t caret_line(std::string_view editor_name);
+
+// Places the caret at `offset`, focuses the editor and scrolls it into view.
+bool reveal_offset(Ui& ui, std::string_view editor_name, uint32_t offset);
+
+} // namespace bamboo::code_editor

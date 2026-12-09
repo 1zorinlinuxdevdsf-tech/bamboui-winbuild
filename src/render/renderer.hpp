@@ -1,0 +1,338 @@
+#pragma once
+#include <bamboo/core/frame.hpp>
+#include <bamboo/ui/theme.hpp>
+#include <dawn/webgpu_cpp.h>
+#include <deque>
+#include <limits>
+#include <string_view>
+#include <unordered_set>
+#include <unordered_map>
+#include <vector>
+
+#include "glyph_atlas.hpp"
+#include "icon_atlas.hpp"
+#include "image_cache.hpp"
+#include "text/text_internal.hpp"
+
+namespace bamboo::render {
+
+// Shared by the renderer core and the effect backends (src/render/effects).
+wgpu::ShaderModule make_wgsl(wgpu::Device device, const char* code, const char* label);
+wgpu::BufferUsage buffer_usage(wgpu::BufferUsage a, wgpu::BufferUsage b);
+
+// Two instanced pipelines (rounded rects + glyphs), one pass, no per-frame
+// allocations in steady state.
+class Renderer {
+public:
+    bool init(wgpu::Device device, wgpu::Queue queue, wgpu::TextureFormat format,
+              wgpu::Instance instance = nullptr);
+    void render(const Frame& frame, const Theme& theme, const wgpu::TextureView& view,
+                float scale, double now_seconds);
+
+    // Kicks off background decodes for every raster image in `frame`. Safe to
+    // call before init(): only the GPU upload performed by render() needs it.
+    void prefetch_images(const Frame& frame);
+
+    // Releases fullscreen GPU targets and shrinks instance buffers to their
+    // initial sizes (used when the window is hidden/iconified, so an idle
+    // app does not hold tens of MB of textures). Everything recreates
+    // lazily on the next rendered frame.
+    void trim_memory();
+
+    // Absolute monotonic deadline of the next animated-image frame. Infinity
+    // when the last painted scene had no animation.
+    [[nodiscard]] double next_animation_time() const { return m_next_animation_time; }
+
+private:
+    struct RectInstance {
+        float rect[4];
+        float color[4];
+        float border_color[4];
+        float radius[4];
+        float params[4];
+        // Shadow-only instances (shape.x == 4): blur, spread, spread_x,
+        // spread_y, then dx, dy, intensity, opacity.
+        float shadow[4];
+        float shadow2[4];
+        float shadow_color[4];
+        float clip[4];
+        // kind, half line width, angle (radians), polygon sides. Kind 0 keeps
+        // the rounded-box path, so every existing rect is unchanged.
+        float shape[4];
+        // Linear background gradient: both stops premultiplied. params[1] holds
+        // the axis angle in radians and params[2] is 1 while the ramp is on.
+        float grad_from[4];
+        float grad_to[4];
+    };
+
+    struct GlyphInstance {
+        float rect[4];
+        float uv[4];
+        float color[4];
+        float clip[4];
+        float params[4] = {0.0f, 0.0f, 0.0f, 0.0f}; // x: 1 = color glyph
+    };
+
+    struct ImageInstance {
+        float rect[4];
+        float uv[4];
+        float tint[4];
+        float clip[4];
+        float radius[4];
+    };
+
+    // One backdrop-blur barrier recorded during paint, in paint order. The
+    // count fields are offsets into the owning group's instance arrays at the
+    // moment the barrier was hit: everything before them is the backdrop.
+    struct BlurOp {
+        float rect[4] = {0.0f, 0.0f, 0.0f, 0.0f}; // logical, clipped
+        float node[4] = {0.0f, 0.0f, 0.0f, 0.0f}; // logical node box
+        float radius[4] = {0.0f, 0.0f, 0.0f, 0.0f}; // logical corner radii (tl,tr,br,bl)
+        float sigma = 0.0f;
+        float mask_top = 0.0f;
+        float mask_bottom = 0.0f;
+        EffectKind kind = EffectKind::Blur;
+        size_t rects = 0, glyphs = 0, images = 0, rasters = 0, tris = 0;
+    };
+
+    // One z-ordered paint layer. Index 0 is the base tree; every distinct
+    // non-zero index opens its own layer, so components pick the order.
+    // Raster quads and their textures are separate arrays so the whole group
+    // uploads with a single buffer write.
+    struct Layer {
+        int index = 0;
+        std::vector<RectInstance> rects;
+        std::vector<GlyphInstance> glyphs;
+        std::vector<ImageInstance> images;
+        std::vector<ImageInstance> rasters;
+        std::vector<float> tris;
+        std::vector<const ImageCache::Frame*> raster_images;
+        std::vector<BlurOp> blurs;
+    };
+
+    // Shaped text for one node, kept between frames. A repaint (hover, caret,
+    // scroll reflow) reuses it instead of breaking lines and placing glyphs
+    // again; a rebuild bumps the frame generation and invalidates the entry.
+    struct TextCacheEntry {
+        uint32_t generation = 0xFFFFFFFFu;
+        float width = -1.0f;
+        uint32_t font = 0xFFFFFFFFu; // resolved face the layout was shaped with
+        std::string text{};
+        txt::Layout layout{};
+    };
+
+    int layer_slot(int index);
+    // anim_dx/anim_dy carry the paint-only offset of the ancestors: an
+    // animation moves a subtree without moving its layout.
+    void paint(const Frame& frame, NodeId id, float opacity, float scale,
+               double now_seconds, const Theme& theme, int layer, int inherited,
+               const Rect& clip, bool has_clip, float anim_dx = 0.0f,
+               float anim_dy = 0.0f);
+    void ensure_buffers(size_t rect_count, size_t glyph_count, size_t image_count, size_t tri_vertex_count = 0);
+    // Returns the shaped layout for this node, shaping it only when the frame,
+    // the available width or the text actually changed.
+    const txt::Layout& cached_text(const Frame& frame, NodeId id, uint32_t font,
+                                   const txt::TextProps& props, std::string_view text,
+                                   float inner_w);
+    // The icon atlas (RGBA, the biggest of the two) is created on the first
+    // icon instead of at startup: apps without icons never pay for it.
+    bool ensure_icon_atlas();
+
+    // Backdrop effects. The scene target lets a blur read what was painted
+    // before it; blur scratch textures are pooled per size and reused across
+    // frames, and the per-op uniforms live in one growable buffer.
+    bool ensure_scene(uint32_t width, uint32_t height);
+    struct BlurTarget {
+        // a is the backdrop copy at full resolution; b/c the blur chain at the
+        // downsampled resolution Chromium calls backdrop_filter_quality.
+        wgpu::Texture a, b, c;
+        wgpu::TextureView a_view, b_view, c_view;
+        // Compute box-blur ping-pong pair (RGBA8Unorm, storage + sampled).
+        wgpu::Texture d, e;
+        wgpu::TextureView d_view, e_view, d_storage, e_storage;
+        uint32_t w = 0, h = 0;
+        uint32_t down = 1;
+        // Dual-filter pyramid levels (half, quarter, ... of the region),
+        // created lazily to match the pooled size; pyr_w/pyr_h say for which.
+        struct PyrLevel {
+            wgpu::Texture tex;
+            wgpu::TextureView view;
+            uint32_t w = 0, h = 0;
+        };
+        PyrLevel pyr_down[6];
+        PyrLevel pyr_up[6];
+        uint32_t pyr_w = 0, pyr_h = 0;
+        bool in_use = false;
+    };
+    BlurTarget& acquire_blur_target(uint32_t w, uint32_t h, uint32_t down);
+    uint32_t effect_param_slot();
+
+    // Backdrop effect backends (src/render/effects): one execute_*_op per
+    // EffectKind, dispatched generically at encode time by execute_effect_op.
+    void init_blur_pipelines(const wgpu::Device& device, wgpu::TextureFormat format);
+    void execute_effect_op(const BlurOp& op, wgpu::CommandEncoder& encoder,
+                           const wgpu::BindGroup& globals_bg, float scale);
+    void execute_blur_op(const BlurOp& op, wgpu::CommandEncoder& encoder,
+                         const wgpu::BindGroup& globals_bg, float scale);
+
+    void pyr_pass(wgpu::CommandEncoder& encoder, const wgpu::RenderPipeline& pipe,
+                  const wgpu::TextureView& src_v, const wgpu::TextureView& fine_v,
+                  const wgpu::TextureView& dst_v, float weight, float off_u = 0.0f,
+                  float off_v = 0.0f, float scale_u = 1.0f, float scale_v = 1.0f);
+    void ensure_pyr_levels(BlurTarget& target, uint32_t sw, uint32_t sh);
+
+    wgpu::Instance m_instance;
+    wgpu::Device m_device;
+    wgpu::Queue m_queue;
+    wgpu::TextureFormat m_format = wgpu::TextureFormat::BGRA8Unorm;
+
+    wgpu::ShaderModule m_rect_shader;
+    wgpu::ShaderModule m_text_shader;
+    wgpu::ShaderModule m_image_shader;
+    wgpu::BindGroupLayout m_rect_layout;
+    wgpu::BindGroupLayout m_text_layout;
+    wgpu::BindGroupLayout m_image_layout;
+    wgpu::PipelineLayout m_rect_pipeline_layout;
+    wgpu::PipelineLayout m_text_pipeline_layout;
+    wgpu::PipelineLayout m_image_pipeline_layout;
+    wgpu::RenderPipeline m_rect_pipeline;
+    // Same shader, blend disabled: a plain opaque rectangle writes its own
+    // colour, so the blend unit is not needed for it.
+    wgpu::RenderPipeline m_rect_opaque_pipeline;
+    wgpu::RenderPipeline m_text_pipeline;
+    wgpu::RenderPipeline m_image_pipeline;
+
+    wgpu::ShaderModule m_tri_shader;
+    wgpu::BindGroupLayout m_tri_layout;
+    wgpu::PipelineLayout m_tri_pipeline_layout;
+    wgpu::RenderPipeline m_tri_pipeline;
+    wgpu::Buffer m_tri_buffer;
+    uint64_t m_tri_capacity = 0;
+    std::vector<float> m_tris; // flat: x,y, r,g,b,a per vertex
+
+    wgpu::Buffer m_uniform;
+    wgpu::Buffer m_rect_buffer;
+    wgpu::Buffer m_glyph_buffer;
+    wgpu::Buffer m_image_buffer;
+    uint64_t m_rect_capacity = 0;
+    uint64_t m_glyph_capacity = 0;
+    uint64_t m_image_capacity = 0;
+
+    GlyphAtlas m_atlas;
+    IconAtlas m_icon_atlas;
+    ImageCache m_image_cache;
+    bool m_icon_atlas_ready = false;
+    double m_next_animation_time = std::numeric_limits<double>::infinity();
+
+    std::vector<RectInstance> m_rects;
+    std::vector<GlyphInstance> m_glyphs;
+    std::vector<ImageInstance> m_images;
+    std::vector<ImageInstance> m_rasters;
+    std::vector<const ImageCache::Frame*> m_raster_images;
+    // Blur barriers of the base layer (the other layers keep them in Layer).
+    std::vector<BlurOp> m_base_blurs;
+    // A deque keeps references stable while nested subtrees open new layers.
+    std::deque<Layer> m_layers;
+    std::vector<TextCacheEntry> m_text_cache;
+
+    // Effects resources.
+    wgpu::ShaderModule m_effects_shader;
+    wgpu::BindGroupLayout m_blur_layout;
+    wgpu::BindGroupLayout m_composite_layout;
+    wgpu::PipelineLayout m_blur_pipeline_layout;
+    wgpu::PipelineLayout m_composite_pipeline_layout;
+    wgpu::RenderPipeline m_blur_pipeline;
+    wgpu::RenderPipeline m_composite_pipeline;
+    wgpu::RenderPipeline m_blit_pipeline;
+    // Dual-filter pyramid backdrop blur (src/render/effects/blur/pyramid.wgsl).
+    wgpu::ShaderModule m_pyr_shader;
+    wgpu::BindGroupLayout m_pyr_layout;
+    wgpu::PipelineLayout m_pyr_pipeline_layout;
+    wgpu::RenderPipeline m_pyr_down_pipeline;
+    wgpu::RenderPipeline m_pyr_up_pipeline;
+
+    wgpu::Sampler m_effect_sampler;
+    // Experimental compute box blur (BAMBOO_BLUR_BOX_GPU), Skia's CPU path.
+    wgpu::ShaderModule m_box_shader;
+    wgpu::BindGroupLayout m_box_layout;
+    wgpu::PipelineLayout m_box_pipeline_layout;
+    wgpu::ComputePipeline m_box_h_pipeline;
+    wgpu::ComputePipeline m_box_v_pipeline;
+    wgpu::Buffer m_effect_params;
+    uint64_t m_effect_params_capacity = 0;
+    uint32_t m_effect_param_slots = 0;
+    wgpu::Texture m_scene;
+    wgpu::TextureView m_scene_view;
+    uint32_t m_scene_w = 0;
+    uint32_t m_scene_h = 0;
+    std::vector<BlurTarget> m_blur_targets;
+    // Filtered backdrop kept across frames, one slot per barrier. When the
+    // backdrop fingerprint and the barrier parameters are unchanged the copy
+    // and both blur passes are skipped and only the composite runs.
+    struct BlurCacheSlot {
+        uint64_t key = 0;
+        wgpu::Texture texture;
+        wgpu::TextureView view;
+        uint32_t w = 0;
+        uint32_t h = 0;
+    };
+    std::vector<BlurCacheSlot> m_blur_cache;
+    uint32_t m_blur_op_index = 0;
+    uint64_t m_frame_key = 0;
+    // Partial-frame damage (path-retained scene): the last presented frame
+    // is kept in m_retained; only rects whose node signatures changed
+    // (keyed by structural path, not recycled index) are repainted.
+    struct PrevEntry {
+        Rect rect{};
+        uint64_t hash = 0;
+        // Generation in which this prev entry was matched by the current
+        // frame's walk; unmatched entries are deletions (no second find).
+        uint32_t stamp = 0;
+        // Fold of this node's hash with every descendant's sub_hash: equal
+        // sub_hash at the same path means the whole painted subtree is
+        // unchanged, so paint() can skip it when it misses all damage.
+        uint64_t sub_hash = 0;
+        NodeId node_id = 0;
+        // Preorder (paint-order) sequence number from the snapshot walk.
+        uint32_t dfs_index = 0;
+        // Raw (pre-animation) position + scroll offsets, for recovering the
+        // translation-invariant paint hash (hash ^ pos_key(...)).
+        float raw_x = 0.0f;
+        float raw_y = 0.0f;
+        float scroll_x = 0.0f;
+        float scroll_y = 0.0f;
+        // Clip in effect for this node's children (mirrors paint()).
+        Rect child_clip{};
+        bool has_child_clip = false;
+        // Set during the comparison loop: this entry's counterpart in the
+        // previous snapshot (nullptr when new). Reused by the
+        // scroll-translation verification instead of re-finding by path.
+        const PrevEntry* prev_match = nullptr;
+    };
+    // Keys are views into m_prev_arena chunks (sealed once full, so the
+    // buffers behind the views never move while a snapshot references them).
+    std::unordered_map<std::string_view, PrevEntry> m_prev_snapshot;
+    std::deque<std::string> m_prev_arena;
+    uint64_t m_prev_global_hash = 0;
+    uint32_t m_snapshot_gen = 1;
+    bool m_prev_had_blur = false;
+    wgpu::Texture m_retained;
+    wgpu::TextureView m_retained_view;
+    uint32_t m_retained_w = 0;
+    uint32_t m_retained_h = 0;
+    bool m_retained_valid = false;
+    std::vector<Rect> m_damage;
+    Rect m_damage_union{};
+    bool m_partial = false;
+    bool m_damage_full = false;
+    bool m_damage_cleared = false;
+    std::unordered_set<NodeId> m_skip_ids;
+    // Scroll-translation reuse for the current frame (see render()): copy
+    // the retained region shifted via the scene texture, repaint strips.
+    bool m_translate_active = false;
+    uint32_t m_translate_src_x = 0, m_translate_src_y = 0;
+    uint32_t m_translate_dst_x = 0, m_translate_dst_y = 0;
+    uint32_t m_translate_w = 0, m_translate_h = 0;
+};
+
+} // namespace bamboo::render

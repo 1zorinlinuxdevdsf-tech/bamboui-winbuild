@@ -1,0 +1,125 @@
+#include "editor_state.hpp"
+
+#include <algorithm>
+#include <array>
+#include <unordered_map>
+
+namespace bamboo::code_editor::logic {
+
+namespace {
+
+std::unordered_map<std::string, std::unique_ptr<EditorState>>& registry() {
+    static std::unordered_map<std::string, std::unique_ptr<EditorState>> states;
+    return states;
+}
+
+float& default_zoom_store() {
+    static float value = 1.0f;
+    return value;
+}
+
+constexpr int kModControlBit = 0x2; // kShortcutModControl
+
+std::array<std::vector<EditorShortcutCombo>, 3>& shortcut_store() {
+    static auto* store =
+        new std::array<std::vector<EditorShortcutCombo>, 3>{{
+            {{EditorShortcutCombo{61, kModControlBit},
+              EditorShortcutCombo{334, kModControlBit},
+              // GLFW reports key by US position: on latam layouts the '+'
+              // key sits at the RightBracket position and arrives as 93.
+              EditorShortcutCombo{93, kModControlBit}}}, // ZoomIn: Ctrl+= / Ctrl+KP_Add / Ctrl+RightBracket (latam '+')
+            {{EditorShortcutCombo{45, kModControlBit},
+              EditorShortcutCombo{333, kModControlBit},
+              // Latam layouts report the '-' key (grave position) as Slash.
+              EditorShortcutCombo{47, kModControlBit}}}, // ZoomOut: Ctrl+- / Ctrl+KP_Subtract / Ctrl+Slash (latam '-')
+            {{EditorShortcutCombo{48, kModControlBit},
+              EditorShortcutCombo{320, kModControlBit}}}, // ZoomReset: Ctrl+0 / Ctrl+KP_0
+        }};
+    return *store;
+}
+
+size_t shortcut_index(EditorShortcutAction action) {
+    switch (action) {
+        case EditorShortcutAction::ZoomIn: return 0;
+        case EditorShortcutAction::ZoomOut: return 1;
+        case EditorShortcutAction::ZoomReset: return 2;
+    }
+    return 0;
+}
+
+} // namespace
+
+EditorState& editor_state_for(std::string_view name) {
+    const std::string key(name);
+    auto& states = registry();
+    auto it = states.find(key);
+    if (it == states.end()) {
+        it = states.emplace(key, std::make_unique<EditorState>()).first;
+        it->second->zoom = default_zoom_store();
+    }
+    return *it->second;
+}
+
+void erase_editor_state(std::string_view name) { registry().erase(std::string(name)); }
+
+namespace {
+
+std::string& default_editor_font_store() {
+    static std::string value = "monospace";
+    return value;
+}
+
+bool is_editor_font_sentinel(std::string_view family) {
+    return family.empty() || family == "monospace";
+}
+
+} // namespace
+
+void set_default_editor_font_family(std::string_view family) {
+    default_editor_font_store() = family.empty() ? "monospace" : std::string(family);
+}
+
+std::string default_editor_font_family() { return default_editor_font_store(); }
+
+float clamp_editor_zoom(float scale) {
+    return std::clamp(scale, kEditorMinZoom, kEditorMaxZoom);
+}
+
+void set_default_editor_zoom(float scale) {
+    default_zoom_store() = clamp_editor_zoom(scale);
+}
+
+float default_editor_zoom() { return default_zoom_store(); }
+
+void set_editor_shortcuts(EditorShortcutAction action,
+                          const std::vector<EditorShortcutCombo>& combos) {
+    shortcut_store()[shortcut_index(action)] = combos;
+}
+
+void add_editor_shortcut(EditorShortcutAction action, EditorShortcutCombo combo) {
+    shortcut_store()[shortcut_index(action)].push_back(combo);
+}
+
+void clear_editor_shortcuts(EditorShortcutAction action) {
+    shortcut_store()[shortcut_index(action)].clear();
+}
+
+const std::vector<EditorShortcutCombo>& editor_shortcuts(
+    EditorShortcutAction action) {
+    return shortcut_store()[shortcut_index(action)];
+}
+
+bool shortcut_matches(const EditorShortcutCombo& combo, int key, int mods) {
+    if (combo.key == 0 || combo.key != key) return false;
+    return (mods & combo.mods) == combo.mods;
+}
+
+std::string resolve_editor_font_family(std::string_view props_family,
+                                       const EditorState& state) {
+    if (!state.font_family_override.empty()) return state.font_family_override;
+    if (!is_editor_font_sentinel(props_family)) return std::string(props_family);
+    const std::string& fallback = default_editor_font_store();
+    return fallback.empty() ? "monospace" : fallback;
+}
+
+} // namespace bamboo::code_editor::logic
