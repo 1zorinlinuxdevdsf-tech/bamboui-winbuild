@@ -17,6 +17,8 @@ Custom window title bar with minimize/maximize/close controls.
 
 Para ventanas frameless (native_titlebar=false). render_left/render_center dejan huecos para el chrome propio de la app.
 
+El arrastre de ventana en Linux/X11 se delega al WM con `_NET_WM_MOVERESIZE` (EWMH) para que el movimiento sea del gestor —snap a bordes, tiling y maximizar al arrastrar hacia arriba incluidos— en vez de pedirle posiciones al servidor con `glfwSetWindowPos`, que varios WM (Mutter entre ellos) ignoran para ventanas ya mapeadas. Si el WM no actúa sobre el mensaje, el core cae a un posicionamiento manual absoluto anclado en el punto de agarre. En Wayland el compositor controla la posición y ese respaldo puede no aplicar. El resize por los bordes de una ventana con titlebar propio (`native_titlebar=false`) sigue el mismo camino: intenta delegarlo al WM con `_NET_WM_MOVERESIZE` y, si el WM no actúa, cae a geometría manual absoluta poleada en el loop —también con el cursor fuera de la ventana, donde los callbacks de posición ya no llegan—, restaurando sin salto si la ventana estaba maximizada.
+
 Por el registro (defaults del manifiesto + tus props encima):
 
 ```cpp

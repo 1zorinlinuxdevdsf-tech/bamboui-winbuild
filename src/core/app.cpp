@@ -29,6 +29,7 @@
 
 #if defined(__linux__)
 #include <dlfcn.h>
+#include <X11/extensions/XInput2.h>
 #endif
 #include <algorithm>
 #include <chrono>
@@ -243,21 +244,270 @@ struct AppState final : Ui {
     }
     void window_restore() override { if (m_window) glfwRestoreWindow(m_window); }
     void window_close() override { if (m_window) glfwSetWindowShouldClose(m_window, GLFW_TRUE); }
+#if defined(__linux__)
+    // libbamboo does not link libX11 (the vendored GLFW dlopens it
+    // RTLD_LOCAL), so plain RTLD_DEFAULT lookups for Xlib symbols miss.
+    // Open the library on first use and resolve from its handle instead.
+    static const void* x11_symbol(const char* name) {
+        static void* handle = [] {
+            void* h = dlopen("libX11.so.6", RTLD_NOW | RTLD_GLOBAL);
+            if (!h) h = dlopen("libX11.so", RTLD_NOW | RTLD_GLOBAL);
+            return h;
+        }();
+        const void* fn = handle ? dlsym(handle, name) : nullptr;
+        return fn ? fn : dlsym(RTLD_DEFAULT, name);
+    }
+
+    // Absolute root pointer position via XQueryPointer. Reports the real
+    // device even while the WM holds a grab (client coords then lag), and
+    // the button mask still sees the release the WM consumed.
+    bool x11_pointer_at(int& root_x, int& root_y, unsigned int& mask) const {
+        if (!m_x11_display) return false;
+        using QueryFn = int (*)(void*, unsigned long, unsigned long*, unsigned long*,
+                                int*, int*, int*, int*, unsigned int*);
+        using RootFn = unsigned long (*)(void*);
+        static QueryFn query =
+            reinterpret_cast<QueryFn>(x11_symbol("XQueryPointer"));
+        static RootFn root_fn =
+            reinterpret_cast<RootFn>(x11_symbol("XDefaultRootWindow"));
+        if (!query || !root_fn) return false;
+        unsigned long root = 0;
+        unsigned long child = 0;
+        int rx = 0, ry = 0, cx = 0, cy = 0;
+        unsigned int m = 0;
+        if (!query(m_x11_display, root_fn(m_x11_display), &root, &child, &rx, &ry,
+                   &cx, &cy, &m)) {
+            return false;
+        }
+        root_x = rx;
+        root_y = ry;
+        mask = m;
+        return true;
+    }
+
+    // XI2 raw button presses on a private second connection: GLFW does not
+    // expose X event timestamps, and Mutter validates _NET_WM_MOVERESIZE
+    // against the press time it recorded for the window, so CurrentTime (0)
+    // is dropped as ancient. Raw events arrive regardless of grabs or event
+    // masks. Pumped from the loop top; never touches GLFW's own queue.
+    void pump_xi_events() {
+        using OpenFn = void* (*)(const char*);
+        using QueryExtFn = int (*)(void*, const char*, int*, int*, int*);
+        using SelectFn = int (*)(void*, unsigned long, XIEventMask*, int);
+        using QueryVerFn = int (*)(void*, int*, int*);
+        using RootFn = unsigned long (*)(void*);
+        static OpenFn open_display =
+            reinterpret_cast<OpenFn>(x11_symbol("XOpenDisplay"));
+        static QueryExtFn query_ext =
+            reinterpret_cast<QueryExtFn>(x11_symbol("XQueryExtension"));
+        static RootFn root_fn =
+            reinterpret_cast<RootFn>(x11_symbol("XDefaultRootWindow"));
+        static int xi_opcode = -1;
+        static bool tried = false;
+        if (!tried) {
+            tried = true;
+            void* xi = dlopen("libXi.so.6", RTLD_NOW | RTLD_LOCAL);
+            if (!xi) xi = dlopen("libXi.so", RTLD_NOW | RTLD_LOCAL);
+            auto* select_events =
+                xi ? reinterpret_cast<SelectFn>(dlsym(xi, "XISelectEvents")) : nullptr;
+            auto* query_version =
+                xi ? reinterpret_cast<QueryVerFn>(dlsym(xi, "XIQueryVersion")) : nullptr;
+            if (!open_display || !query_ext || !root_fn || !select_events) return;
+            m_xi_display = open_display(nullptr);
+            if (!m_xi_display) return;
+            int opcode = 0, first_event = 0, first_error = 0;
+            if (!query_ext(m_xi_display, "XInputExtension", &opcode, &first_event,
+                           &first_error) ||
+                !opcode) {
+                return;
+            }
+            xi_opcode = opcode;
+            if (query_version) {
+                int major = 2, minor = 2;
+                query_version(m_xi_display, &major, &minor);
+            }
+            XIEventMask mask{};
+            mask.deviceid = XIAllMasterDevices;
+            mask.mask_len = (XI_LASTEVENT + 7) / 8;
+            mask.mask = (unsigned char*)std::calloc(mask.mask_len, 1);
+            if (!mask.mask) return;
+            XISetMask(mask.mask, XI_RawButtonPress);
+            select_events(m_xi_display, root_fn(m_xi_display), &mask, 1);
+            std::free(mask.mask);
+            if (std::getenv("BAMBOO_DRAG_TRACE")) {
+                std::fprintf(stderr, "[drag] xi raw press pump ready opcode=%d\n", xi_opcode);
+            }
+        }
+        if (!m_xi_display || xi_opcode < 0) return;
+        using PendingFn = int (*)(void*);
+        using NextFn = void (*)(void*, void*);
+        using GetDataFn = int (*)(void*, void*);
+        using FreeDataFn = void (*)(void*, void*);
+        static PendingFn pending =
+            reinterpret_cast<PendingFn>(x11_symbol("XPending"));
+        static NextFn next_event =
+            reinterpret_cast<NextFn>(x11_symbol("XNextEvent"));
+        static GetDataFn get_data =
+            reinterpret_cast<GetDataFn>(x11_symbol("XGetEventData"));
+        static FreeDataFn free_data =
+            reinterpret_cast<FreeDataFn>(x11_symbol("XFreeEventData"));
+        if (!pending || !next_event) return;
+        while (pending(m_xi_display) > 0) {
+            XEvent ev{};
+            next_event(m_xi_display, &ev);
+            if (ev.type != GenericEvent || ev.xcookie.extension != xi_opcode ||
+                ev.xcookie.evtype != XI_RawButtonPress) {
+                continue;
+            }
+            if (!get_data || !get_data(m_xi_display, &ev.xcookie)) continue;
+            const auto* raw = reinterpret_cast<const XIRawEvent*>(ev.xcookie.data);
+            if (raw && raw->detail == 1) m_drag_press_time = raw->time;
+            if (free_data) free_data(m_xi_display, &ev.xcookie);
+        }
+    }
+
+    // Ask the WM to move/resize interactively (_NET_WM_MOVERESIZE, EWMH):
+    // direction 8 = move, 0..7 = resize edges. Returns false when X11 or the
+    // message path is unavailable, so callers keep their manual gesture.
+    bool send_wm_moveresize(int direction, int button, int root_x, int root_y) {
+        if (!m_x11_display || !m_x11_window) return false;
+        using AtomFn = unsigned long (*)(void*, const char*, int);
+        using SendFn = int (*)(void*, unsigned long, int, long, void*);
+        using RootFn = unsigned long (*)(void*);
+        using FlushFn = int (*)(void*);
+        static AtomFn intern =
+            reinterpret_cast<AtomFn>(x11_symbol("XInternAtom"));
+        static SendFn send_event =
+            reinterpret_cast<SendFn>(x11_symbol("XSendEvent"));
+        static RootFn root_fn =
+            reinterpret_cast<RootFn>(x11_symbol("XDefaultRootWindow"));
+        static FlushFn flush =
+            reinterpret_cast<FlushFn>(x11_symbol("XFlush"));
+        if (std::getenv("BAMBOO_DRAG_TRACE")) {
+            std::fprintf(stderr, "[drag] moveresize rsrc display=%p win=%llu intern=%p send=%p root=%p flush=%p\n",
+                         m_x11_display, (unsigned long long)m_x11_window,
+                         (void*)intern, (void*)send_event, (void*)root_fn, (void*)flush);
+        }
+        if (!intern || !send_event || !root_fn) return false;
+        const unsigned long type =
+            intern(m_x11_display, "_NET_WM_MOVERESIZE", 0);
+        if (!type) return false;
+        XEvent event{};
+        event.xclient.type = ClientMessage;
+        event.xclient.window = static_cast<Window>(m_x11_window);
+        event.xclient.message_type = static_cast<Atom>(type);
+        event.xclient.format = 32;
+        event.xclient.data.l[0] = root_x;
+        event.xclient.data.l[1] = root_y;
+        event.xclient.data.l[2] = direction;
+        event.xclient.data.l[3] = button;
+        // GLFW does not expose the press event time and CurrentTime (0)
+        // reads as ancient to Mutter, which then drops the request: stamp
+        // it with the raw XI2 press time recorded by pump_xi_events().
+        pump_xi_events();
+        const unsigned long stamp = m_drag_press_time;
+        event.xclient.data.l[4] = (long)(stamp ? stamp : CurrentTime);
+        const int ok = send_event(m_x11_display, root_fn(m_x11_display), 0,
+                                  SubstructureNotifyMask | SubstructureRedirectMask,
+                                  &event);
+        if (std::getenv("BAMBOO_DRAG_TRACE")) {
+            std::fprintf(stderr, "[drag] moveresize type=%lu root=%lu stamp=%lu ok=%d\n", type,
+                         root_fn(m_x11_display), stamp, ok);
+        }
+        if (ok && flush) flush(m_x11_display);
+        return ok != 0;
+    }
+#endif
+
     void window_start_drag() override {
         if (!m_window) return;
-        // Frameless windows need manual dragging. Record the cursor/window origin.
-        double cx = 0.0, cy = 0.0;
-        glfwGetCursorPos(m_window, &cx, &cy);
         int wx = 0, wy = 0;
         glfwGetWindowPos(m_window, &wx, &wy);
+        double cx = 0.0, cy = 0.0;
+        glfwGetCursorPos(m_window, &cx, &cy);
+        double root_x = (double)wx + cx;
+        double root_y = (double)wy + cy;
+#if defined(__linux__)
+        int qx = 0, qy = 0;
+        unsigned int qmask = 0;
+        if (x11_pointer_at(qx, qy, qmask)) {
+            root_x = (double)qx;
+            root_y = (double)qy;
+        }
+#endif
         m_drag_origin_x = wx;
         m_drag_origin_y = wy;
         m_drag_cursor_x = cx;
         m_drag_cursor_y = cy;
-        m_drag_last_screen_x = (double)wx + cx;
-        m_drag_last_screen_y = (double)wy + cy;
+        m_drag_last_screen_x = root_x;
+        m_drag_last_screen_y = root_y;
+        m_drag_start_root_x = root_x;
+        m_drag_start_root_y = root_y;
+        m_drag_start_time = glfwGetTime();
+        m_drag_wm_active = false;
+        m_drag_unmax_restored = false;
+#if defined(__linux__)
+        // Let the WM own the move: Mutter and friends ignore client
+        // XMoveWindow/glfwSetWindowPos requests for mapped windows, which is
+        // why the window used to stay put while the cursor walked away. A WM
+        // move also brings snapping, tiling and drag-to-maximize behaviour.
+        // The poll loop falls back to absolute positioning if the WM never
+        // acts on the message.
+        m_drag_wm_active =
+            send_wm_moveresize(8, 1, (int)std::lround(root_x), (int)std::lround(root_y));
+#endif
         m_dragging = true;
+        if (std::getenv("BAMBOO_DRAG_TRACE")) {
+            std::fprintf(stderr, "[drag] start wm=%d root=(%.0f,%.0f) win=(%d,%d) maximized=%d\n",
+                         int(m_drag_wm_active), root_x, root_y, wx, wy,
+                         int(window_is_maximized()));
+        }
     }
+    // EWMH _NET_WM_MOVERESIZE direction for an edge bitmask
+    // (1=top 2=bottom 4=left 8=right), counting clockwise from top-left.
+    static int wm_resize_direction(int edges) {
+        const bool top = (edges & 1) != 0;
+        const bool bottom = (edges & 2) != 0;
+        const bool left = (edges & 4) != 0;
+        const bool right = (edges & 8) != 0;
+        if (top && left) return 0;
+        if (top && right) return 2;
+        if (top) return 1;
+        if (right && bottom) return 4;
+        if (left && bottom) return 6;
+        if (right) return 3;
+        if (bottom) return 5;
+        if (left) return 7;
+        return 8;
+    }
+
+    // Absolute window geometry for a root-space resize pointer position,
+    // always recomputed from the grab anchor (never accumulated per event).
+    void window_resize_target(double root_x, double root_y, int& new_x, int& new_y,
+                              int& new_w, int& new_h) const {
+        const int min_w = 320;
+        const int min_h = 200;
+        const double dx = root_x - m_window_resize_start_cursor_x;
+        const double dy = root_y - m_window_resize_start_cursor_y;
+        const int e = m_window_resize_edges_active;
+        new_x = m_window_resize_start_x;
+        new_y = m_window_resize_start_y;
+        new_w = m_window_resize_start_w;
+        new_h = m_window_resize_start_h;
+        if (e & 8) new_w = std::max(min_w, m_window_resize_start_w + (int)std::lround(dx));
+        if (e & 4) {
+            const int dw = (int)std::lround(dx);
+            new_w = std::max(min_w, m_window_resize_start_w - dw);
+            new_x = m_window_resize_start_x + (m_window_resize_start_w - new_w);
+        }
+        if (e & 2) new_h = std::max(min_h, m_window_resize_start_h + (int)std::lround(dy));
+        if (e & 1) {
+            const int dh = (int)std::lround(dy);
+            new_h = std::max(min_h, m_window_resize_start_h - dh);
+            new_y = m_window_resize_start_y + (m_window_resize_start_h - new_h);
+        }
+    }
+
     [[nodiscard]] bool window_is_maximized() const override {
         return m_window && glfwGetWindowAttrib(m_window, GLFW_MAXIMIZED);
     }
@@ -280,11 +530,20 @@ struct AppState final : Ui {
     double m_window_resize_start_cursor_x = 0.0;
     double m_window_resize_start_cursor_y = 0.0;
     int m_window_resize_edges_active = 0;
+    bool m_window_resize_wm_active = false; // WM owns this resize (_NET_WM_MOVERESIZE)
+    double m_window_resize_start_time = 0.0;
     int m_drag_origin_y = 0;
     double m_drag_cursor_x = 0.0;
     double m_drag_cursor_y = 0.0;
     double m_drag_last_screen_x = 0.0;
     double m_drag_last_screen_y = 0.0;
+    // Window-drag anchor: absolute root cursor at grab time. The manual
+    // fallback positions from this anchor every poll, never incrementally.
+    double m_drag_start_root_x = 0.0;
+    double m_drag_start_root_y = 0.0;
+    bool m_drag_wm_active = false; // WM owns the move (_NET_WM_MOVERESIZE)
+    bool m_drag_unmax_restored = false; // manual fallback already restored once
+    double m_drag_start_time = 0.0;
     // Live resize updates existing node sizes, then re-runs layout/draw only.
     // Rebuilding components on every pointer sample is what makes drags stutter.
     bool m_reflow = false;
@@ -342,6 +601,8 @@ struct AppState final : Ui {
     uint32_t m_generation = 0;
     uint64_t m_x11_window = 0;
     void* m_x11_display = nullptr;
+    void* m_xi_display = nullptr; // private 2nd X connection (XI2 raw press times)
+    unsigned long m_drag_press_time = 0; // X server time of last raw left press
 
     Theme& theme() override { return Theme::current(); }
     ComponentRegistry& components() override { return m_components; }
@@ -1979,9 +2240,9 @@ int App::run(const WindowOptions& options, const Theme& theme,
         using SetBgFn = int (*)(void*, unsigned long, unsigned long);
         using ClearFn = int (*)(void*, unsigned long);
         using FlushFn = int (*)(void*);
-        auto* set_bg = reinterpret_cast<SetBgFn>(dlsym(RTLD_DEFAULT, "XSetWindowBackground"));
-        auto* clear = reinterpret_cast<ClearFn>(dlsym(RTLD_DEFAULT, "XClearWindow"));
-        auto* flush = reinterpret_cast<FlushFn>(dlsym(RTLD_DEFAULT, "XFlush"));
+        auto* set_bg = reinterpret_cast<SetBgFn>(state.x11_symbol("XSetWindowBackground"));
+        auto* clear = reinterpret_cast<ClearFn>(state.x11_symbol("XClearWindow"));
+        auto* flush = reinterpret_cast<FlushFn>(state.x11_symbol("XFlush"));
         if (set_bg && clear && flush) {
             set_bg(native.display, native.x11_window, 0x111111ul);
             clear(native.display, native.x11_window);
@@ -2081,33 +2342,15 @@ int App::run(const WindowOptions& options, const Theme& theme,
         // flag here so a missed enter event cannot wedge hover or cursor state.
         st->m_pointer_inside = true;
         if (st->m_window_resizing) {
-            int wx = 0, wy = 0;
-            glfwGetWindowPos(w, &wx, &wy);
-            const double screen_x = (double)wx + x;
-            const double screen_y = (double)wy + y;
-            const double dx = screen_x - st->m_window_resize_start_cursor_x;
-            const double dy = screen_y - st->m_window_resize_start_cursor_y;
-            const int e = st->m_window_resize_edges_active;
-            const int min_w = 320;
-            const int min_h = 200;
-            int new_x = st->m_window_resize_start_x;
-            int new_y = st->m_window_resize_start_y;
-            int new_w = st->m_window_resize_start_w;
-            int new_h = st->m_window_resize_start_h;
-            if (e & 8) new_w = std::max(min_w, st->m_window_resize_start_w + (int)dx);
-            if (e & 4) {
-                const int dw = (int)dx;
-                new_w = std::max(min_w, st->m_window_resize_start_w - dw);
-                new_x = st->m_window_resize_start_x + (st->m_window_resize_start_w - new_w);
+            if (!st->m_window_resize_wm_active) {
+                int wx = 0, wy = 0;
+                glfwGetWindowPos(w, &wx, &wy);
+                int new_x = 0, new_y = 0, new_w = 0, new_h = 0;
+                st->window_resize_target((double)wx + x, (double)wy + y, new_x, new_y,
+                                         new_w, new_h);
+                glfwSetWindowPos(w, new_x, new_y);
+                glfwSetWindowSize(w, new_w, new_h);
             }
-            if (e & 2) new_h = std::max(min_h, st->m_window_resize_start_h + (int)dy);
-            if (e & 1) {
-                const int dh = (int)dy;
-                new_h = std::max(min_h, st->m_window_resize_start_h - dh);
-                new_y = st->m_window_resize_start_y + (st->m_window_resize_start_h - new_h);
-            }
-            glfwSetWindowPos(w, new_x, new_y);
-            glfwSetWindowSize(w, new_w, new_h);
             update_cursor(*st);
             st->m_needs_render = true;
             return;
@@ -2316,8 +2559,34 @@ int App::run(const WindowOptions& options, const Theme& theme,
                 st->m_window_resize_start_h = wh;
                 double cx = 0.0, cy = 0.0;
                 glfwGetCursorPos(w, &cx, &cy);
-                st->m_window_resize_start_cursor_x = (double)wx + cx;
-                st->m_window_resize_start_cursor_y = (double)wy + cy;
+                double root_x = (double)wx + cx;
+                double root_y = (double)wy + cy;
+#if defined(__linux__)
+                int qx = 0, qy = 0;
+                unsigned int qmask = 0;
+                if (st->x11_pointer_at(qx, qy, qmask)) {
+                    root_x = (double)qx;
+                    root_y = (double)qy;
+                }
+#endif
+                st->m_window_resize_start_cursor_x = root_x;
+                st->m_window_resize_start_cursor_y = root_y;
+                st->m_window_resize_start_time = glfwGetTime();
+                st->m_window_resize_wm_active = false;
+#if defined(__linux__)
+                // Frameless edge resize: let the WM own it when it acts on
+                // _NET_WM_MOVERESIZE (min-size/tile constraints included).
+                // The loop poll falls back to the absolute manual geometry
+                // below if the WM never moves the window.
+                st->m_window_resize_wm_active = st->send_wm_moveresize(
+                    AppState::wm_resize_direction(st->m_window_resize_edges_active), 1,
+                    (int)std::lround(root_x), (int)std::lround(root_y));
+                if (std::getenv("BAMBOO_DRAG_TRACE")) {
+                    std::fprintf(stderr, "[drag] resize start wm=%d edges=%d root=(%.0f,%.0f)\n",
+                                 int(st->m_window_resize_wm_active),
+                                 st->m_window_resize_edges_active, root_x, root_y);
+                }
+#endif
                 st->m_pressed = false;
                 st->m_needs_render = true;
                 return;
@@ -2530,6 +2799,7 @@ int App::run(const WindowOptions& options, const Theme& theme,
         } else if (action == GLFW_RELEASE) {
             if (st->m_window_resizing) {
                 st->m_window_resizing = false;
+                st->m_window_resize_wm_active = false;
                 st->m_window_resize_edges_active = 0;
                 st->m_window_resize_edges = 0;
                 st->m_pressed = false;
@@ -2985,6 +3255,9 @@ int App::run(const WindowOptions& options, const Theme& theme,
     bool gpu_ready = false;
     bool was_iconified = false;
     while (!glfwWindowShouldClose(window)) {
+#if defined(__linux__)
+        state.pump_xi_events();
+#endif
         glfwPollEvents();
         {
             const bool iconified = glfwGetWindowAttrib(window, GLFW_ICONIFIED) != 0;
@@ -2994,9 +3267,22 @@ int App::run(const WindowOptions& options, const Theme& theme,
         // Recover from a missed button-release (cursor leaving the window, focus
         // change, compositor grab): otherwise the frameless resize/drag state
         // stays latched and the UI stops receiving clicks.
-        if (state.m_window_resizing &&
-            glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) != GLFW_PRESS) {
+        bool resize_still_pressed =
+            glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+#if defined(__linux__)
+        {
+            // Under a WM grab the release may never reach GLFW's cached
+            // button state; XQueryPointer reports the real device button.
+            int qx = 0, qy = 0;
+            unsigned int qmask = 0;
+            if (state.x11_pointer_at(qx, qy, qmask)) {
+                resize_still_pressed = (qmask & 0x100u) != 0; // Button1Mask
+            }
+        }
+#endif
+        if (state.m_window_resizing && !resize_still_pressed) {
             state.m_window_resizing = false;
+            state.m_window_resize_wm_active = false;
             state.m_window_resize_edges_active = 0;
             state.m_window_resize_edges = 0;
             state.m_pressed = false;
@@ -3018,22 +3304,187 @@ int App::run(const WindowOptions& options, const Theme& theme,
             state.m_needs_render = true;
         }
         if (state.m_dragging) {
-            if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) != GLFW_PRESS) {
-                state.m_dragging = false;
-            } else {
+            // Absolute root pointer. On X11 query the root directly: during
+            // a WM-owned moveresize the pointer is grabbed away from this
+            // window, so client coords and GLFW's cached button state lag or
+            // never see the release. XQueryPointer reports the real device.
+            double root_x = 0.0, root_y = 0.0;
+            bool pressed = false;
+            bool queried = false;
+#if defined(__linux__)
+            {
+                int qx = 0, qy = 0;
+                unsigned int qmask = 0;
+                if (state.x11_pointer_at(qx, qy, qmask)) {
+                    root_x = (double)qx;
+                    root_y = (double)qy;
+                    pressed = (qmask & 0x100u) != 0; // Button1Mask
+                    queried = true;
+                }
+            }
+#endif
+            if (!queried) {
                 int wx0 = 0, wy0 = 0;
                 glfwGetWindowPos(window, &wx0, &wy0);
                 double cx = 0.0, cy = 0.0;
                 glfwGetCursorPos(window, &cx, &cy);
-                double screen_x = (double)wx0 + cx;
-                double screen_y = (double)wy0 + cy;
-                double dx = screen_x - state.m_drag_last_screen_x;
-                double dy = screen_y - state.m_drag_last_screen_y;
-                if (dx != 0.0 || dy != 0.0) {
-                    glfwSetWindowPos(window, wx0 + (int)dx, wy0 + (int)dy);
+                root_x = (double)wx0 + cx;
+                root_y = (double)wy0 + cy;
+                pressed =
+                    glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+            }
+            if (!pressed) {
+                state.m_dragging = false;
+                state.m_drag_wm_active = false;
+                if (std::getenv("BAMBOO_DRAG_TRACE")) {
+                    std::fprintf(stderr, "[drag] end (button released)\n");
                 }
-                state.m_drag_last_screen_x = screen_x;
-                state.m_drag_last_screen_y = screen_y;
+            } else {
+                int wx_now = 0, wy_now = 0;
+                glfwGetWindowPos(window, &wx_now, &wy_now);
+                const double wanted_dx = root_x - state.m_drag_start_root_x;
+                const double wanted_dy = root_y - state.m_drag_start_root_y;
+                bool wm_handling = false;
+                if (state.m_drag_wm_active) {
+                    const double wanted = std::abs(wanted_dx) + std::abs(wanted_dy);
+                    const double moved =
+                        std::abs((double)wx_now - state.m_drag_origin_x) +
+                        std::abs((double)wy_now - state.m_drag_origin_y);
+                    const bool wm_ignored =
+                        glfwGetTime() - state.m_drag_start_time > 0.08 &&
+                        wanted > 24.0 && moved < 2.0;
+                    wm_handling = !wm_ignored;
+                    if (wm_ignored) {
+                        state.m_drag_wm_active = false;
+                        if (std::getenv("BAMBOO_DRAG_TRACE")) {
+                            std::fprintf(stderr, "[drag] wm moveresize ignored -> manual fallback\n");
+                        }
+                    }
+                }
+                if (!wm_handling) {
+                    if (!state.m_drag_unmax_restored && state.window_is_maximized() &&
+                        (std::abs(wanted_dx) > 4.0 || std::abs(wanted_dy) > 4.0)) {
+                        state.m_drag_unmax_restored = true;
+                        // Manual fallback cannot move a maximized window:
+                        // restore it, keeping the grab point at the same
+                        // proportional spot (as a WM drag-unmaximize does),
+                        // then continue absolute from there with no jump
+                        // and no lost displacement.
+                        int max_w = 0, max_h = 0;
+                        glfwGetWindowSize(window, &max_w, &max_h);
+                        glfwRestoreWindow(window);
+                        int rwx = 0, rwy = 0, rww = 0, rhh = 0;
+                        glfwGetWindowPos(window, &rwx, &rwy);
+                        glfwGetWindowSize(window, &rww, &rhh);
+                        const double frac_x =
+                            max_w > 0
+                                ? std::clamp((state.m_drag_start_root_x -
+                                              state.m_drag_origin_x) /
+                                                 (double)max_w,
+                                             0.0, 1.0)
+                                : 0.5;
+                        const double frac_y =
+                            max_h > 0
+                                ? std::clamp((state.m_drag_start_root_y -
+                                              state.m_drag_origin_y) /
+                                                 (double)max_h,
+                                             0.0, 1.0)
+                                : 0.5;
+                        state.m_drag_origin_x = rwx;
+                        state.m_drag_origin_y = rwy;
+                        state.m_drag_start_root_x = rwx + frac_x * rww;
+                        state.m_drag_start_root_y = rwy + frac_y * rhh;
+                        if (std::getenv("BAMBOO_DRAG_TRACE")) {
+                            std::fprintf(stderr, "[drag] manual restore from maximized\n");
+                        }
+                    } else {
+                        // Absolute from the grab anchor, recomputed every
+                        // poll. The old incremental form fed each step's
+                        // delta back through the current window position, so
+                        // every ignored/late step was lost for good and the
+                        // cursor walked away from a stationary window.
+                        const int target_x =
+                            state.m_drag_origin_x + (int)std::lround(wanted_dx);
+                        const int target_y =
+                            state.m_drag_origin_y + (int)std::lround(wanted_dy);
+                        if (target_x != wx_now || target_y != wy_now) {
+                            glfwSetWindowPos(window, target_x, target_y);
+                        }
+                    }
+                }
+                state.m_drag_last_screen_x = root_x;
+                state.m_drag_last_screen_y = root_y;
+            }
+        }
+        if (state.m_window_resizing) {
+            // Absolute root pointer, same reasoning as the drag poll above.
+            // This also drives the manual geometry while the cursor is
+            // outside the window, where cursor-pos callbacks never fire.
+            double root_x = 0.0, root_y = 0.0;
+            bool pressed = false;
+            bool queried = false;
+#if defined(__linux__)
+            {
+                int qx = 0, qy = 0;
+                unsigned int qmask = 0;
+                if (state.x11_pointer_at(qx, qy, qmask)) {
+                    root_x = (double)qx;
+                    root_y = (double)qy;
+                    pressed = (qmask & 0x100u) != 0; // Button1Mask
+                    queried = true;
+                }
+            }
+#endif
+            if (!queried) {
+                int wx0 = 0, wy0 = 0;
+                glfwGetWindowPos(window, &wx0, &wy0);
+                double cx = 0.0, cy = 0.0;
+                glfwGetCursorPos(window, &cx, &cy);
+                root_x = (double)wx0 + cx;
+                root_y = (double)wy0 + cy;
+                pressed =
+                    glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+            }
+            if (!pressed) {
+                state.m_window_resizing = false;
+                state.m_window_resize_wm_active = false;
+                state.m_window_resize_edges_active = 0;
+                state.m_window_resize_edges = 0;
+                state.m_pressed = false;
+                update_cursor(state);
+                state.m_needs_render = true;
+            } else {
+                int cur_x = 0, cur_y = 0, cur_w = 0, cur_h = 0;
+                glfwGetWindowPos(window, &cur_x, &cur_y);
+                glfwGetWindowSize(window, &cur_w, &cur_h);
+                int new_x = 0, new_y = 0, new_w = 0, new_h = 0;
+                state.window_resize_target(root_x, root_y, new_x, new_y, new_w, new_h);
+                bool wm_handling = false;
+                if (state.m_window_resize_wm_active) {
+                    const double wanted =
+                        std::abs(root_x - state.m_window_resize_start_cursor_x) +
+                        std::abs(root_y - state.m_window_resize_start_cursor_y);
+                    const double moved =
+                        std::abs((double)cur_x - state.m_window_resize_start_x) +
+                        std::abs((double)cur_y - state.m_window_resize_start_y) +
+                        std::abs((double)cur_w - state.m_window_resize_start_w) +
+                        std::abs((double)cur_h - state.m_window_resize_start_h);
+                    const bool wm_ignored =
+                        glfwGetTime() - state.m_window_resize_start_time > 0.08 &&
+                        wanted > 24.0 && moved < 2.0;
+                    wm_handling = !wm_ignored;
+                    if (wm_ignored) {
+                        state.m_window_resize_wm_active = false;
+                        if (std::getenv("BAMBOO_DRAG_TRACE")) {
+                            std::fprintf(stderr, "[drag] resize wm moveresize ignored -> manual fallback\n");
+                        }
+                    }
+                }
+                if (!wm_handling &&
+                    (new_x != cur_x || new_y != cur_y || new_w != cur_w || new_h != cur_h)) {
+                    glfwSetWindowPos(window, new_x, new_y);
+                    glfwSetWindowSize(window, new_w, new_h);
+                }
             }
         }
         // Commands from the inspector window: arm or leave the picker, select an
@@ -3398,6 +3849,11 @@ int App::run(const WindowOptions& options, const Theme& theme,
             // An open inspector can send a command at any time; without this the
             // idle wake-up would delay it by the whole idle interval.
             if (devtools::attached()) timeout = std::min(timeout, 0.03);
+            // A window drag polls the absolute pointer (and, under a WM grab,
+            // may receive no client events at all): wake at pointer rate
+            // instead of the 150 ms idle cadence so it cannot lag behind.
+            if (state.m_dragging || state.m_window_resizing)
+                timeout = std::min(timeout, 0.008);
             glfwWaitEventsTimeout(timeout);
         }
     }
