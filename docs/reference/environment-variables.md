@@ -2,7 +2,7 @@
 title: "Variables de entorno"
 group: reference
 order: 40
-summary: "Cada BAMBOO_* que el runtime o CMake lee de verdad y en qué fichero: diagnóstico, benchmarks, devtools, iconos, blur, webview y opciones de build."
+summary: "Cada BAMBOO_* que el runtime o CMake lee de verdad y en qué fichero: diagnóstico, benchmarks, devtools, iconos, blur y opciones de build."
 ---
 
 # Variables de entorno
@@ -54,14 +54,6 @@ de desenfoque sin recompilar: `BAMBOO_BLUR_BOX` (fuerza caja),
 caché de texturas scratch) y `BAMBOO_BLUR_DOWN` (factor de downsample,
 con su valor como número). Son perillas de diagnóstico del backend, no
 configuración de app.
-
-### WebView
-
-| Variable | Dónde | Qué hace |
-| --- | --- | --- |
-| `BAMBOO_WEBVIEW_SNAPSHOT` | `src/core/webview_linux.cpp` | Ruta de captura de la página para diagnosticar pantallas en blanco. |
-| `BAMBOO_WEBVIEW_FLOAT` | `src/core/webview_linux.cpp` | Modo flotante del webview. |
-| `WEBKIT_DISABLE_DMABUF_RENDERER` | `src/core/webview_linux.cpp` | No lleva el prefijo: lo lee el toolkit al crear la vista (se fija a 1 si no está puesta). |
 
 ## Build (caché de CMake, -D…)
 

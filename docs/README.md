@@ -68,7 +68,6 @@ int main() {
 | [Porter (HTML/CSS → C++)](guides/porter.md) | El CLI `bui`: registro de equivalencias, gaps declarados y cómo ejecutar lo portado. |
 | [Devtools](guides/devtools.md) | El inspector en un segundo proceso: árbol, picker, consola y formato de cable. |
 | [Benchmarks](guides/benchmarks.md) | Warm start, fases de arranque, contadores de trabajo y cómo leer `bench.py` sin engañarte. |
-| [WebView embebido](guides/webview.md) | Páginas web del sistema dentro de la ventana (`Ui::show_webview`), opcionales por plataforma. |
 
 ### Componentes
 
@@ -102,6 +101,7 @@ int main() {
 | --- | --- |
 | [Setup de desarrollo](contributing/setup.md) | Build, tests (`ctest`), ejemplos y la herramienta de benchmarks. |
 | [Reglas de arquitectura](contributing/architecture-rules.md) | Los invariantes que mantienen el core genérico y los componentes como carpetas. |
+| [Pendientes](pendientes/README.md) | Trabajo futuro decidido y no implementado, con su puerta de decisión (p. ej. carga por componente vía dlopen). |
 
 ## Rutas de lectura
 
@@ -130,7 +130,7 @@ main.cpp ──App::run(options, theme, view)──▶ ventana GLFW + superficie
 
 Están en el código y en el `README.md` del repo; se repiten donde importan:
 
-- La ventana y el contexto GPU probados en este árbol son **Linux** (GLFW X11/Wayland + Dawn/Vulkan); el WebView embebido es Linux/WebKitGTK y es opcional: sin él la app sigue corriendo, solo que no muestra páginas.
+- La ventana y el contexto GPU probados en este árbol son **Linux** (GLFW X11/Wayland + Dawn/Vulkan).
 - Sin MSAA: el anti-aliasing es analítico (SDF en los shaders), no multisampling.
 - El porter traduce **UI**, no comportamiento JS, y declara cada gap CSS en voz alta en vez de descartarlo en silencio.
 

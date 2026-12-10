@@ -5,7 +5,6 @@
 #include <bamboo/ui/element.hpp>
 #include <bamboo/ui/signal.hpp>
 #include <bamboo/ui/theme.hpp>
-#include <bamboo/ui/webview.hpp>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -93,15 +92,9 @@ public:
     virtual void hide_overlay() = 0;
 
     // The native window the UI is drawn in (X11 on Linux), so an app can place
-    // a webview of its own inside it. 0 when the host has no such handle.
+    // a child surface of its own inside it. 0 when the host has no such handle.
     [[nodiscard]] virtual unsigned long long x11_window() const { return 0; }
     [[nodiscard]] virtual void* x11_display() const { return nullptr; }
-
-    // An embedded page (the system webview) at a logical-pixel rect. False
-    // when the host has no webview toolkit; the app keeps running without it.
-    virtual bool show_webview(const webview::Options& /*options*/) { return false; }
-    virtual void hide_webview() {}
-    virtual void set_webview_bounds(float /*x*/, float /*y*/, float /*w*/, float /*h*/) {}
 
     // Window controls (available when the host is a desktop window).
     virtual void window_minimize() {}

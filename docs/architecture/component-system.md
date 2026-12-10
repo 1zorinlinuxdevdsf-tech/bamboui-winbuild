@@ -43,7 +43,17 @@ registry.install(R"BAMBOO_text({...manifiesto...})BAMBOO_text",
 ```
 
 Cada entry C (exportado por el macro `BAMBOO_COMPONENT_ENTRY` en la
-carpeta del componente) llama a `register_builder(id, fn)`. A partir de
+carpeta del componente) llama a `register_builder(id, fn)` — pero solo
+cuando el componente se crea por primera vez, y el manifiesto tampoco
+se parsea hasta su primer uso: `install` guarda solo id + JSON + entry.
+Un componente que la app nunca toca no paga ni el parseo ni el registro.
+Tras el primer frame presentado, el host parsea el resto de manifiestos
+en idle (`preload_parsed()`, programado por `App::run` y por Embedded tras
+su primer render): el análisis de qué hay disponible se paga con la app ya
+cargada, no en el arranque — y los builders siguen sin ejecutarse hasta su
+primer uso.
+Las consultas por manifiesto (`has`, `manifest`, `defaults`, bindings de
+animación) disparan el parseo de ese manifiesto (no el entry). A partir de
 ahí, crear es siempre lo mismo:
 
 ```cpp

@@ -91,4 +91,3 @@ de la ventana es otro.
 ## Siguientes pasos
 
 - [Hot-reload](hot-reload.md) — editar la vista con la ventana abierta.
-- [WebView embebido](webview.md) — páginas del sistema dentro de tu ventana.

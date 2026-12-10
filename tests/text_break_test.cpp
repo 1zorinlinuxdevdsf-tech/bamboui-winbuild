@@ -55,6 +55,14 @@ void check(bool condition, const char* label) {
     }
 }
 
+int g_lazy_entry_calls = 0;
+
+void lazy_fake_entry(bamboo::ComponentRegistry& registry) {
+    ++g_lazy_entry_calls;
+    registry.register_builder(
+        "lazyfake", [](bamboo::Ui&, const bamboo::Props&) { return bamboo::div(); });
+}
+
 struct TestUi final : bamboo::Ui {
     bamboo::Theme theme_value = bamboo::Theme::dark();
     bamboo::ComponentRegistry registry;
@@ -2067,6 +2075,41 @@ int main() {
               "the nested viewport moves its own content");
         check(std::abs(nested.node(outer_row).rect.y - outer_row_y) < 0.01f,
               "the nested viewport leaves the outer rows alone");
+    }
+
+    // Lazy component load: install() stores the manifest without calling
+    // the C entry; the first create() of that id calls it exactly once.
+    {
+        bamboo::Frame frame;
+        frame.begin(200.0f, 100.0f, 777001);
+        bamboo::detail::set_frame(&frame);
+        bamboo::ComponentRegistry reg;
+        const bool ok = reg.install(
+            "lazyfake",
+            R"({"id":"lazyfake","name":"LazyFake","version":"0.1.0","entry":"lazyfake","props":{}})",
+            &lazy_fake_entry);
+        check(ok && g_lazy_entry_calls == 0 && reg.has("lazyfake") &&
+                  reg.manifest("lazyfake") != nullptr &&
+                  reg.defaults("lazyfake").values().empty(),
+              "install registers the manifest without calling the entry");
+        reg.preload_parsed();
+        check(g_lazy_entry_calls == 0,
+              "preload_parsed parses manifests without calling entries");
+        TestUi lazy_ui;
+        bamboo::Element first = reg.create("lazyfake", lazy_ui);
+        check(first.valid() && g_lazy_entry_calls == 1,
+              "first create loads the component entry once");
+        bamboo::Element second = reg.create("lazyfake", lazy_ui);
+        check(second.valid() && g_lazy_entry_calls == 1,
+              "second create reuses the loaded builder");
+        bamboo::ComponentRegistry bad;
+        const bool ok_bad = bad.install("badfake", "not json", &lazy_fake_entry);
+        check(ok_bad && bad.has("badfake") && bad.manifest("badfake") == nullptr &&
+                  g_lazy_entry_calls == 1,
+              "a malformed manifest installs unparsed and fails only at first use");
+        check(!bad.create("badfake", lazy_ui).valid() && g_lazy_entry_calls == 1,
+              "create on a malformed manifest returns invalid without calling the entry");
+        bamboo::detail::set_frame(nullptr);
     }
 
     // Node recycling: a rebuilt frame reuses slots, and no handler from the

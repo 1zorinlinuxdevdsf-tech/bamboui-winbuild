@@ -28,9 +28,6 @@ pkg_check_modules(FREETYPE2 REQUIRED IMPORTED_TARGET freetype2)
 # Unicode segmentation (graphemes, line-break opportunities, bidi).
 pkg_check_modules(ICU REQUIRED IMPORTED_TARGET icu-uc icu-i18n)
 # Optional raster formats beyond stb_image's built-in set.
-# The embedded web pages (Discord's login, captchas): the system's own webview.
-pkg_check_modules(WEBKIT2GTK QUIET IMPORTED_TARGET webkit2gtk-4.1)
-pkg_check_modules(GTK3 QUIET IMPORTED_TARGET gtk+-3.0)
 pkg_check_modules(WEBP QUIET IMPORTED_TARGET libwebp)
 pkg_check_modules(TIFF QUIET IMPORTED_TARGET libtiff-4)
 find_package(Threads REQUIRED)

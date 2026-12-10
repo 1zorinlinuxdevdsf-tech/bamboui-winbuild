@@ -34,6 +34,18 @@ void bind_named_edit(Frame& frame, NodeId id, const std::string& name, Ui& ui,
 
 } // namespace
 
+bool ComponentRegistry::install(std::string_view id, std::string_view manifest_json,
+                                 EntryFn entry) {
+    auto [it, inserted] = m_components.try_emplace(std::string(id));
+    if (!inserted) {
+        BAMBOO_WARN("component '%s' is already registered; skipping", std::string(id).c_str());
+        return false;
+    }
+    it->second.manifest_json = manifest_json;
+    it->second.entry = entry;
+    return true;
+}
+
 bool ComponentRegistry::install(std::string_view manifest_json, EntryFn entry) {
     std::string error;
     auto parsed = parse_manifest(manifest_json, &error);
@@ -41,25 +53,26 @@ bool ComponentRegistry::install(std::string_view manifest_json, EntryFn entry) {
         BAMBOO_ERROR("component manifest rejected: %s", error.c_str());
         return false;
     }
-
     const std::string id = parsed->id;
-    auto [it, inserted] = m_components.try_emplace(id);
-    if (!inserted) {
-        BAMBOO_WARN("component '%s' is already registered; skipping", id.c_str());
-        return false;
-    }
-    it->second.manifest = std::move(*parsed);
-
-    // The component registers its generic builder through its C entry point.
-    if (entry) entry(*this);
-
-    if (!it->second.builder) {
-        BAMBOO_ERROR("component '%s' registered no builder", id.c_str());
-        m_components.erase(it);
-        return false;
-    }
-
+    if (!install(id, manifest_json, entry)) return false;
+    Component& comp = m_components[id];
+    comp.parsed = std::move(*parsed);
+    comp.parse_tried = true;
     return true;
+}
+
+const Manifest* ComponentRegistry::ensure_parsed(const Component& comp) const {
+    if (comp.parsed) return &*comp.parsed;
+    if (comp.parse_tried) return nullptr;
+    comp.parse_tried = true;
+    std::string error;
+    auto parsed = parse_manifest(comp.manifest_json, &error);
+    if (!parsed) {
+        BAMBOO_ERROR("component manifest rejected: %s", error.c_str());
+        return nullptr;
+    }
+    comp.parsed = std::move(*parsed);
+    return &*comp.parsed;
 }
 
 bool ComponentRegistry::update_manifest(Manifest manifest, std::string* error) {
@@ -70,7 +83,9 @@ bool ComponentRegistry::update_manifest(Manifest manifest, std::string* error) {
     }
     // The builder is already installed; only the data it reads changes.
     const std::string id = manifest.id;
-    it->second.manifest = std::move(manifest);
+    it->second.parsed = std::move(manifest);
+    it->second.manifest_json = {};
+    it->second.parse_tried = true;
     BAMBOO_INFO("component '%s': manifest updated", id.c_str());
     return true;
 }
@@ -83,13 +98,14 @@ void ComponentRegistry::register_builder(std::string_view id, Builder builder) {
         return;
     }
     it->second.builder = std::move(builder);
+    it->second.loaded = true;
 }
 
 bool ComponentRegistry::has(std::string_view id) const { return m_components.find(id) != m_components.end(); }
 
 const Manifest* ComponentRegistry::manifest(std::string_view id) const {
     const auto it = m_components.find(id);
-    return it == m_components.end() ? nullptr : &it->second.manifest;
+    return it == m_components.end() ? nullptr : ensure_parsed(it->second);
 }
 
 std::string_view ComponentRegistry::animation(std::string_view id,
@@ -108,18 +124,35 @@ Props ComponentRegistry::defaults(std::string_view id) const {
     return props;
 }
 
+void ComponentRegistry::preload_parsed() const {
+    for (const auto& entry : m_components) ensure_parsed(entry.second);
+}
+
 Element ComponentRegistry::create(std::string_view id, Ui& ui, const Props& props) const {
     const auto it = m_components.find(id);
-    if (it == m_components.end() || !it->second.builder) {
+    if (it == m_components.end()) {
         BAMBOO_ERROR("component '%s' is not registered", std::string(id).c_str());
+        return Element{};
+    }
+    const Manifest* man = ensure_parsed(it->second);
+    if (!man) {
+        BAMBOO_ERROR("component '%s' has no usable manifest", std::string(id).c_str());
+        return Element{};
+    }
+    if (!it->second.loaded) {
+        it->second.loaded = true; // set first: a builder must not re-enter
+        if (it->second.entry) it->second.entry(const_cast<ComponentRegistry&>(*this));
+    }
+    if (!it->second.builder) {
+        BAMBOO_ERROR("component '%s' registered no builder", std::string(id).c_str());
         return Element{};
     }
 
     Props merged;
-    for (const PropSpec& spec : it->second.manifest.props) {
+    for (const PropSpec& spec : man->props) {
         merged.set(spec.key, spec.default_value);
         if (spec.required && !props.has(spec.key)) {
-            BAMBOO_WARN("component '%s': required prop '%s' is missing", it->second.manifest.id.c_str(),
+            BAMBOO_WARN("component '%s': required prop '%s' is missing", man->id.c_str(),
                         spec.key.c_str());
         }
     }
@@ -128,12 +161,12 @@ Element ComponentRegistry::create(std::string_view id, Ui& ui, const Props& prop
     Element root = it->second.builder(ui, merged);
     if (!root.valid()) {
         BAMBOO_ERROR("component '%s': builder returned no element",
-                     it->second.manifest.id.c_str());
+                     man->id.c_str());
     }
     // The root knows which component built it: the devtools shows it and the
     // core uses it to resolve per-component paint transitions (hover).
     if (root.valid()) {
-        detail::frame().node(root.id()).component = it->second.manifest.id;
+        detail::frame().node(root.id()).component = man->id;
         const std::string name = merged.string("name", "");
         if (!name.empty()) {
             bool editable = false;

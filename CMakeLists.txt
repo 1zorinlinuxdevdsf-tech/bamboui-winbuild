@@ -220,7 +220,6 @@ set(BAMBOO_CORE_SOURCES
     src/core/inspector.cpp
     src/core/log.cpp
     src/core/open_url.cpp
-    src/core/webview_linux.cpp
     src/core/shortcuts.cpp
     src/core/scroll.cpp
     src/core/state.cpp
@@ -351,13 +350,6 @@ endif()
 # WebP/TIFF are optional decoders. Their distro archives are not PIC and each
 # drags its own chain of non-PIC libraries, so a bundled libbamboo.so leaves
 # them out: PNG/JPEG/SVG still work through the built-in decoders.
-# The embedded web pages use the system webview when it is installed; without
-# it the app still runs, it just cannot show Discord's login page.
-if(WEBKIT2GTK_FOUND AND GTK3_FOUND)
-    target_link_libraries(bamboo PRIVATE PkgConfig::WEBKIT2GTK PkgConfig::GTK3)
-    target_compile_definitions(bamboo PRIVATE BAMBOO_HAVE_WEBKIT=1)
-    message(STATUS "Webview: WebKitGTK enabled")
-endif()
 if(WEBP_FOUND AND NOT BAMBOO_VENDOR_DEPS)
     target_link_libraries(bamboo PRIVATE PkgConfig::WEBP)
     target_compile_definitions(bamboo PRIVATE BAMBOO_HAVE_WEBP)

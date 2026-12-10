@@ -45,6 +45,7 @@ struct EmbeddedState final : Ui {
     bool m_scrollAnimating = false;
     bool m_needsResize = true;
     uint32_t m_generation = 0;
+    bool m_warmed = false; // one-shot post-first-frame manifest warmup
 
     float m_mouseX = 0.0f;
     float m_mouseY = 0.0f;
@@ -416,7 +417,12 @@ std::vector<std::uint8_t> Embedded::render(int width, int height) {
         s.m_renderer.render(s.frame, Theme::current(), view, 1.0f, glfwGetTime());
     }
     s.m_needsRender = false;
-    return impl.offscreen.readback();
+    std::vector<std::uint8_t> pixels = impl.offscreen.readback();
+    if (!s.m_warmed) {
+        s.m_warmed = true;
+        s.m_components.preload_parsed();
+    }
+    return pixels;
 }
 
 void Embedded::set_pointer(float x, float y) {
@@ -495,6 +501,10 @@ void Embedded::tick() {
     if (s.m_needsResize) refreshMetrics(s);
     if (s.m_dirty) rebuild(s);
     if (s.m_needsRender) draw(s);
+    if (!s.m_warmed) {
+        s.m_warmed = true;
+        s.m_components.preload_parsed();
+    }
 }
 
 void Embedded::set_bounds(int x, int y, int width, int height) {

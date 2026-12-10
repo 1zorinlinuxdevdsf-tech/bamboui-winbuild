@@ -94,8 +94,8 @@ de registro en el build. En tiempo de ejecución, `App` posee un
 `ComponentRegistry`, carga la tabla, y la ventana construye con
 `ui.components().create(id, ui, props)`. El registro:
 
-1. parsea el manifiesto y lo registra,
-2. llama al entry C para obtener el builder genérico,
+1. registra id + JSON + entry **sin parsear el manifiesto ni llamar al entry C** (el parseo ocurre en el primer uso del manifiesto),
+2. en el primer `create(id)`, llama al entry C para obtener el builder (carga perezosa: el parseo de manifiestos restantes ocurre tras cargar la app, en idle vía `preload_parsed()`; un componente nunca creado nunca registra su builder),
 3. rellena los defaults del manifiesto (avisando de los required ausentes),
 4. superpone las props del llamante e invoca el builder.
 

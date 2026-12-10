@@ -69,7 +69,7 @@ function(bamboo_scan_components out_sources out_table)
         string(APPEND declarations
             "extern \"C\" void bamboo_component_entry_${id}(::bamboo::ComponentRegistry&);\n")
         string(APPEND installs
-            "    registry.install(R\"${delimiter}(${raw})${delimiter}\",\n"
+            "    registry.install(\"${id}\", R\"${delimiter}(${raw})${delimiter}\",\n"
             "                     &bamboo_component_entry_${id});\n")
     endforeach()
 

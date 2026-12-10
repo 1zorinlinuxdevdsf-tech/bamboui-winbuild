@@ -59,7 +59,6 @@ necesitas su API tipada o su lógica, como hace el ejemplo con
 | `shadow.hpp` | `ShadowLayer/Stack`, constantes de cota y geometría de sombra compartida con el renderer. |
 | `scroll.hpp` | `ScrollOptions` y los enums de barra/eje/reveal, más el default global de reveal. |
 | `text_run.hpp` | `TextRun`: un tramo de texto con estilo (peso, cursiva, código, enlace, chip). |
-| `webview.hpp` | `webview::Options/View/create/pump/available`: la página del sistema dentro de la ventana. |
 
 ## Sistema de componentes — `include/bamboo/component/`
 
@@ -67,7 +66,7 @@ necesitas su API tipada o su lógica, como hace el ejemplo con
 | --- | --- |
 | `props.hpp` | `Props`: la bolsa string/number/boolean que el registro distribuye (setters fluidos y lectores con fallback). |
 | `manifest.hpp` | `Manifest/PropSpec` y `parse_manifest`. |
-| `registry.hpp` | `ComponentRegistry`: install/update_manifest/register_builder/create/animation/defaults, y load_components (la tabla generada). |
+| `registry.hpp` | `ComponentRegistry`: install/update_manifest/register_builder/create/animation/defaults, y load_components (la tabla generada). Registro perezoso: `install` guarda manifiesto + entry C sin parsear; el manifiesto se parsea en su primer uso y el entry solo se llama en el primer `create` de ese id; `preload_parsed()` calienta los manifiestos tras cargar la app. |
 | `entry.hpp` | El macro `BAMBOO_COMPONENT_ENTRY` que exporta el símbolo C de cada componente. |
 
 ## Componentes — `include/bamboo/components/<id>/`

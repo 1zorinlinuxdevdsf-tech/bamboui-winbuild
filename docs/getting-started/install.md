@@ -24,7 +24,6 @@ BamboUI se compila con CMake y produce **una** librería compartida: `libbamboo.
 
 Opcionales, detectados en silencio si existen (ver `cmake/Dependencies.cmake`):
 
-- **WebKitGTK 4.1 + GTK 3** — habilita el WebView embebido en Linux. Sin él, la app corre igual; simplemente no muestra páginas web.
 - **libwebp / libtiff** — decodificadores extra salvo que se fuerce vendorizado. PNG/JPEG/SVG funcionan con los decodificadores incorporados.
 - **Clang/LLVM de desarrollo** — habilita el REPL de hot-reload en proceso (`BAMBOO_HOT_REPL`). Sin él, el hot-reload sigue funcionando por la vía lenta (build del módulo + swap).
 

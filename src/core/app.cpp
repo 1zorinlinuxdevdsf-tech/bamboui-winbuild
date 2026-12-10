@@ -22,20 +22,11 @@
 #include <GLFW/glfw3.h>
 #if defined(__linux__)
 #include <GLFW/glfw3native.h>
+// Xlib defines None as a macro (0L), which collides with hot::Key::None
+// when this TU uses it below. Nothing in this file needs the macro.
+#undef None
 #endif
 
-#if defined(BAMBOO_HAVE_WEBKIT)
-#include <gtk/gtk.h>
-#if defined(GDK_WINDOWING_X11)
-#include <gdk/gdkx.h>
-#endif
-// Xlib macros (None/Bool/...) would otherwise break enum usage below.
-#undef None
-#undef Bool
-#undef True
-#undef False
-#undef Status
-#endif
 #if defined(__linux__)
 #include <dlfcn.h>
 #endif
@@ -349,11 +340,6 @@ struct AppState final : Ui {
     int m_fb_w = 0;
     int m_fb_h = 0;
     uint32_t m_generation = 0;
-    // The embedded page, when one is open (see show_webview).
-    std::unique_ptr<webview::View> m_webview;
-    // A page asked for during the first frame: the host window is not on
-    // screen yet, and reparenting into an unmapped window left it unpainted.
-    std::optional<webview::Options> m_webview_pending;
     uint64_t m_x11_window = 0;
     void* m_x11_display = nullptr;
 
@@ -367,23 +353,6 @@ struct AppState final : Ui {
     [[nodiscard]] unsigned long long x11_window() const override { return m_x11_window; }
     [[nodiscard]] void* x11_display() const override { return m_x11_display; }
 
-    bool show_webview(const webview::Options& options) override {
-        if (!webview::available() || !m_x11_window) return false;
-        if (!m_window_shown) {
-            m_webview_pending = options;
-            m_dirty = true;
-            return true;
-        }
-        m_webview = webview::create(options, m_x11_window, m_x11_display);
-        return m_webview != nullptr;
-    }
-    void hide_webview() override {
-        m_webview.reset();
-        m_webview_pending.reset();
-    }
-    void set_webview_bounds(float x, float y, float w, float h) override {
-        if (m_webview) m_webview->set_bounds(x, y, w, h);
-    }
 
     void focus_edit(std::string key) override {
         m_focus_request = std::move(key);
@@ -3022,10 +2991,6 @@ int App::run(const WindowOptions& options, const Theme& theme,
             if (iconified && !was_iconified && gpu_ready) state.m_renderer.trim_memory();
             was_iconified = iconified;
         }
-        // The embedded page (login, captcha) is a GTK child window: give it
-        // its events and keep the frame alive while it is open.
-        webview::pump();
-        if (state.m_webview) state.m_needs_render = true;
         // Recover from a missed button-release (cursor leaving the window, focus
         // change, compositor grab): otherwise the frameless resize/drag state
         // stays latched and the UI stops receiving clicks.
@@ -3257,12 +3222,6 @@ int App::run(const WindowOptions& options, const Theme& theme,
             if (first_frame) {
                 glfwShowWindow(window);
                 state.m_window_shown = true;
-                // The window is mapped now: the page can be placed inside it.
-                if (state.m_webview_pending) {
-                    state.m_webview = webview::create(*state.m_webview_pending,
-                                                      state.m_x11_window, state.m_x11_display);
-                    state.m_webview_pending.reset();
-                }
                 const auto& p = state.m_startup;
                 BAMBOO_INFO("Startup: %.1f ms (total %.1f) · glfw %.1f · text %.1f · components %.1f · build %.1f · layout %.1f · gpu %.1f (device %.1f ∥ surface %.1f · pipelines %.1f) · draw %.1f",
                             startup_ms(), elapsed_ms(g_process_start), p.glfw, p.text,
@@ -3299,6 +3258,12 @@ int App::run(const WindowOptions& options, const Theme& theme,
                 snap.nodes = state.frame.node_count();
                 snap.peak_rss_kb = bench::peak_rss_kb();
                 bench::report(snap);
+                // App loaded and first frame presented: parse the remaining
+                // manifests now, in the next idle iteration, so the analysis
+                // cost stays off the startup path (builders stay lazy).
+                state.schedule_after(0.0f, [&state]() {
+                    state.m_components.preload_parsed();
+                });
             }
         } else if (state.m_scroll_active) {
             // Smooth scroll: ease the target, shift the rects that already
