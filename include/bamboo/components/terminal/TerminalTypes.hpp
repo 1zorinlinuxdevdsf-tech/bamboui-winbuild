@@ -34,7 +34,8 @@ enum class CursorStyle : uint8_t { Block, Bar, Underline };
 // rebuilding the view (or hot reloading it) keeps the process and scrollback.
 struct Props {
     std::string name = "terminal";
-    // Empty = $SHELL (or /bin/bash). `command` runs through `shell -c`.
+    // Empty = $SHELL (or /bin/bash) on POSIX, %COMSPEC% (cmd.exe) on Windows.
+    // `command` runs through `shell -c` / `/c` / `-Command` as appropriate.
     std::string shell{};
     std::string command{};
     std::string cwd{};

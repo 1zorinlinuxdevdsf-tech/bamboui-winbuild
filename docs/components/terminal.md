@@ -2,13 +2,14 @@
 title: "Terminal (terminal)"
 group: components
 order: 41
-summary: "Terminal real: PTY POSIX + libvterm 0.3.3 + grilla de celdas pintada con el text renderer normal en modo celdas. API, props, teclado, mouse, scrollback, selección y límites."
+summary: "Terminal real: PTY POSIX / ConPTY + libvterm 0.3.3 + grilla de celdas pintada con el text renderer normal en modo celdas. API, props, teclado, mouse, scrollback, selección y límites."
 ---
 
 # Terminal — `terminal`
 
 Una terminal de verdad dentro de BamboUI: un proceso interactivo sobre un
-**PTY POSIX**, sus secuencias VT parseadas por **libvterm 0.3.3** (la copia
+**PTY POSIX** (o **ConPTY** en Windows 10 1809+), sus secuencias VT parseadas
+por **libvterm 0.3.3** (la copia
 MIT que también vendoriza InnertaEngine) y una **grilla de celdas** pintada por
 el **mismo text renderer** del resto de la UI. No hay un renderer de terminal
 paralelo: el core aprendió un modo celdas y el componente sólo aporta la
@@ -36,7 +37,8 @@ Element term = terminal::build(ui, props);
 
 La vista ocupa la caja que le da el layout y deriva `cols`/`rows` de su tamaño
 real en el primer frame (el `on_layout` del core entrega el rect final). El
-PTY recibe `TIOCSWINSZ`, así que `vim`, `htop` y `less` ven el tamaño correcto.
+PTY recibe `TIOCSWINSZ` en POSIX y `ResizePseudoConsole` en Windows, así que
+`vim`, `htop` y `less` ven el tamaño correcto en ambas plataformas.
 
 ## Props del manifiesto
 
@@ -159,7 +161,7 @@ components/terminal/
   data/component.json
   api/api.cpp                  entrada del componente + API pública
   syntax/syntax.{hpp,cpp}      Props del manifiesto -> terminal::Props
-  logic/pty/                   PtySession POSIX (port de Innerta)
+  logic/pty/                   PtySession POSIX + ConPTY (Windows)
   logic/parser/                VtParser sobre libvterm 0.3.3
   logic/session/               sesión, registro, pump, selección, resize
   logic/cells/                 grid -> runs, box/block geometry
@@ -199,9 +201,10 @@ ANSI, texto de pantalla, resize y selección.
 - Sin links OSC 8, OSC 52 (portapapeles remoto), OSC 7 ni OSC 133 todavía; el
   tap OSC queda como fase siguiente. Título (OSC 0/2) y BEL sí.
 - Sin cursor parpadeante ni barra de scroll del historial.
-- Sin ConPTY en Windows: la interfaz `PtySession` está separada y el stub de
-  Windows compila, pero `spawn` devuelve `false` (la vista muestra el error)
-  hasta la fase de portabilidad.
+- En Windows el backend es ConPTY: las funciones `CreatePseudoConsole`,
+  `ResizePseudoConsole` y `ClosePseudoConsole` se cargan dinámicamente desde
+  `kernel32`, así que el DLL compila con SDKs viejos y falla con un mensaje
+  claro en sistemas anteriores a Windows 10 1809.
 - La paleta se resuelve al entrar cada celda: cambiar de tema en caliente no
   recolorea el scrollback ya acumulado.
 - Sin preedit de IME: el texto comprometido llega por `on_char`, pero la

@@ -6,8 +6,9 @@
 
 namespace bamboo::terminal {
 
-// POSIX PTY: opens a pseudo-terminal, forks the shell (or `shell -c command`)
-// and keeps the master non-blocking. Ported from InnertaEngine's PtySession.
+// PTY backend: forkpty on POSIX and ConPTY (Windows 10 1809+) on Windows.
+// The shell (or `shell -c command`) runs behind a non-blocking read side so
+// the UI pump never waits on the child.
 class PtySession {
 public:
     PtySession() = default;
@@ -28,7 +29,13 @@ public:
     void close();
     // Normalized exit code (128 + signal when the child was killed).
     bool poll_exit(int& status);
-    [[nodiscard]] bool is_open() const { return master_ >= 0; }
+    [[nodiscard]] bool is_open() const {
+#if defined(_WIN32)
+        return process_ != nullptr;
+#else
+        return master_ >= 0;
+#endif
+    }
     [[nodiscard]] long long pid() const { return child_; }
 
 private:
@@ -37,6 +44,13 @@ private:
     bool exited_ = false;
     int status_ = 0;
     std::string pending_write_{};
+#if defined(_WIN32)
+    // Opaque Win32 handles: HPCON, process, ConPTY stdin write / stdout read.
+    void* pseudo_console_ = nullptr;
+    void* process_ = nullptr;
+    void* input_ = nullptr;
+    void* output_ = nullptr;
+#endif
 };
 
 } // namespace bamboo::terminal
