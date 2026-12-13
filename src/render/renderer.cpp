@@ -2448,6 +2448,18 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                                     if (entry.dfs_index > cand->dfs_index) {
                                         later_overlap.push_back(
                                             intersect_rect(entry.rect, region));
+                                        // The retained scene was copied by the
+                                        // scroll delta. An overlay that stays
+                                        // in window space (context menu, toast)
+                                        // also left a copy of its old pixels at
+                                        // rect + delta; clear that ghost too or
+                                        // it survives until the gesture ends.
+                                        const Rect ghost{
+                                            entry.rect.x + cdx,
+                                            entry.rect.y + cdy,
+                                            entry.rect.w, entry.rect.h};
+                                        later_overlap.push_back(
+                                            intersect_rect(inflate1(ghost), region));
                                     } else if (!cand_bg_opaque) {
                                         ok = false;
                                         break;
