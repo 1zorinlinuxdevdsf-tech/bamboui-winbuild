@@ -2012,16 +2012,20 @@ int main() {
                                    : scroll.scroll_max;
         float previous = start;
         bool monotonic = true;
+        bool integral = true;
         bool still = true;
         int steps = 0;
         while (still && steps < 240) {
             still = bamboo::layout::step_scroll(frame, 1.0f / 60.0f);
             const float now = frame.node(scroller_id).scroll_offset;
             if (now < previous - 0.01f) monotonic = false;
+            if (std::abs(now - std::round(now)) > 0.01f) integral = false;
             previous = now;
             ++steps;
         }
         check(monotonic, "a wheel gesture scrolls in one direction");
+        check(integral,
+              "the glide stays on whole pixels so retained frames translate");
         check(steps > 4, "the offset is eased across frames instead of jumping once");
         check(!still, "the smooth scroll animation ends");
         check(std::abs(frame.node(scroller_id).scroll_offset -

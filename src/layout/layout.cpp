@@ -1859,19 +1859,22 @@ bool step_scroll(Frame& frame, float dt_seconds) {
     const float ease = 1.0f - std::exp(-dt_seconds / kTau);
     const float cap = kMaxSpeed * dt_seconds;
 
-    // Whole-pixel steps while gliding let the renderer reuse the retained
-    // frame by integer translation; the quantized value is only taken when
-    // it lies strictly between the current offset and the target (so the
-    // glide stays monotonic and still settles via the exact path).
+    // Keep every glide step on whole logical pixels. The renderer can then
+    // translate the retained scene by an integer delta, so glyphs and their
+    // backgrounds are copied together instead of being re-rasterized at
+    // different subpixel phases (the subtle "letters lag behind" effect).
+    // Hold on the current pixel until the eased delta reaches the next one;
+    // the move stays monotonic and still lands exactly on the target.
     auto quantize_step = [](float offset, float target, float next) {
+        // A one-pixel remainder can never reach the 0.5px rounding threshold:
+        // the eased delta shrinks with the distance. Finish it directly so the
+        // glide always settles (and stays on the integer grid).
+        if (std::abs(target - offset) <= 1.0f) return target;
         const float quantized = std::round(next);
-        if (quantized == offset) return next;
         if (target >= offset) {
-            if (quantized > offset && quantized <= target) return quantized;
-        } else {
-            if (quantized < offset && quantized >= target) return quantized;
+            return std::min(std::max(quantized, offset), target);
         }
-        return next;
+        return std::max(std::min(quantized, offset), target);
     };
 
     bool active = false;
@@ -1879,8 +1882,13 @@ bool step_scroll(Frame& frame, float dt_seconds) {
         Node& node = frame.node(id);
         if (!node.scroll_animating && !node.scroll_animating_x) continue;
 
-        node.scroll_target = std::clamp(node.scroll_target, 0.0f, node.scroll_max);
-        node.scroll_target_x = std::clamp(node.scroll_target_x, 0.0f, node.scroll_max_x);
+        // Integer targets keep the final frame on the same grid as every
+        // intermediate step (a fractional target forces one last
+        // non-translated frame, which is exactly when text visibly jumps).
+        node.scroll_target = std::clamp(
+            std::round(node.scroll_target), 0.0f, std::floor(node.scroll_max));
+        node.scroll_target_x = std::clamp(
+            std::round(node.scroll_target_x), 0.0f, std::floor(node.scroll_max_x));
 
         float next = node.scroll_offset;
         float next_x = node.scroll_offset_x;
