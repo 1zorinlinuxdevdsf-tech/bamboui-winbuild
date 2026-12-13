@@ -484,6 +484,37 @@ void attach_pointer(Element& root, EditorState& state, Ui& ui,
         state.pointer_dragging = false;
         input::touch(ui, props, state, false);
     });
+
+    // Right click becomes a host-owned menu. The editor places the caret when
+    // the click is outside the current selection (the usual IDE behaviour),
+    // focuses itself and hands the window-space point plus the enabled flags
+    // to the app's global context menu. Without a callback the event keeps
+    // bubbling to whatever menu the host installed on the root.
+    if (props.on_context_menu) {
+        Element self = root;
+        root.on_right_click([&state, &ui, props, position_from_local, self](
+                                float x, float y) {
+            const uint32_t pos = position_from_local(x, y);
+            if (!state.selection.has_range() || pos < state.selection.start() ||
+                pos > state.selection.end()) {
+                state.selection.collapse(pos);
+                state.motion.goal_valid = false;
+            }
+            input::touch(ui, props, state, false);
+            ui.request_focus(props.name);
+
+            EditorContextMenuRequest request;
+            request.editor = props.name;
+            const Rect box = self.rect();
+            request.x = box.x + x;
+            request.y = box.y + y;
+            request.has_selection = state.selection.has_range();
+            request.can_undo = state.undo.can_undo() && !props.read_only;
+            request.can_redo = state.undo.can_redo() && !props.read_only;
+            request.read_only = props.read_only;
+            props.on_context_menu(ui, request);
+        });
+    }
 }
 
 } // namespace bamboo::code_editor::ui::input

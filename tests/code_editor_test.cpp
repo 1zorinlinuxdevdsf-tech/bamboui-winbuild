@@ -10,6 +10,8 @@
 #include "../components/code_editor/logic/decorations/whitespace/whitespace_decoration.hpp"
 #include "../components/code_editor/logic/selection/selection.hpp"
 #include "../components/code_editor/logic/syntax_client/syntax_engine.hpp"
+#include "../src/input/input.hpp"
+#include "../src/layout/layout.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -239,6 +241,45 @@ int main() {
         Element rounded = code_editor::build(ui, automatic);
         check(near(rounded.style().radius.tl, ui.theme().radius_input),
               "negative radius uses the theme input radius");
+
+        // ── Host context menu + basic editor actions ───────────────────────
+        {
+            code_editor::CodeEditorProps props;
+            props.name = "context_menu_actions";
+            props.value = "abc\n";
+            int menu_hits = 0;
+            code_editor::EditorContextMenuRequest seen;
+            props.on_context_menu =
+                [&](bamboo::Ui&, const code_editor::EditorContextMenuRequest& request) {
+                    ++menu_hits;
+                    seen = request;
+                };
+            Element root = code_editor::build(ui, props);
+            frame.append(frame.root(), root.id());
+            bamboo::layout::compute(frame, frame.root(), 600.0f, 400.0f, 1.0f);
+            const Rect box = root.rect();
+            check(bamboo::input::dispatch_right_click(frame, box.x + 80.0f, box.y + 20.0f),
+                  "a right click inside the editor reaches the host menu");
+            check(menu_hits == 1 && seen.editor == props.name,
+                  "the host menu receives the editor id and window position");
+            check(seen.x >= box.x && seen.y >= box.y,
+                  "the context menu point is in window space");
+            check(!seen.has_selection, "a right click outside the selection collapses it");
+
+            check(code_editor::editor_select_all(ui, props.name),
+                  "select all runs through the public editor action");
+            check(code_editor::editor_has_selection(props.name),
+                  "select all leaves a visible selection");
+            check(code_editor::editor_cut(ui, props.name), "cut removes the selection");
+            check(code_editor::buffer_text(props.name).empty(), "cut empties the buffer");
+            check(code_editor::editor_can_undo(props.name), "cut records an undo step");
+            check(code_editor::editor_undo(ui, props.name), "undo restores the cut text");
+            check(code_editor::buffer_text(props.name) == "abc\n", "undo restores the buffer");
+            check(code_editor::editor_redo(ui, props.name), "redo removes the text again");
+            check(code_editor::buffer_text(props.name).empty(), "redo empties the buffer");
+            check(!code_editor::editor_read_only(props.name),
+                  "the editor reports its writable state");
+        }
 
         // ── Long diagnostic underlines cost one SDF instance ───────────────
         {

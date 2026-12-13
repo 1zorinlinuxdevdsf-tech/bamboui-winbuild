@@ -50,6 +50,103 @@ std::string buffer_text(std::string_view name) {
     return logic::editor_state_for(name).buffer.text();
 }
 
+namespace {
+
+// Mirrors ui::input::touch: bump the revision key so the next build notices
+// the selection change, then let the host persist/mark the new text.
+void notify_editor_state(Ui& ui, std::string_view name,
+                         logic::EditorState& state, bool edited) {
+    ui.state().set_string(std::string(name) + "::rev",
+                          std::to_string(state.buffer.revision()) + ":" +
+                              std::to_string(state.selection.focus));
+    if (edited && state.on_change) state.on_change(state.buffer.text());
+    ui.request_repaint();
+}
+
+bool editor_replace_selection(Ui& ui, std::string_view name,
+                              logic::EditorState& state,
+                              std::string_view inserted) {
+    const uint32_t start = state.selection.start();
+    const uint32_t len = state.selection.end() - start;
+    const std::string insert(inserted);
+    const logic::EditRecord record = state.buffer.replace(start, len, insert);
+    state.undo.push(record);
+    state.selection.collapse(start + uint32_t(insert.size()));
+    state.motion.goal_valid = false;
+    notify_editor_state(ui, name, state, true);
+    return true;
+}
+
+} // namespace
+
+bool editor_undo(Ui& ui, std::string_view editor_name) {
+    logic::EditorState& state = logic::editor_state_for(editor_name);
+    if (state.read_only || !state.undo.undo(state.buffer)) return false;
+    state.selection.collapse(state.buffer.dirty_start());
+    state.motion.goal_valid = false;
+    notify_editor_state(ui, editor_name, state, true);
+    return true;
+}
+
+bool editor_redo(Ui& ui, std::string_view editor_name) {
+    logic::EditorState& state = logic::editor_state_for(editor_name);
+    if (state.read_only || !state.undo.redo(state.buffer)) return false;
+    state.selection.collapse(state.buffer.dirty_end());
+    state.motion.goal_valid = false;
+    notify_editor_state(ui, editor_name, state, true);
+    return true;
+}
+
+bool editor_copy(Ui& ui, std::string_view editor_name) {
+    logic::EditorState& state = logic::editor_state_for(editor_name);
+    if (!state.selection.has_range()) return false;
+    const uint32_t start = state.selection.start();
+    ui.set_clipboard_text(
+        state.buffer.text().substr(start, state.selection.end() - start));
+    return true;
+}
+
+bool editor_cut(Ui& ui, std::string_view editor_name) {
+    logic::EditorState& state = logic::editor_state_for(editor_name);
+    if (state.read_only || !state.selection.has_range()) return false;
+    if (!editor_copy(ui, editor_name)) return false;
+    return editor_replace_selection(ui, editor_name, state, "");
+}
+
+bool editor_paste(Ui& ui, std::string_view editor_name) {
+    logic::EditorState& state = logic::editor_state_for(editor_name);
+    if (state.read_only) return false;
+    const std::string clip = ui.get_clipboard_text();
+    if (clip.empty()) return false;
+    return editor_replace_selection(ui, editor_name, state, clip);
+}
+
+bool editor_select_all(Ui& ui, std::string_view editor_name) {
+    logic::EditorState& state = logic::editor_state_for(editor_name);
+    state.selection.set_range(0, state.buffer.size());
+    state.motion.goal_valid = false;
+    notify_editor_state(ui, editor_name, state, false);
+    return true;
+}
+
+bool editor_has_selection(std::string_view editor_name) {
+    return logic::editor_state_for(editor_name).selection.has_range();
+}
+
+bool editor_can_undo(std::string_view editor_name) {
+    const logic::EditorState& state = logic::editor_state_for(editor_name);
+    return !state.read_only && state.undo.can_undo();
+}
+
+bool editor_can_redo(std::string_view editor_name) {
+    const logic::EditorState& state = logic::editor_state_for(editor_name);
+    return !state.read_only && state.undo.can_redo();
+}
+
+bool editor_read_only(std::string_view editor_name) {
+    return logic::editor_state_for(editor_name).read_only;
+}
+
 void close_editor(std::string_view name) { logic::erase_editor_state(name); }
 
 void set_default_editor_font_family(std::string_view family) {

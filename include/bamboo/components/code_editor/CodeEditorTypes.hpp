@@ -6,6 +6,8 @@
 #include <functional>
 #include <string>
 
+namespace bamboo { class Ui; }
+
 namespace bamboo::code_editor {
 
 // Whitespace rendering. Selection (the default) shows a dot for every space
@@ -107,6 +109,19 @@ struct SyntaxIssue {
     std::string message;
 };
 
+// Snapshot passed to CodeEditorProps::on_context_menu. Coordinates are
+// window-space logical px, ready for a host menu; the booleans let the host
+// enable rows without reaching into the editor state.
+struct EditorContextMenuRequest {
+    std::string editor;
+    float x = 0.0f;
+    float y = 0.0f;
+    bool has_selection = false;
+    bool can_undo = false;
+    bool can_redo = false;
+    bool read_only = false;
+};
+
 struct CodeEditorProps {
     std::string name;
     std::string value;
@@ -126,6 +141,11 @@ struct CodeEditorProps {
     const SyntaxProvider* syntax_provider = nullptr;
     // Called with the full buffer text after every edit (host persists/marks).
     std::function<void(const std::string&)> on_change;
+    // Right click inside the editor. When set, the editor places the caret at
+    // the click, focuses itself and calls this with the window-space position
+    // instead of leaving the event to an ancestor/global menu. Hosts build
+    // their own menu (undo/redo, cut/copy/paste, select all...).
+    std::function<void(Ui&, const EditorContextMenuRequest&)> on_context_menu;
     // Auto-pairing on typed characters (openers insert their closer,
     // closers skip over an existing one, Backspace between a pair removes
     // both, Enter between a pair expands). Hosts customize the rule table

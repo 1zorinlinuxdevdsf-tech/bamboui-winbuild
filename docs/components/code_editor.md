@@ -368,6 +368,10 @@ nombre desconocido devuelve valores vacíos o el default, sin crashear):
 | `set_editor_selection_bezier` / `editor_selection_bezier` | Forma de la selección: polígono Bézier (Monaco) o bandas cuadradas |
 | `set_editor_underlines(ui, name, spans)` / `clear_editor_underlines(ui, name)` / `editor_underlines(name)` | Reemplaza los subrayados de diagnóstico de la instancia (`EditorUnderline`), o los limpia |
 | `syntax_issues(name)` | Nodos `ERROR`/`MISSING` del último parse tree-sitter (`SyntaxIssue`) |
+| `editor_undo(ui, name)` / `editor_redo(ui, name)` | Deshacer/rehacer la última edición (respeta `read_only` y notifica `on_change`) |
+| `editor_cut(ui, name)` / `editor_copy(ui, name)` / `editor_paste(ui, name)` | Cortar/copiar/pegar usando la selección propia del editor y el portapapeles del host |
+| `editor_select_all(ui, name)` | Selecciona todo el documento |
+| `editor_has_selection(name)` / `editor_can_undo(name)` / `editor_can_redo(name)` / `editor_read_only(name)` | Estado para habilitar filas de menú |
 
 - `document_symbols` sale de la query `tags.scm` del provider (`@definition.*`
   + `@name`); sin tags para el lenguaje, el motor cae a un recorrido genérico
@@ -418,6 +422,31 @@ bamboo::code_editor::set_editor_underlines(ui, props.name, std::move(spans));
   punto. Un subrayado de 200 000 px cuesta lo mismo que uno de 2 px, y el
   texto que se mide para calcular el ancho está acotado para líneas enormes
   (archivos minificados de una sola línea).
+
+### Menú contextual del host
+
+`CodeEditorProps::on_context_menu` permite que la app pinte su menú global
+(Scrakk usa el mismo `context_menu` que el resto del IDE). Si el callback está
+presente, el editor:
+
+- coloca el caret en el punto del click (si cae fuera de la selección actual),
+- le da foco a la instancia,
+- y llama al host con `EditorContextMenuRequest`:
+
+```cpp
+struct EditorContextMenuRequest {
+    std::string editor;
+    float x, y;                 // ventana, px lógicos
+    bool has_selection;
+    bool can_undo, can_redo;
+    bool read_only;
+};
+```
+
+El host arma las filas con `editor_undo`/`editor_redo`, `editor_cut`/`copy`/
+`paste`, `editor_select_all` y los getters de estado. Sin callback, el click
+sigue subiendo al menú genérico que la app tenga en la raíz. Detalle de las
+acciones en la tabla anterior.
 
 ## La interfaz del provider (la pide BamboUI)
 

@@ -74,6 +74,10 @@ Element build(Ui& ui, const CodeEditorProps& props_in) {
     // rules through the public API (which marks the engine as touched).
     if (!state.autopair.user_touched()) state.autopair.set_enabled(props.auto_pair);
     sync_host_value(state, props);
+    // Public editor actions (context menu undo/redo/cut/paste) need the same
+    // host notification path as keyboard edits and the read-only policy.
+    state.on_change = props.on_change;
+    state.read_only = props.read_only;
 
     if (state.syntax.provider() != props.syntax_provider || state.lang_seen != props.syntax) {
         state.syntax.set_provider(props.syntax_provider, props.syntax);

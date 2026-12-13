@@ -48,6 +48,10 @@ struct EditorState {
     // this editor. Seeded from props.auto_pair on the first build unless
     // the host already configured it through the public API.
     AutopairEngine autopair;
+    // Latest host callback/flag from the build, so public menu actions
+    // (undo/redo/cut/paste) notify the host exactly like keyboard edits.
+    std::function<void(const std::string&)> on_change;
+    bool read_only = false;
     // Selection highlight shape override (public set_editor_selection_bezier).
     // Nullopt = follow CodeEditorProps::selection_bezier (default true =
     // Monaco-style bezier polygon; false = plain squared bands).

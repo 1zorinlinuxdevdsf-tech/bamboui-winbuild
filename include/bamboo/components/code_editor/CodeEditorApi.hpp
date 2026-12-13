@@ -35,6 +35,21 @@ std::vector<SyntaxIssue> syntax_issues(std::string_view editor_name);
 // Current buffer text for the named editor (empty when unknown).
 std::string buffer_text(std::string_view name);
 
+// Basic editor actions for host menus (context menu, command palette). They
+// run the same operations as the keyboard shortcuts, notify on_change exactly
+// once and respect the editor's read_only prop. The *_can_* getters feed the
+// enabled state of menu rows.
+bool editor_undo(Ui& ui, std::string_view editor_name);
+bool editor_redo(Ui& ui, std::string_view editor_name);
+bool editor_cut(Ui& ui, std::string_view editor_name);
+bool editor_copy(Ui& ui, std::string_view editor_name);
+bool editor_paste(Ui& ui, std::string_view editor_name);
+bool editor_select_all(Ui& ui, std::string_view editor_name);
+[[nodiscard]] bool editor_has_selection(std::string_view editor_name);
+[[nodiscard]] bool editor_can_undo(std::string_view editor_name);
+[[nodiscard]] bool editor_can_redo(std::string_view editor_name);
+[[nodiscard]] bool editor_read_only(std::string_view editor_name);
+
 // Drops the named editor's state (call when its tab/document closes).
 void close_editor(std::string_view name);
 
