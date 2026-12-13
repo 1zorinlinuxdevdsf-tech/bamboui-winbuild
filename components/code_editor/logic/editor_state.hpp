@@ -53,6 +53,24 @@ struct EditorState {
     // Monaco-style bezier polygon; false = plain squared bands).
     std::optional<bool> selection_bezier_override;
     bool effective_selection_bezier = true;
+    std::optional<WhitespaceMode> whitespace_override;
+    WhitespaceMode effective_whitespace = WhitespaceMode::Selection;
+    // Host-supplied diagnostic underlines (diagnostics store -> API). The
+    // underline decoration keeps a reference to this vector, so replacing its
+    // contents updates the paint without rebuilding the decoration stack.
+    std::vector<EditorUnderline> underlines;
+    // Caret motion override (public set_editor_caret_animation). Nullopt =
+    // follow CodeEditorProps::caret_animation (default Off).
+    std::optional<CaretAnimation> caret_animation_override;
+    CaretAnimation effective_caret_animation = CaretAnimation::Off;
+    std::optional<CaretLineAnimation> caret_line_animation_override;
+    CaretLineAnimation effective_caret_line_animation = CaretLineAnimation::Off;
+    // Last line where the caret players were sampled. A line change snaps the
+    // column player unless the vertical player is also animating; the vertical
+    // player itself retargets from the previous row. Valid=false (first draw,
+    // document reload, animation toggled on) snaps both players.
+    uint32_t caret_anim_line = UINT32_MAX;
+    bool caret_anim_valid = false;
     // Single-entry cache for pointer hit-testing: char stops + prefix widths
     // of one line (the line under the pointer during a drag). Keyed by
     // buffer revision + line + size + family; avoids re-measuring the line

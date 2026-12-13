@@ -20,8 +20,16 @@ struct TextRun {
     // chips). Additive: runs without it paint exactly as before.
     bool chip = false;
     Color chip_color = colors::transparent;
+    // Solid rectangular fill behind the whole run. Unlike chip it has square
+    // corners by default (background_radius = 0) and covers the full line
+    // height; terminals paint one background per contiguous style run.
+    Color background = colors::transparent;
+    float background_radius = 0.0f;
     Color color = colors::transparent;
     std::string href{};
+    // Font family for this run alone ("monospace" for inline code). Empty
+    // uses the node's family.
+    std::string font_family{};
 };
 
 } // namespace bamboo

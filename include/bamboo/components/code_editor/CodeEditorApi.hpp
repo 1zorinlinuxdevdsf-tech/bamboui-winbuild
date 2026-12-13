@@ -14,6 +14,24 @@ namespace bamboo::code_editor {
 // rebuilds under props.name; distinct names are distinct documents.
 Element build(Ui& ui, const CodeEditorProps& props);
 
+// Compiles and caches the provider's tree-sitter query tables for one
+// language, so the first editor of that language does not pay the query
+// compilation on its opening frame. No Ui or editor tree is touched; calls are
+// safe from a worker thread as long as the provider allows concurrent reads.
+void prewarm_syntax(const SyntaxProvider& provider, std::string_view lang_id);
+
+// Host-supplied underlines (diagnostics, search hits, …). 0-based lines and
+// BYTE columns inside the line. Replaces the previous set; an empty vector
+// clears. The editor paints them with the requested stroke style.
+void set_editor_underlines(Ui& ui, std::string_view editor_name,
+                           std::vector<EditorUnderline> underlines);
+void clear_editor_underlines(Ui& ui, std::string_view editor_name);
+std::vector<EditorUnderline> editor_underlines(std::string_view editor_name);
+
+// ERROR / MISSING nodes from the last parse (0-based lines and byte columns).
+// Empty when the language has no parser or the document is clean.
+std::vector<SyntaxIssue> syntax_issues(std::string_view editor_name);
+
 // Current buffer text for the named editor (empty when unknown).
 std::string buffer_text(std::string_view name);
 
@@ -55,6 +73,26 @@ float default_editor_zoom();
 // plain squared bands when off. The per-editor setter wins over props.
 void set_editor_selection_bezier(Ui& ui, std::string_view editor_name, bool on);
 bool editor_selection_bezier(std::string_view editor_name);
+
+// Space/tab markers: None, Selection (only inside the selection, the
+// default) or All. The per-editor setter wins over CodeEditorProps::whitespace.
+void set_editor_whitespace(Ui& ui, std::string_view editor_name, WhitespaceMode mode);
+WhitespaceMode editor_whitespace(std::string_view editor_name);
+
+// Caret motion: Off (instant, the default) or Slide (type 1; eases between
+// columns with the clip bound to the component's "caret" animation role).
+// The per-editor setter wins over CodeEditorProps::caret_animation and is
+// persisted in the editor state like the whitespace override.
+void set_editor_caret_animation(Ui& ui, std::string_view editor_name,
+                                CaretAnimation type);
+CaretAnimation editor_caret_animation(std::string_view editor_name);
+
+// Vertical caret motion: Off (instant, the default) or Slide (type 1; eases
+// between rows with the clip bound to the component's "caret_line" role).
+// Independent from set_editor_caret_animation, so both can be combined.
+void set_editor_caret_line_animation(Ui& ui, std::string_view editor_name,
+                                     CaretLineAnimation type);
+CaretLineAnimation editor_caret_line_animation(std::string_view editor_name);
 
 // Auto-pairing rule table for one editor (defaults cover the usual code
 // characters; see default rules in logic/autopairing). set replaces the

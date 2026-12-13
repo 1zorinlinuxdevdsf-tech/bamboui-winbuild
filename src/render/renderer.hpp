@@ -43,6 +43,11 @@ public:
     // when the last painted scene had no animation.
     [[nodiscard]] double next_animation_time() const { return m_next_animation_time; }
 
+    // True when the last painted scene had an effect that reads the pointer
+    // (a liquid glass with cursor_light): the host repaints on pointer motion
+    // only then.
+    [[nodiscard]] bool has_pointer_effects() const { return m_pointer_effects; }
+
 private:
     struct RectInstance {
         float rect[4];
@@ -88,10 +93,25 @@ private:
         float rect[4] = {0.0f, 0.0f, 0.0f, 0.0f}; // logical, clipped
         float node[4] = {0.0f, 0.0f, 0.0f, 0.0f}; // logical node box
         float radius[4] = {0.0f, 0.0f, 0.0f, 0.0f}; // logical corner radii (tl,tr,br,bl)
+        // Ancestor clip (logical). Effects that paint past the node box (the
+        // glass's drop shadow) stay inside it; a huge rect means no clip.
+        float clip[4] = {-1.0e6f, -1.0e6f, 2.0e6f, 2.0e6f};
+        // Colour of the nearest painted ancestor: the surface the node lies
+        // on (the reference reads its host's parent CSS background).
+        Color surface = colors::black;
         float sigma = 0.0f;
         float mask_top = 0.0f;
         float mask_bottom = 0.0f;
         EffectKind kind = EffectKind::Blur;
+        LiquidGlass glass{};
+        Grain grain{};
+        // Seconds * grain.speed, already folded: the shader only adds it to
+        // the noise coordinates.
+        float grain_time = 0.0f;
+        BorderBeam border_beam{};
+        // Seconds, for the beam's rotation (shader multiplies by speed).
+        float beam_time = 0.0f;
+        Vibrancy vibrancy{};
         size_t rects = 0, glyphs = 0, images = 0, rasters = 0, tris = 0;
     };
 
@@ -108,6 +128,9 @@ private:
         std::vector<float> tris;
         std::vector<const ImageCache::Frame*> raster_images;
         std::vector<BlurOp> blurs;
+        // Paint order (see order_barrier): rasters drawn since the last split.
+        Rect raster_area{};
+        bool raster_pending = false;
     };
 
     // Shaped text for one node, kept between frames. A repaint (hover, caret,
@@ -174,6 +197,29 @@ private:
                            const wgpu::BindGroup& globals_bg, float scale);
     void execute_blur_op(const BlurOp& op, wgpu::CommandEncoder& encoder,
                          const wgpu::BindGroup& globals_bg, float scale);
+    // Shared backdrop service (src/render/effects/backdrop): copies a device-px
+    // region of the scene into a mipmapped texture so any effect can read it
+    // at any blur level with textureSampleLevel (WebGL's textureLod). Effects
+    // ask for the deepest level they read; only those levels are built.
+    struct BackdropCopy {
+        wgpu::TextureView view; // every mip level
+        wgpu::Sampler sampler;  // linear, linear between levels
+        float size = 0.0f;      // texture side in device px
+        uint32_t x = 0, y = 0;  // region origin in the scene (device px)
+        uint32_t w = 0, h = 0;  // region size; it sits at the texture origin
+        uint32_t levels = 0;    // levels built for this capture
+    };
+    void init_backdrop(const wgpu::Device& device, wgpu::TextureFormat format);
+    bool capture_backdrop(wgpu::CommandEncoder& encoder, uint32_t x, uint32_t y, uint32_t w,
+                          uint32_t h, float max_lod, BackdropCopy& out);
+    void init_liquid_glass_pipelines(const wgpu::Device& device,
+                                     wgpu::TextureFormat format);
+    void execute_liquid_glass_op(const BlurOp& op, wgpu::CommandEncoder& encoder,
+                                 const wgpu::BindGroup& globals_bg, float scale);
+    void execute_grain_op(const BlurOp& op, wgpu::CommandEncoder& encoder,
+                          const wgpu::BindGroup& globals_bg, float scale);
+    void execute_border_beam_op(const BlurOp& op, wgpu::CommandEncoder& encoder,
+                                const wgpu::BindGroup& globals_bg, float scale);
 
     void pyr_pass(wgpu::CommandEncoder& encoder, const wgpu::RenderPipeline& pipe,
                   const wgpu::TextureView& src_v, const wgpu::TextureView& fine_v,
@@ -237,12 +283,44 @@ private:
 
     // Effects resources.
     wgpu::ShaderModule m_effects_shader;
+    wgpu::ShaderModule m_grain_shader;
+    wgpu::ShaderModule m_beam_shader;
+    wgpu::BindGroupLayout m_beam_layout;
+    wgpu::PipelineLayout m_beam_pipeline_layout;
     wgpu::BindGroupLayout m_blur_layout;
     wgpu::BindGroupLayout m_composite_layout;
+    wgpu::ShaderModule m_vibrancy_shader;
+    wgpu::BindGroupLayout m_vibrancy_layout;
+    wgpu::PipelineLayout m_vibrancy_pipeline_layout;
+    wgpu::RenderPipeline m_vibrancy_pipeline;
+    wgpu::ShaderModule m_glass_shader;
+    wgpu::BindGroupLayout m_glass_layout;
+    wgpu::PipelineLayout m_glass_pipeline_layout;
+    wgpu::RenderPipeline m_glass_pipeline;
+    bool m_glass_ready = false;
+    // Backdrop service (mipmapped copy shared by every effect that reads it).
+    wgpu::Texture m_backdrop_tex;
+    wgpu::TextureView m_backdrop_view;
+    std::vector<wgpu::TextureView> m_backdrop_level_views;
+    wgpu::Sampler m_backdrop_sampler;
+    wgpu::ShaderModule m_mip_shader;
+    wgpu::BindGroupLayout m_mip_layout;
+    wgpu::PipelineLayout m_mip_pipeline_layout;
+    wgpu::RenderPipeline m_mip_pipeline;
+    bool m_backdrop_ready = false;
+    // Paint-walk state: the colour of the nearest painted ancestor, and the
+    // pointer as the frame reports it.
+    Color m_paint_surface = colors::black;
+    Rect m_base_raster_area{};
+    bool m_base_raster_pending = false;
+    Frame::Pointer m_pointer{};
+    bool m_pointer_effects = false;
     wgpu::PipelineLayout m_blur_pipeline_layout;
     wgpu::PipelineLayout m_composite_pipeline_layout;
     wgpu::RenderPipeline m_blur_pipeline;
     wgpu::RenderPipeline m_composite_pipeline;
+    wgpu::RenderPipeline m_grain_pipeline;
+    wgpu::RenderPipeline m_beam_pipeline;
     wgpu::RenderPipeline m_blit_pipeline;
     // Dual-filter pyramid backdrop blur (src/render/effects/blur/pyramid.wgsl).
     wgpu::ShaderModule m_pyr_shader;

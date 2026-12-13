@@ -36,6 +36,42 @@
     "auto_pair": {
       "type": "boolean",
       "default": true
+    },
+    "whitespace": {
+      "type": "string",
+      "default": "selection"
+    },
+    "caret_animation": {
+      "type": "number",
+      "default": 0
+    },
+    "caret_line_animation": {
+      "type": "number",
+      "default": 0
+    },
+    "radius": {
+      "type": "number",
+      "default": -1
+    },
+    "radius_tl": {
+      "type": "number",
+      "default": -1
+    },
+    "radius_tr": {
+      "type": "number",
+      "default": -1
+    },
+    "radius_br": {
+      "type": "number",
+      "default": -1
+    },
+    "radius_bl": {
+      "type": "number",
+      "default": -1
     }
+  },
+  "animations": {
+    "caret": "code_editor/state/caret",
+    "caret_line": "code_editor/state/caret_line"
   }
 }

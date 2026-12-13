@@ -321,6 +321,23 @@ void Anim::toggle_target(std::string_view key) {
     set_target(key, target(key) >= 0.5f ? 0.0f : 1.0f);
 }
 
+void Anim::snap(std::string_view key, float target) {
+    if (!m_live) return;
+    const auto it = m_players.find(std::string(key));
+    if (it == m_players.end() || !it->second.clip) return;
+    Player& player = it->second;
+    const double now = clock_seconds();
+    player.from = target;
+    player.to = target;
+    player.out = target;
+    player.phase = 1.0f;
+    player.start = now;
+    player.end = now;
+    player.touched = now;
+    player.looping = false;
+    player.active = false;
+}
+
 float Anim::target(std::string_view key) const {
     const auto it = m_players.find(std::string(key));
     return it == m_players.end() ? 0.0f : it->second.to;

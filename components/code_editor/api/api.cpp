@@ -10,6 +10,42 @@ namespace bamboo::code_editor {
 
 Element build(Ui& ui, const CodeEditorProps& props) { return ui::build(ui, props); }
 
+void set_editor_underlines(Ui& ui, std::string_view editor_name,
+                           std::vector<EditorUnderline> underlines) {
+    logic::EditorState& state = logic::editor_state_for(editor_name);
+    const auto same = [](const EditorUnderline& a, const EditorUnderline& b) {
+        return a.start_line == b.start_line && a.start_column == b.start_column &&
+               a.end_line == b.end_line && a.end_column == b.end_column &&
+               a.color.r == b.color.r && a.color.g == b.color.g &&
+               a.color.b == b.color.b && a.color.a == b.color.a &&
+               a.style == b.style && a.message == b.message;
+    };
+    if (state.underlines.size() == underlines.size() &&
+        std::equal(state.underlines.begin(), state.underlines.end(),
+                   underlines.begin(), same)) {
+        return;
+    }
+    state.underlines = std::move(underlines);
+    // The underline decoration reads this vector by reference on every build;
+    // a repaint rebuilds the visible window with the new ranges.
+    ui.request_repaint();
+}
+
+void clear_editor_underlines(Ui& ui, std::string_view editor_name) {
+    logic::EditorState& state = logic::editor_state_for(editor_name);
+    if (state.underlines.empty()) return;
+    state.underlines.clear();
+    ui.request_repaint();
+}
+
+std::vector<EditorUnderline> editor_underlines(std::string_view editor_name) {
+    return logic::editor_state_for(editor_name).underlines;
+}
+
+std::vector<SyntaxIssue> syntax_issues(std::string_view editor_name) {
+    return logic::editor_state_for(editor_name).syntax.issues();
+}
+
 std::string buffer_text(std::string_view name) {
     return logic::editor_state_for(name).buffer.text();
 }
@@ -75,6 +111,35 @@ void set_editor_selection_bezier(Ui& ui, std::string_view editor_name, bool on) 
 
 bool editor_selection_bezier(std::string_view editor_name) {
     return logic::editor_state_for(editor_name).effective_selection_bezier;
+}
+
+void set_editor_whitespace(Ui& ui, std::string_view editor_name, WhitespaceMode mode) {
+    logic::editor_state_for(editor_name).whitespace_override = mode;
+    ui.request_repaint();
+}
+
+WhitespaceMode editor_whitespace(std::string_view editor_name) {
+    return logic::editor_state_for(editor_name).effective_whitespace;
+}
+
+void set_editor_caret_animation(Ui& ui, std::string_view editor_name,
+                                CaretAnimation type) {
+    logic::editor_state_for(editor_name).caret_animation_override = type;
+    ui.request_repaint();
+}
+
+CaretAnimation editor_caret_animation(std::string_view editor_name) {
+    return logic::editor_state_for(editor_name).effective_caret_animation;
+}
+
+void set_editor_caret_line_animation(Ui& ui, std::string_view editor_name,
+                                     CaretLineAnimation type) {
+    logic::editor_state_for(editor_name).caret_line_animation_override = type;
+    ui.request_repaint();
+}
+
+CaretLineAnimation editor_caret_line_animation(std::string_view editor_name) {
+    return logic::editor_state_for(editor_name).effective_caret_line_animation;
 }
 
 void set_editor_autopairs(std::string_view editor_name, std::vector<EditorAutopair> pairs) {
@@ -216,6 +281,27 @@ Element build_code_editor(Ui& ui, const Props& props) {
     out.selectable = props.boolean("selectable", out.selectable);
     out.selection_bezier = props.boolean("selection_bezier", out.selection_bezier);
     out.auto_pair = props.boolean("auto_pair", out.auto_pair);
+    out.whitespace = whitespace_mode_from(props.string("whitespace", "selection"));
+    // The manifest declares a number (0 off, 1 slide), but hosts may also pass
+    // the named form ("slide") through create(); both reach the same enum.
+    const std::string caret_name = props.string("caret_animation", "");
+    out.caret_animation = !caret_name.empty()
+                              ? caret_animation_from(caret_name)
+                              : caret_animation_from_type(
+                                    static_cast<int>(props.number("caret_animation",
+                                                                  double(int(out.caret_animation)))));
+    const std::string caret_line_name = props.string("caret_line_animation", "");
+    out.caret_line_animation =
+        !caret_line_name.empty()
+            ? caret_line_animation_from(caret_line_name)
+            : caret_line_animation_from_type(
+                  static_cast<int>(props.number("caret_line_animation",
+                                                double(int(out.caret_line_animation)))));
+    out.radius = static_cast<float>(props.number("radius", out.radius));
+    out.radius_tl = static_cast<float>(props.number("radius_tl", out.radius_tl));
+    out.radius_tr = static_cast<float>(props.number("radius_tr", out.radius_tr));
+    out.radius_br = static_cast<float>(props.number("radius_br", out.radius_br));
+    out.radius_bl = static_cast<float>(props.number("radius_bl", out.radius_bl));
     return code_editor::ui::build(ui, out);
 }
 

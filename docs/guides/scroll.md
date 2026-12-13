@@ -66,6 +66,28 @@ El prop `scroll_horizontal: true` es el atajo booleano para lo primero.
 Es el comportamiento de una consola: líneas nuevas abajo sin que nadie haga
 scroll. Apágalo si tu log debe respetar que el usuario esté leyendo arriba.
 
+## Botón central: autoscroll
+
+Cualquier viewport que cree el layout —el de `scroll` o `base`, una lista, una
+card, el editor o un documento markdown— admite autoscroll con el **botón
+central** del ratón:
+
+1. Un clic central sobre el viewport lo activa y fija el **ancla** en el
+   puntero.
+2. Alejarse hacia abajo o arriba desplaza en esa dirección. La distancia fija
+   la velocidad (hasta 6000 px/s), así que cuanto más lejos, más rápido.
+3. Otro clic central, un clic izquierdo o derecho, la rueda o `Esc` lo
+   detienen. Perder el foco de la ventana también.
+
+Mientras está activo, el puntero usa el cursor **vertical de resize del tema
+real del sistema** (`GLFW_VRESIZE_CURSOR`), no un icono dibujado por la app. El
+movimiento reutiliza el mismo bucle suave que la rueda: no hay rebuild ni
+layout por frame, salvo que el viewport sea `virtualized`, que remonta su
+ventana como con cualquier otro scroll.
+
+Es comportamiento del host, no una prop: cualquier `scroll_enabled(true)` del
+árbol lo hereda sin tocar el componente.
+
 ## Listas largas: virtualizar
 
 Desplazar es barato; construir diez mil nodos, no. Para eso está el modo

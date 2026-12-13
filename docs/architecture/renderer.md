@@ -2,7 +2,7 @@
 title: "Renderer"
 group: architecture
 order: 20
-summary: "Dawn/WebGPU con shaders WGSL (Tint en arranque) o SPIR-V horneado, un pase instanciado por familia, atlas de glifos pre-horneado y el backend de blur por barreras."
+summary: "Dawn/WebGPU con shaders WGSL (Tint en arranque) o SPIR-V horneado, un pase instanciado por familia, atlas de glifos pre-horneado, barreras de efecto, servicio de backdrop con mipmaps y orden de pintado con imágenes."
 ---
 
 # Renderer
@@ -58,13 +58,90 @@ crea perezosamente en el primer icono: una app sin iconos no paga por él.
 ## Capas de paint y barreras de efecto
 
 El árbol se pinta por capas de índice ascendente (0 = árbol base). Dentro de
-cada capa, el paint acumula las cuatro familias y el backend de efectos
-registra barreras en orden de paint: todo lo anterior a una barrera es el
-backdrop que el efecto lee. El blur usa una copia de la escena a resolución
-completa más una cadena de pirámide y un ping-pong de caja, con texturas
-scratch agrupadas por tamaño entre frames
-(`src/render/effects/blur/`: box_blur.wgsl, pyramid.wgsl y effects.wgsl).
+cada capa, el paint acumula las cuatro familias y registra **barreras** en
+orden de paint (`BlurOp` en `src/render/renderer.hpp`). Una barrera corta el
+lote: todo lo anterior es el backdrop que el efecto lee y el nodo con su
+contenido se pinta después. `execute_effect_op`
+(`src/render/effects/effect_backend.cpp`) despacha por `EffectKind`; un
+efecto nuevo es un `EffectKind`, un `execute_*_op` en su carpeta de
+`src/render/effects/` y un `case`, sin tocar el motor de barreras.
 
+Cada barrera lleva lo que un efecto necesita del árbol, ya resuelto en el
+paint:
+
+| Campo | Qué es |
+| --- | --- |
+| `rect` / `node` | Rect visible (recortado) y caja lógica del nodo. |
+| `radius` | Radios por esquina, para la SDF de la forma. |
+| `clip` | Clip del ancestro: lo que un efecto pinta fuera de la caja (la sombra del cristal) se queda dentro. |
+| `surface` | Color del ancestro pintado más cercano: la superficie sobre la que está el nodo (fondos y degradados se acumulan en el recorrido). |
+| `mask_top` / `mask_bottom` | Máscara vertical. |
+| `glass` | Parámetros del cristal (`LiquidGlass`). |
+
+Mientras la escena tiene un efecto de fondo, los frames son completos: el
+render parcial solo repinta el daño y el efecto leería la textura retenida
+en lugar del backdrop real.
+
+### Grain: barrera post-contenido
+
+`EffectKind::Grain` es la excepción al orden "backdrop antes del nodo": su
+barrera se registra al final del `paint` del nodo, cuando ya se pintaron su
+fondo, su texto y sus hijos. El backend captura esa región con
+`capture_backdrop` y la escribe de vuelta con ruido y dithering Bayer desde
+`grain.wgsl`; la barrera queda antes de las scrollbars y de los hermanos
+posteriores, que por eso no se texturan. El shader comparte el vertex
+`vs_main` y los bind groups del composite; solo cambia el fragment.
+
+### Vibrancy: blur + composite de material
+
+`EffectKind::Vibrancy` reutiliza `execute_blur_op`: tras la pirámide/cache del
+blur, el composite elige `m_vibrancy_pipeline` (`vs_main` + `fs_vibrancy`) y
+un binding uniform extra de 32 bytes con saturación, brillo, contraste y tinte.
+El layout del composite compartido, el blit y el glass no cambian. La textura
+desenfocada se cachea igual: si solo cambia el grade o el tinte, se reusa el
+blur y solo corre el composite de material.
+
+### Border beam: overlay sin captura
+
+`EffectKind::BorderBeam` también usa la barrera post-contenido, pero no
+captura la escena: el backend dibuja un quad expandido por el glow con su
+propio shader (`vs_beam`/`fs_beam`, uniform de 112 bytes con rect, node,
+radios, parámetros y dos colores) y el mismo blend premultiplicado. El anillo
+y la caída del glow se calculan con el SDF del rect redondeado. Sin textura,
+sin copia y sin mips: es el efecto más barato de los tres de superficie.
+
+## Servicio de backdrop (mipmaps)
+
+`src/render/effects/backdrop/` es infraestructura compartida por efectos:
+`capture_backdrop(encoder, x, y, w, h, max_lod, out)` copia una región de la
+escena (px de dispositivo) a una textura de 2048² con cadena de mips
+completa y construye **solo los niveles que el efecto va a leer**, cada uno
+con un pase de downsample 2× (`mip_down.wgsl`) recortado por scissor a la
+región. El sampler es trilineal, así que un efecto lee el backdrop a
+cualquier nivel de blur con `textureSampleLevel`, igual que el `textureLod`
+de WebGL. La pipeline y la textura se crean perezosamente en la primera
+captura: una app sin efectos que la usen no paga nada.
+
+El blur conserva su propio camino (pirámide dual-filter, caja en compute y
+caché por barrera) porque está optimizado para blurs grandes con un solo
+nivel; el liquid glass usa el servicio porque lee muchos niveles distintos
+en el mismo píxel (borde, centro, mirror, frost).
+
+## Efectos que leen el puntero
+
+`Frame::pointer()` guarda la posición del puntero que el host ve. Un efecto
+puede usarla en paint (el rim del liquid glass se inclina hacia el cursor).
+El renderer expone `has_pointer_effects()` después de cada frame, y el host
+solo repinta en cada movimiento del puntero mientras eso es cierto.
+
+## Orden de pintado con imágenes
+
+Un segmento dibuja rects, triángulos, glifos e iconos, y luego las imágenes
+raster. Para que un nodo pintado después de una imagen que solapa (texto
+sobre una foto) quede encima, el paint abre un segmento nuevo con una
+barrera sin efecto (`EffectKind::None`) justo antes de ese nodo. Las
+imágenes que solo están lado a lado no generan barreras, y las barreras sin
+efecto no fuerzan el target de escena.
 ## Imágenes y GIF
 
 Las decodificaciones raster corren en segundo plano por familia

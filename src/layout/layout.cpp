@@ -1264,7 +1264,7 @@ void arrange(Frame& frame, NodeId id, Rect rect, Rect containing) {
                 node.links.push_back(LinkRegion{
                     Rect{x + span.x, base_y + float(i) * text_layout.line_height, span.width,
                          text_layout.line_height},
-                    run.href});
+                    run.href, id});
             }
         }
         return;
@@ -1806,6 +1806,13 @@ void compute(Frame& frame, NodeId root, float width, float height, float scale) 
     measure(frame, root, width);
     arrange(frame, root, Rect{0.0f, 0.0f, width, height},
             Rect{0.0f, 0.0f, width, height});
+    // Post-layout hooks see final boxes (terminals derive their grid from the
+    // area the frame actually gave them). They run after arrange, so a hook
+    // that schedules a repaint cannot invalidate this pass.
+    for (NodeId id = 0; id < frame.node_count(); ++id) {
+        Node& node = frame.node(id);
+        if (node.on_layout) node.on_layout(node.rect);
+    }
     frame.bump_layout_epoch();
 }
 

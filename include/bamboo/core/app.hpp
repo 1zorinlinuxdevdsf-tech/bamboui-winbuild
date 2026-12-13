@@ -1,6 +1,7 @@
 #pragma once
 #include <bamboo/anim/anim.hpp>
 #include <bamboo/component/registry.hpp>
+#include <bamboo/core/keyboard.hpp>
 #include <bamboo/core/state.hpp>
 #include <bamboo/ui/element.hpp>
 #include <bamboo/ui/signal.hpp>
@@ -10,6 +11,7 @@
 #include <optional>
 #include <map>
 #include <string>
+#include <string_view>
 
 namespace bamboo {
 
@@ -50,6 +52,31 @@ public:
 
     // True while the focusable surface named key holds keyboard focus.
     [[nodiscard]] virtual bool surface_focused(std::string_view /*key*/) const { return false; }
+
+    // ── Global keyboard hooks ─────────────────────────────────────────────
+    // Application-level shortcuts. Handlers run in registration order in the
+    // capture phase, before the focused surface, editable fields and the core
+    // editing shortcuts. Returning handled=true consumes the event for every
+    // later stage. This is the primitive a host uses to build its own command
+    // palette / keymap; BamboUI does not parse combos or persist bindings.
+    // Main thread only; handlers may write Ui state like any other callback.
+    virtual GlobalKeyHandlerId add_global_key_handler(GlobalKeyHandler /*handler*/) {
+        return 0;
+    }
+    virtual void remove_global_key_handler(GlobalKeyHandlerId /*id*/) {}
+
+    // Focus context for a keymap: key of the focusable surface holding
+    // keyboard focus (empty when none) and whether an editable field owns the
+    // keyboard. Both are useful to scope bindings (for example, ignore
+    // unmodified keys while a text field is focused).
+    [[nodiscard]] virtual std::string_view focused_surface_key() const { return {}; }
+    [[nodiscard]] virtual bool text_input_focused() const { return false; }
+
+    // True while the caret of the focused editable or focusable surface should
+    // be painted. The host toggles it every 500 ms (and on every keystroke).
+    // Components that draw their own caret (code editor, terminal) read this
+    // instead of running a private timer.
+    [[nodiscard]] virtual bool caret_visible() const { return true; }
 
     // Selected text of the active editable node, or empty when there is no
     // selection. Views use it for actions on the selected word (context menus).
@@ -119,6 +146,13 @@ public:
     virtual float scroll_offset_x(std::string_view key) { return 0.0f; }
     // Sets a scroll viewport's offset + smooth-scroll target (reveal).
     virtual void set_scroll_offset(std::string_view /*key*/, float /*y*/) {}
+    // Scrolls the nearest scrolling ancestor of the node keyed `key`
+    // (Element::key) so the node's top sits `margin` px below the viewport
+    // top, with the usual smooth easing. False when no such node or viewport
+    // is in the current frame. Used for in-document anchors.
+    virtual bool scroll_into_view(std::string_view /*key*/, float /*margin*/ = 0.0f) {
+        return false;
+    }
 
     // The animation runtime. A window opened through App gets a live one; a
     // headless build leaves it inert, so components land on their final values

@@ -75,4 +75,11 @@ NodeId scrollbar_thumb_at(const Frame& frame, float x, float y);
 NodeId scrollbar_x_at(const Frame& frame, float x, float y);
 NodeId scrollbar_x_thumb_at(const Frame& frame, float x, float y);
 
+// The cursor to show over `hit` (the deepest node under the pointer), given
+// the shape the host picked from what is there (`automatic`). The nearest
+// ancestor that forces a shape (Node::cursor) replaces it; shapes disabled
+// anywhere up the chain (Node::cursor_disabled) fall back to the arrow, and
+// a disabled arrow hides the pointer. kInvalidNode returns `automatic`.
+Cursor resolve_cursor(const Frame& frame, NodeId hit, Cursor automatic);
+
 } // namespace bamboo::input

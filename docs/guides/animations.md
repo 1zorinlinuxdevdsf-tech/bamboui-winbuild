@@ -42,6 +42,17 @@ El formato completo campo a campo está en la [referencia de manifiestos](../ref
 
 Alcance y destino se hacen cumplir al reproducir: un clip de scope switch con target switch solo suena dentro del switch. Un enlace equivocado cae al valor final al instante y avisa una sola vez por pareja (componente, clip), para que un binding mal puesto nunca pinte un frame equivocado.
 
+Un uso real de esta forma: el code editor enlaza los roles `caret` y
+`caret_line` a `code_editor/state/caret` y `code_editor/state/caret_line`, y
+les pasa la **x** y la **y absolutas** del caret como objetivos. La barra se
+desliza en cualquier movimiento dentro de la misma línea (tipear, borrar,
+flechas, click) y, si el host activa la animación de filas, también al cambiar
+de línea. Ambos clips comparten duración (80 ms) y curva, así que un
+movimiento que cambia fila y columna viaja en diagonal. Cada eje es un clip
+independiente y `snap` se usa cuando el salto no debe animarse (primera
+pintura, recarga del documento). Es el mismo runtime: no hay un timer ni una
+duración en el componente.
+
 ## El runtime: Anim
 
 `ui.anim()` es el objeto. En una ventana abierta vía `App` está vivo; en builds headless queda inerte y todo aterriza en su valor final, que es lo que hace deterministas los tests.
@@ -52,6 +63,7 @@ AnimStep p = ui.anim().play("button", "feedback", "global/feedback/lift", lifted
 AnimStep h = ui.anim().hold("button", "feedback", "global/feedback/lift");
 ui.anim().set_target(h.key(), 1.0f);
 ui.anim().toggle_target(h.key());
+ui.anim().snap(h.key(), 0.0f); // salta al valor sin easing
 AnimStep m = ui.anim().motion("button", "feedback", "global/feedback/lift");
 ```
 

@@ -6,6 +6,12 @@
 #include <string>
 #include <vector>
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_SYNTHESIS_H
@@ -393,25 +399,39 @@ struct FontDb {
         }
         attach_face(entry, face);
         entry.lazy_index = -1;
-        if (entry.color_capable) {
-            std::ifstream in(entry.source_path, std::ios::binary);
-            if (in) {
-                std::string bytes((std::istreambuf_iterator<char>(in)),
-                                  std::istreambuf_iterator<char>());
-                uint32_t cbdt_at = 0;
-                if (sfnt_table_offset(bytes, "CBDT", cbdt_at)) {
-                    entry.file_bytes = std::move(bytes);
-                }
-            }
-        }
+        ensure_cbdt(entry);
         return true;
+    }
+
+    // CBDT (color PNG strikes) cannot be loaded by the vendored FreeType, so
+    // those faces keep the whole file and are rasterized by decode_cbdt_glyph.
+    // This must run even when the face was registered earlier (system font
+    // scan / lazy load): otherwise color emoji are treated as plain outlines
+    // and come out blank.
+    void ensure_cbdt(FaceEntry& entry) {
+        if (!entry.file_bytes.empty() || entry.source_path.empty()) return;
+        std::ifstream in(entry.source_path, std::ios::binary);
+        if (!in) return;
+        std::string bytes((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+        uint32_t cbdt_at = 0;
+        if (!sfnt_table_offset(bytes, "CBDT", cbdt_at)) return;
+        entry.file_bytes = std::move(bytes);
+        entry.color_capable = true;
+        if (emoji_id == kInvalidFont) {
+            emoji_id = FontId(&entry - faces.data());
+        }
     }
 
     FontId load(const std::string& path) {
         if (!loaded_paths.insert(path).second) {
-            // Already loaded: return its first registered face.
+            // Already loaded: return its first registered face. Make sure a
+            // color face registered by another path still gets its CBDT data.
             for (size_t i = 0; i < faces.size(); ++i) {
-                if (faces[i].source_path == path) return FontId(i);
+                if (faces[i].source_path == path) {
+                    ensure_cbdt(faces[i]);
+                    return FontId(i);
+                }
             }
             return kInvalidFont;
         }
@@ -428,20 +448,7 @@ struct FontDb {
             BAMBOO_WARN("FreeType: cannot open font '%s'", path.c_str());
             loaded_paths.erase(path);
         } else {
-            // CBDT color faces: keep the file bytes for strike decoding
-            // (the vendored FreeType cannot load CBDT glyphs).
-            std::ifstream in(path, std::ios::binary);
-            if (in) {
-                std::string bytes((std::istreambuf_iterator<char>(in)),
-                                  std::istreambuf_iterator<char>());
-                uint32_t cbdt_at = 0;
-                if (sfnt_table_offset(bytes, "CBDT", cbdt_at)) {
-                    FaceEntry& entry = faces[first];
-                    entry.file_bytes = std::move(bytes);
-                    entry.color_capable = true;
-                    if (emoji_id == kInvalidFont) emoji_id = first;
-                }
-            }
+            ensure_cbdt(faces[first]);
         }
         return first;
     }
@@ -449,7 +456,10 @@ struct FontDb {
     FontId load_lazy(const std::string& path) {
         if (!loaded_paths.insert(path).second) {
             for (size_t i = 0; i < faces.size(); ++i) {
-                if (faces[i].source_path == path) return FontId(i);
+                if (faces[i].source_path == path) {
+                    ensure_cbdt(faces[i]);
+                    return FontId(i);
+                }
             }
             return kInvalidFont;
         }
@@ -509,10 +519,17 @@ FontDb& db() {
 }
 
 std::string executable_dir() {
+#if defined(_WIN32)
+    char buf[MAX_PATH];
+    const DWORD len = GetModuleFileNameA(nullptr, buf, MAX_PATH);
+    if (len == 0) return ".";
+    return std::filesystem::path(std::string(buf, len)).parent_path().string();
+#else
     std::error_code ec;
     auto exe = std::filesystem::read_symlink("/proc/self/exe", ec);
     if (ec) return ".";
     return exe.parent_path().string();
+#endif
 }
 
 bool file_exists(const std::string& path) {
@@ -555,9 +572,13 @@ struct ShapeKey {
     FontId font = kInvalidFont;
     uint32_t px = 0; // bit pattern of the float size
     uint64_t hash = 0;
+    // Cell-mode shaping: ligatures/contextual alternates off, so one glyph per
+    // cluster and a fixed column map. A separate cache entry per text.
+    bool cell_mode = false;
 
     bool operator==(const ShapeKey& other) const {
-        return font == other.font && px == other.px && hash == other.hash;
+        return font == other.font && px == other.px && hash == other.hash &&
+               cell_mode == other.cell_mode;
     }
 };
 
@@ -566,6 +587,7 @@ struct ShapeKeyHash {
         uint64_t h = uint64_t(k.font) * 0x9E3779B97F4A7C15ull;
         h ^= uint64_t(k.px) * 0xC2B2AE3D27D4EB4Full;
         h ^= k.hash;
+        h ^= k.cell_mode ? 0x9E3779B97F4A7C15ull : 0ull;
         return size_t(h ^ (h >> 32));
     }
 };
@@ -623,8 +645,9 @@ ShapeCache& shape_cache() {
     return cache;
 }
 
-bool shape_cache_lookup(FontId id, float px, std::string_view utf8, ShapedRun& out) {
-    const ShapeKey key{id, std::bit_cast<uint32_t>(px), ShapeCache::fnv1a(utf8)};
+bool shape_cache_lookup(FontId id, float px, std::string_view utf8, bool cell_mode,
+                        ShapedRun& out) {
+    const ShapeKey key{id, std::bit_cast<uint32_t>(px), ShapeCache::fnv1a(utf8), cell_mode};
     const auto hit = shape_cache().map.find(key);
     if (hit != shape_cache().map.end() && hit->second.text == utf8) {
         out = hit->second.run;
@@ -633,9 +656,11 @@ bool shape_cache_lookup(FontId id, float px, std::string_view utf8, ShapedRun& o
     return false;
 }
 
-void shape_cache_insert(FontId id, float px, std::string_view utf8, const ShapedRun& run) {
-    shape_cache().insert(ShapeKey{id, std::bit_cast<uint32_t>(px), ShapeCache::fnv1a(utf8)},
-                         utf8, run);
+void shape_cache_insert(FontId id, float px, std::string_view utf8, bool cell_mode,
+                        const ShapedRun& run) {
+    shape_cache().insert(
+        ShapeKey{id, std::bit_cast<uint32_t>(px), ShapeCache::fnv1a(utf8), cell_mode}, utf8,
+        run);
 }
 
 } // namespace
@@ -678,24 +703,29 @@ FontId fallback_font(uint32_t codepoint) {
     if (db().default_id == kInvalidFont) init();
     FontDb& database = db();
     if (database.fallbacks.empty()) {
-        // Noto covers the scripts Inter does not ship: Hebrew and Arabic.
+        // Faces Inter does not ship: Hebrew/Arabic, CJK and color emoji. They
+        // load lazily on the first codepoint the primary face cannot draw.
         for (const char* path :
              {"/usr/share/fonts/truetype/noto/NotoSansHebrew-Regular.ttf",
-              "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf"}) {
+              "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf",
+              "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+              "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+              "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf"}) {
             const FontId fallback = database.load(path);
             if (fallback != kInvalidFont) database.fallbacks.push_back(fallback);
         }
     }
-    for (const FontId fallback : database.fallbacks) {
-        FaceEntry* face = database.get(fallback);
-        if (face && FT_Get_Char_Index(face->ft, codepoint) != 0) return fallback;
-    }
-    // Emoji ranges prefer a color-capable face (probed at registration).
+    // Emoji ranges prefer a color-capable face (probed at registration);
+    // otherwise a CJK face would win a monochrome triangle over the emoji.
     const bool emoji_range = codepoint >= 0x1F000 ||
                              (codepoint >= 0x2600 && codepoint <= 0x2BFF);
     if (emoji_range && database.emoji_id != kInvalidFont) {
         FaceEntry* face = database.get(database.emoji_id);
         if (face && FT_Get_Char_Index(face->ft, codepoint) != 0) return database.emoji_id;
+    }
+    for (const FontId fallback : database.fallbacks) {
+        FaceEntry* face = database.get(fallback);
+        if (face && FT_Get_Char_Index(face->ft, codepoint) != 0) return fallback;
     }
     // Generic: any registered face that covers the codepoint.
     for (size_t i = 0; i < database.faces.size(); ++i) {
@@ -826,14 +856,14 @@ FontMetrics font_metrics(FontId id, float px) {
     return m;
 }
 
-ShapedRun shape(FontId id, float px, std::string_view utf8) {
+ShapedRun shape_impl(FontId id, float px, std::string_view utf8, bool cell_mode) {
     ShapedRun out;
     FaceEntry* entry = db().get(id);
     if (!entry || utf8.empty()) return out;
 
     // Cache hit: skip FreeType/HarfBuzz work entirely.
     ShapedRun cached;
-    if (shape_cache_lookup(id, px, utf8, cached)) return cached;
+    if (shape_cache_lookup(id, px, utf8, cell_mode, cached)) return cached;
 
     set_size(id, px);
 
@@ -885,7 +915,17 @@ ShapedRun shape(FontId id, float px, std::string_view utf8) {
         hb_buffer_clear_contents(buffer);
         hb_buffer_add_utf8(buffer, data + segment, index - segment, 0, -1);
         hb_buffer_guess_segment_properties(buffer);
-        hb_shape(face_entry->hb, buffer, nullptr, 0);
+        hb_feature_t features[3];
+        unsigned feature_count = 0;
+        if (cell_mode) {
+            // One glyph per cluster: a terminal grid cannot place an 'fi'
+            // ligature across two columns.
+            features[0] = {HB_TAG('l', 'i', 'g', 'a'), 0, 0, HB_FEATURE_GLOBAL_END};
+            features[1] = {HB_TAG('c', 'l', 'i', 'g'), 0, 0, HB_FEATURE_GLOBAL_END};
+            features[2] = {HB_TAG('c', 'a', 'l', 't'), 0, 0, HB_FEATURE_GLOBAL_END};
+            feature_count = 3;
+        }
+        hb_shape(face_entry->hb, buffer, features, feature_count);
 
         unsigned count = 0;
         const hb_glyph_info_t* infos = hb_buffer_get_glyph_infos(buffer, &count);
@@ -904,8 +944,16 @@ ShapedRun shape(FontId id, float px, std::string_view utf8) {
     }
     out.width = pen;
 
-    shape_cache_insert(id, px, utf8, out);
+    shape_cache_insert(id, px, utf8, cell_mode, out);
     return out;
+}
+
+ShapedRun shape(FontId id, float px, std::string_view utf8) {
+    return shape_impl(id, px, utf8, false);
+}
+
+ShapedRun shape_cells(FontId id, float px, std::string_view utf8) {
+    return shape_impl(id, px, utf8, true);
 }
 
 bool rasterize(FontId id, uint32_t glyph, float px, GlyphBitmap& out, FontWeight weight,

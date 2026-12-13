@@ -33,6 +33,8 @@ void sync_host_value(EditorState& state, const CodeEditorProps& props) {
         state.undo.clear();
         state.motion.goal_valid = false;
         state.synced_value = props.value;
+        // Reloading a document is a jump, not a caret move: do not slide.
+        state.caret_anim_valid = false;
     }
 }
 
@@ -55,6 +57,19 @@ Element build(Ui& ui, const CodeEditorProps& props_in) {
     if (state.selection_bezier_override)
         props.selection_bezier = *state.selection_bezier_override;
     state.effective_selection_bezier = props.selection_bezier;
+    if (state.whitespace_override) props.whitespace = *state.whitespace_override;
+    state.effective_whitespace = props.whitespace;
+    if (state.caret_animation_override) props.caret_animation = *state.caret_animation_override;
+    if (state.caret_line_animation_override)
+        props.caret_line_animation = *state.caret_line_animation_override;
+    // Turning either motion on starts a fresh player: the first caret draw
+    // must land on the text, not slide from wherever the caret was before.
+    if (state.effective_caret_animation != props.caret_animation ||
+        state.effective_caret_line_animation != props.caret_line_animation) {
+        state.caret_anim_valid = false;
+    }
+    state.effective_caret_animation = props.caret_animation;
+    state.effective_caret_line_animation = props.caret_line_animation;
     // Auto-pairing seeds from props.auto_pair until the host configures
     // rules through the public API (which marks the engine as touched).
     if (!state.autopair.user_touched()) state.autopair.set_enabled(props.auto_pair);
@@ -64,7 +79,7 @@ Element build(Ui& ui, const CodeEditorProps& props_in) {
         state.syntax.set_provider(props.syntax_provider, props.syntax);
         state.provider_seen = props.syntax_provider;
         state.lang_seen = props.syntax;
-        state.decorations = decorations::make_decorations(state.syntax);
+        state.decorations = decorations::make_decorations(state.syntax, state.underlines);
         state.syntax_seen_revision = UINT32_MAX;
     }
     if (state.syntax.has_parser() && state.syntax.parsed_revision() != state.buffer.revision()) {
@@ -75,19 +90,44 @@ Element build(Ui& ui, const CodeEditorProps& props_in) {
         }
         state.syntax_seen_revision = state.buffer.revision();
     }
+    // Tag completion is part of the language config (HTML-like languages),
+    // not a global default: C++ must not turn `<int>` into `</int>`. Read it
+    // after set_provider so the first frame already has the right policy.
+    state.autopair.set_tag_pairs(state.syntax.config().tag_pairs);
 
     const Theme& theme = ui.theme();
+    // Negative asks the theme for the input radius; 0 is square. The host can
+    // pass its container radius here so the editor sits flush inside a card.
+    // Each corner can override the general radius (-1 = inherit, 0 = square):
+    // e.g. a tab under a breadcrumb bar has square top corners and rounded
+    // bottom ones.
+    const float base_radius = props.radius < 0.0f ? theme.radius_input : props.radius;
+    const auto corner = [base_radius](float value) {
+        return value < 0.0f ? base_radius : value;
+    };
+    const float radius_tl = corner(props.radius_tl);
+    const float radius_tr = corner(props.radius_tr);
+    const float radius_br = corner(props.radius_br);
+    const float radius_bl = corner(props.radius_bl);
+    auto round_editor = [&](Element& el) {
+        el.rounded_tl(radius_tl).rounded_tr(radius_tr).rounded_br(radius_br).rounded_bl(radius_bl);
+    };
 
     Element root = div().flex_row().size_full().bg(theme.surface);
+    round_editor(root);
     root.key(props.name);
     root.focusable();
     root.clip();
     input::attach_pointer(root, state, ui, props);
     root.on_key([&state, &ui, props](int key, int action, int mods) {
-        return input::handle_key(state, ui, props, key, action, mods);
+        const bool handled = input::handle_key(state, ui, props, key, action, mods);
+        if (handled) input::reveal_caret(ui, props, state);
+        return handled;
     });
     root.on_char([&state, &ui, props](unsigned int codepoint) {
-        return input::handle_char(state, ui, props, codepoint);
+        const bool handled = input::handle_char(state, ui, props, codepoint);
+        if (handled) input::reveal_caret(ui, props, state);
+        return handled;
     });
 
     auto [gutter, lines] = viewport::build_columns(ui, props, state, theme);
@@ -103,6 +143,7 @@ Element build(Ui& ui, const CodeEditorProps& props_in) {
     scroll.reserve_space = false;
     Element viewport_el = bamboo::scroll::build(scroll);
     viewport_el.grow(1.0f).full_width().bg(theme.surface);
+    round_editor(viewport_el);
     viewport_el.virtualized(true)
         .virtual_row_height(viewport::line_height_for(props.size))
         .virtual_overscan_rows(float(viewport::kOverscanLines));

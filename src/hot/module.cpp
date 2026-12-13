@@ -4,14 +4,45 @@
 #include <bamboo/core/log.hpp>
 
 #include <cstring>
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
 #include <dlfcn.h>
+#endif
 
 namespace bamboo::hot {
 namespace {
 
 template <typename Fn>
 Fn resolve(void* handle, const char* symbol) {
+#if defined(_WIN32)
+    return reinterpret_cast<Fn>(GetProcAddress(reinterpret_cast<HMODULE>(handle), symbol));
+#else
     return reinterpret_cast<Fn>(dlsym(handle, symbol));
+#endif
+}
+
+const char* last_load_error() {
+#if defined(_WIN32)
+    static thread_local std::string message;
+    char* text = nullptr;
+    const DWORD written = FormatMessageA(
+        FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+        nullptr, GetLastError(), 0, reinterpret_cast<char*>(&text), 0, nullptr);
+    if (written && text) {
+        message.assign(text);
+        LocalFree(text);
+        while (!message.empty() && (message.back() == '\n' || message.back() == '\r' || message.back() == ' ')) message.pop_back();
+        return message.c_str();
+    }
+    return "unknown error";
+#else
+    const char* detail = dlerror();
+    return detail ? detail : "unknown error";
+#endif
 }
 
 } // namespace
@@ -25,10 +56,15 @@ std::unique_ptr<Module> Module::load(const std::string& file, std::string* error
 
     // RTLD_LOCAL keeps a generation's symbols private; RTLD_NOW surfaces a
     // missing dependency here instead of during the first frame.
+#if defined(_WIN32)
+    void* handle = reinterpret_cast<void*>(LoadLibraryA(file.c_str()));
+    const char* api_name = "LoadLibraryA";
+#else
     void* handle = dlopen(file.c_str(), RTLD_NOW | RTLD_LOCAL);
+    const char* api_name = "dlopen";
+#endif
     if (!handle) {
-        const char* detail = dlerror();
-        return fail(std::string("dlopen: ") + (detail ? detail : "unknown error"));
+        return fail(std::string(api_name) + ": " + last_load_error());
     }
 
     std::unique_ptr<Module> module(new Module());
@@ -62,7 +98,13 @@ std::unique_ptr<Module> Module::load(const std::string& file, std::string* error
 }
 
 Module::~Module() {
-    if (m_handle) dlclose(m_handle);
+    if (m_handle) {
+#if defined(_WIN32)
+        FreeLibrary(reinterpret_cast<HMODULE>(m_handle));
+#else
+        dlclose(m_handle);
+#endif
+    }
     m_handle = nullptr;
     m_build = nullptr;
     m_install = nullptr;

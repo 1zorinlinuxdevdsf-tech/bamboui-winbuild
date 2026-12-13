@@ -60,10 +60,10 @@ public:
     void reset() { m_buf.clear(); }
     uint8_t* data() { return m_buf.data(); }
     const uint8_t* data() const { return m_buf.data(); }
-    uint8_t* begin() { return m_buf.begin(); }
-    uint8_t* end() { return m_buf.end(); }
-    const uint8_t* begin() const { return m_buf.begin(); }
-    const uint8_t* end() const { return m_buf.end(); }
+    uint8_t* begin() { return m_buf.data(); }
+    uint8_t* end() { return m_buf.data() + m_buf.size(); }
+    const uint8_t* begin() const { return m_buf.data(); }
+    const uint8_t* end() const { return m_buf.data() + m_buf.size(); }
     void rezero() { std::fill(m_buf.begin(), m_buf.end(), uint8_t(0)); }
     std::size_t size() const { return m_buf.size(); }
     bool empty() const { return m_buf.empty(); }

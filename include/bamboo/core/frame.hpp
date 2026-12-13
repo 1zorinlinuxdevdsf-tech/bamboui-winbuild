@@ -1,4 +1,5 @@
 #pragma once
+#include <bamboo/ui/cursor.hpp>
 #include <bamboo/ui/style.hpp>
 #include <bamboo/ui/text_run.hpp>
 #include <array>
@@ -31,6 +32,7 @@ struct Rect {
 struct LinkRegion {
     Rect rect{};
     std::string href{};
+    NodeId node = kInvalidNode; // the text node that owns the link
 };
 
 // Selection over one text node. Anchor and focus are UTF-8 byte offsets into
@@ -59,7 +61,11 @@ struct TextSelection {
 // stores the callback that receives it.
 struct DropEvent;
 
-enum class ShapeKind : uint8_t { Rect, Line, Polygon, Circle };
+// Underline is an analytic pattern (wavy/straight/dotted/double) painted as a
+// single SDF instance, so a diagnostic spanning a very long line costs the
+// same as a short one. Value 4 is reserved for the renderer's shadow-only
+// sentinel, hence the explicit 5.
+enum class ShapeKind : uint8_t { Rect, Line, Polygon, Circle, Underline = 5 };
 
 // Analytic paint for one shape inscribed in a node's box. The renderer draws it
 // as a single SDF instance, so a line at any angle, a triangle or a polygon
@@ -72,7 +78,9 @@ struct ShapePaint {
     // Stroke width. A line draws it as its own width; anything else paints it
     // as a ring inside the outline.
     float thickness = 0.0f;
-    // Polygon sides; 3 is a triangle. Ignored by the other kinds.
+    // Polygon sides; 3 is a triangle. Ignored by the other kinds. For
+    // Underline it selects the pattern (0 wavy, 1 straight, 2 dotted,
+    // 3 double), matching the public UnderlineStyle enum.
     int sides = 3;
     Color fill = colors::transparent;
     Color stroke = colors::transparent;
@@ -178,12 +186,33 @@ struct Node {
     // Text selection (and the I-beam) is opt-out: labels that act as chrome
     // keep it off so pressing them never starts a selection.
     bool text_selectable = true;
+    // Pointer cursor control for this subtree (see bamboo/ui/cursor.hpp):
+    // a forced shape (the nearest ancestor that sets one wins) and shapes it
+    // never shows (accumulated up the ancestor chain).
+    Cursor cursor = Cursor::Auto;
+    CursorSet cursor_disabled{};
+    // Element::ignore_pointer: layouts/paints but hit testing skips this node.
+    // Children are still tested unless they also opt out (toast stacks use
+    // this so their empty gaps never eat clicks meant for the app behind).
+    bool pointer_events_none = false;
     bool focused = false;
     uint32_t caret = 0; // UTF-8 byte offset into text
     std::vector<NodeId> children{};
     NodeId parent = kInvalidNode;
     Rect rect{};
     std::function<void()> on_click{};
+    // Raw wheel over this subtree (nearest ancestor first): dx, dy. Returning
+    // true consumes it; false falls through to the normal scroll containers.
+    // Terminal mouse reporting and scrollback need the raw deltas.
+    std::function<bool(float, float)> on_wheel{};
+    // Runs after every layout with this node's final box. Components that size
+    // themselves from their rendered area (a terminal grid) use it to resize
+    // when their container moves or the window changes. Must not rebuild the
+    // tree; request_repaint() from here schedules the next frame.
+    std::function<void(Rect)> on_layout{};
+    // Inline link clicks in this subtree (nearest ancestor first). Returning
+    // true handles the link; false lets it fall through to the system opener.
+    std::function<bool(std::string_view href)> on_link{};
     // Local position of a right-button press, so a context menu can open where
     // the pointer is instead of at a fixed corner of its target.
     std::function<void(float, float)> on_right_click{};
@@ -342,6 +371,17 @@ public:
     [[nodiscard]] const TextSelection& selection() const { return m_selection; }
     void set_caret_visible(bool visible) { m_caret_visible = visible; }
     [[nodiscard]] bool caret_visible() const { return m_caret_visible; }
+
+    // Pointer in logical window px, as the host last saw it. Paint-only
+    // consumers (effects that lean their light towards the cursor) read it;
+    // layout and hit-testing keep their own event-time positions.
+    struct Pointer {
+        float x = 0.0f;
+        float y = 0.0f;
+        bool inside = false;
+    };
+    void set_pointer(float x, float y, bool inside) { m_pointer = Pointer{x, y, inside}; }
+    [[nodiscard]] const Pointer& pointer() const { return m_pointer; }
     [[nodiscard]] size_t node_count() const { return m_next; }
     [[nodiscard]] uint32_t generation() const { return m_generation; }
     // Bumped by every layout pass. Caches keyed on geometry (the hit-test
@@ -363,6 +403,7 @@ private:
     Rect m_viewport{};
     TextSelection m_selection{};
     bool m_caret_visible = true;
+    Pointer m_pointer{};
     uint32_t m_generation = 0;
     uint32_t m_layout_epoch = 0;
     uint32_t m_measured_generation = 0xFFFFFFFFu;

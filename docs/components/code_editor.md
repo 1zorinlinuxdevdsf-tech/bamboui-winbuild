@@ -2,7 +2,7 @@
 title: "CodeEditor (code_editor)"
 group: components
 order: 40
-summary: "Editor completo como superficie enfocable: buffer piece-table, selección propia, gutter, scroll virtualizado y decoraciones tree-sitter modulares vía SyntaxProvider del host."
+summary: "Editor completo como superficie enfocable: buffer piece-table, selección propia, gutter, scroll virtualizado, decoraciones tree-sitter modulares vía SyntaxProvider del host y marcadores de espacios/tabs como decorations con API."
 ---
 
 # CodeEditor — `code_editor`
@@ -50,6 +50,14 @@ El estado sobrevive entre rebuilds bajo `props.name`. Si el host cambia
 | `read_only` | boolean | `false` |
 | `font_family` | string | `"monospace"` (Obel Mono embebido, ver abajo) |
 | `selection_bezier` | boolean | `true` (selección Bézier estilo Monaco; `false` = bandas cuadradas) |
+| `whitespace` | string | `"selection"` (puntos en la selección; `"all"` o `"none"`) |
+| `caret_animation` | number | `0` (caret instantáneo; `1` = deslizamiento suave entre columnas) |
+| `caret_line_animation` | number | `0` (salto de línea instantáneo; `1` = deslizamiento suave entre filas) |
+| `radius` | number | `-1` (radio de input del tema; `0` = cuadrado) |
+| `radius_tl` | number | `-1` (hereda `radius`) |
+| `radius_tr` | number | `-1` (hereda `radius`) |
+| `radius_br` | number | `-1` (hereda `radius`) |
+| `radius_bl` | number | `-1` (hereda `radius`) |
 | `auto_pair` | boolean | `true` (autopairing de brackets/comillas, ver abajo) |
 
 ## Fuente del editor (mono por defecto)
@@ -170,6 +178,175 @@ interruptor maestro (por encima de `props.auto_pair`, que solo siembra
 el estado inicial). La selección Bézier se controla aparte con
 `set_editor_selection_bezier`.
 
+## Animación del caret
+
+El caret tiene dos movimientos opcionales e **independientes**, cada uno con su
+tipo `1: deslizamiento`. En vez de saltar, la barra recorre la distancia con
+una curva corta:
+
+- **Columnas** (`caret_animation`): borrar un carácter desplaza el caret
+  suavemente a la izquierda en lugar de cortar.
+- **Filas** (`caret_line_animation`): al cambiar de línea (flechas, Home/End,
+  click) el caret viaja verticalmente hasta la fila destino.
+
+El tiempo y la curva **no viven en C++**: están en los clips
+`animations/code_editor/caret.json` y `animations/code_editor/caret_line.json`,
+enlazados por el manifiesto del componente:
+
+```json
+"animations": {
+  "caret": "code_editor/state/caret",
+  "caret_line": "code_editor/state/caret_line"
+}
+```
+
+Son clips de estado normales: el componente les pasa la **x** y la **y
+absolutas** del caret como objetivos y el runtime interpola desde el valor
+anterior. La y se mide en espacio de documento, así que el desplazamiento sigue
+siendo correcto si el viewport hace scroll durante el viaje. Los dos clips
+duran lo mismo (80 ms, como el `transition: all 80ms` de VS Code) y comparten
+curva, de modo que un cambio de línea **y** columna a la vez viaja en
+diagonal. Retocar duración, easing o `tick_rate` es editar el JSON (con
+recarga en caliente). No hay ningún tiempo hardcodeado en el editor.
+
+```cpp
+#include <bamboo/components/code_editor/CodeEditorApi.hpp>
+using namespace bamboo::code_editor;
+
+CodeEditorProps props;
+props.name = "mi_editor";
+props.value = "...";
+props.caret_animation = CaretAnimation::Slide;          // columnas, tipo 1
+props.caret_line_animation = CaretLineAnimation::Slide; // filas, tipo 1
+```
+
+| Tipo | Valor | Qué hace |
+| --- | --- | --- |
+| `Off` | `0` | El caret se pinta exacto en la posición del texto (default). |
+| `Slide` | `1` | Anima ese eje con el clip enlazado a su rol. |
+
+Con la animación de filas activa, un cambio de línea anima también la x (aunque
+la animación de columnas esté desactivada) si al mismo tiempo cambia de
+columna: es el viaje diagonal. Con solo la de columnas, el cambio de fila hace
+*snap* horizontal. En la misma línea, la animación de columnas cubre cualquier
+movimiento del caret (tipear, Backspace, flechas, click), como el smooth caret
+de VS Code. La animación no toca el parpadeo: el caret sigue leyendo
+`ui.caret_visible()` y el player se detiene al llegar.
+
+También se puede cambiar por instancia desde la API, con la misma
+precedencia que `whitespace` (el setter gana sobre la prop):
+
+```cpp
+set_editor_caret_animation(ui, "mi_editor", CaretAnimation::Slide);
+set_editor_caret_line_animation(ui, "mi_editor", CaretLineAnimation::Slide);
+CaretAnimation eje_x = editor_caret_animation("mi_editor");
+CaretLineAnimation eje_y = editor_caret_line_animation("mi_editor");
+// Desactivar solo el salto de línea, dejando el de columnas:
+set_editor_caret_line_animation(ui, "mi_editor", CaretLineAnimation::Off);
+```
+
+Para añadir otro tipo en el futuro: un valor nuevo en el enum, su rol en
+`animations` y el clip JSON correspondiente. El pintor no cambia.
+
+## Scroll automático del caret
+
+Independientemente de las animaciones, tras cada movimiento o edición el
+editor comprueba la línea del caret contra el viewport de scroll y ajusta el
+offset si quedó fuera (Enter al final del viewport, flechas, PageDown, pegar,
+undo…). El cálculo usa las métricas del último frame ya colocado, así que no
+necesita esperar a otro build ni que el host llame a `reveal_offset`.
+
+El contenido reserva además **ocho líneas en blanco por debajo de la última
+línea**, como cualquier editor: se puede seguir desplazando bastante más y el
+caret nunca queda pegado al borde inferior. Cuando el caret entra en esa zona,
+el reveal va directo al máximo del scroll, de modo que el bloque en blanco se
+mantiene entero en vez de consumirse línea a línea al pulsar Enter.
+
+## Radio
+
+`CodeEditorProps::radius` (prop `radius` en el manifiesto) redondea la
+superficie completa del editor **y** su viewport interno:
+
+| Valor | Efecto |
+| --- | --- |
+| `-1` (default) | Usa `Theme::radius_input` |
+| `0` | Esquinas cuadradas |
+| `> 0` | Radio explícito en px lógicos |
+
+Cada esquina se puede sobrescribir con `radius_tl`, `radius_tr`,
+`radius_br` y `radius_bl`: `-1` hereda `radius` y `0` deja esa esquina
+cuadrada. Por ejemplo, un editor que vive debajo de una barra de breadcrumbs:
+
+```cpp
+p.radius = 10.0f;
+p.radius_tl = 0.0f;   // arriba cuadrado
+p.radius_tr = 0.0f;
+// abajo conserva 10
+```
+
+Para que el editor quede a ras del contenedor, pasale el mismo radio que la
+card/panel que lo contiene:
+
+```cpp
+code_editor::CodeEditorProps p;
+p.name = "editor";
+p.value = source;
+p.radius = 12.0f;                 // el radio del contenedor
+container.child(code_editor::build(ui, p));
+```
+
+Se redondean tanto la raíz como el fondo del viewport de scroll, así que no
+queda una esquina cuadrada tapando el radio. El gutter, las líneas y la
+scrollbar quedan dentro. La card **Code editor** del ejemplo usa `8` abajo y `0` arriba para
+coincidir con el host. El contenido del scroll deja un margen inferior y otro
+a la derecha del tamaño de la esquina, para que las líneas no pinten encima
+del radio al scrollear.
+
+## Espacios y tabs
+
+Los espacios y tabs se pintan como una **decoración** del editor
+(`WhitespaceDecoration`, en `logic/decorations/whitespace/`), no como un caso
+especial del pintor de líneas. La decoración emite `LineDecor::Marker` (x,
+ancho, color y si es tab) y el viewport los dibuja: un punto para cada espacio
+y una flecha a lo ancho de cada tab.
+
+| Modo (`WhitespaceMode`) | Qué muestra |
+| --- | --- |
+| `Selection` (default) | Solo los espacios y tabs dentro de la selección actual |
+| `All` | Todos los espacios y tabs de las líneas visibles |
+| `None` | Ninguno |
+
+Por props tipadas:
+
+```cpp
+code_editor::CodeEditorProps p;
+p.name = "editor";
+p.whitespace = code_editor::WhitespaceMode::All;   // Selection / None
+```
+
+Por el registro, el manifiesto acepta el string:
+
+```cpp
+Props{}.set("whitespace", "all")   // "selection" (default) o "none"
+```
+
+En runtime, por editor, el override gana sobre la prop:
+
+```cpp
+code_editor::set_editor_whitespace(ui, "editor",
+                                   code_editor::WhitespaceMode::Selection);
+code_editor::WhitespaceMode actual = code_editor::editor_whitespace("editor");
+```
+
+El color sale de `theme.fg_muted` con alpha: no hay un gris hardcodeado. La
+decoración solo lee el buffer y la selección, así que los offsets, el caret y
+el copiado no cambian. En `Selection` sin selección no se emite nada; en `All`
+recorre solo la ventana visible (el editor ya está virtualizado), con un
+early-out por línea sin espacios.
+
+En el ejemplo: card **Code editor** de `bamboo_text_example`, con botones
+**Off / Selection / All** que llaman a la API.
+
 ## API para el host
 
 `include/bamboo/components/code_editor/CodeEditorApi.hpp` — lo que el
@@ -189,6 +366,8 @@ nombre desconocido devuelve valores vacíos o el default, sin crashear):
 | `set_editor_shortcuts` / `add_editor_shortcut` / `clear_editor_shortcuts` / `editor_shortcuts` | Registro de shortcuts reasignable (ZoomIn/ZoomOut/ZoomReset) |
 | `set_editor_autopairs` / `add_editor_autopair` / `clear_editor_autopairs` / `editor_autopairs` / `set_editor_autopair_enabled` / `editor_autopair_enabled` | Tabla de reglas de autopairing por instancia (ver sección siguiente) |
 | `set_editor_selection_bezier` / `editor_selection_bezier` | Forma de la selección: polígono Bézier (Monaco) o bandas cuadradas |
+| `set_editor_underlines(ui, name, spans)` / `clear_editor_underlines(ui, name)` / `editor_underlines(name)` | Reemplaza los subrayados de diagnóstico de la instancia (`EditorUnderline`), o los limpia |
+| `syntax_issues(name)` | Nodos `ERROR`/`MISSING` del último parse tree-sitter (`SyntaxIssue`) |
 
 - `document_symbols` sale de la query `tags.scm` del provider (`@definition.*`
   + `@name`); sin tags para el lenguaje, el motor cae a un recorrido genérico
@@ -202,6 +381,43 @@ nombre desconocido devuelve valores vacíos o el default, sin crashear):
   `features/breadcrumbs/` en Scrakk Studio native).
 - La fuente se cambia con `set_default_editor_font_family` /
   `set_editor_font_family` / `editor_font_family` (sección anterior).
+
+## Subrayados y diagnósticos
+
+El editor no inventa diagnósticos: el host los calcula y los empuja. Dos APIs
+independientes cubren el caso local (tree-sitter) y el caso genérico (LSP,
+búsqueda, extensiones):
+
+```cpp
+std::vector<bamboo::code_editor::EditorUnderline> spans;
+spans.push_back({.start_line = 4, .start_column = 8,
+                 .end_line = 4, .end_column = 13,
+                 .color = red, .style = bamboo::code_editor::UnderlineStyle::Wavy,
+                 .message = "unexpected ';'"});
+bamboo::code_editor::set_editor_underlines(ui, props.name, std::move(spans));
+```
+
+- Líneas y columnas son 0-based y las columnas son **bytes** dentro de la
+  línea, igual que el buffer y los `TSPoint` de tree-sitter.
+- Un rango vacío se pinta con un ancho mínimo para que siga siendo visible.
+  Un span que cruza líneas se recorta al tramo de cada línea.
+- `UnderlineStyle` ofrece `Wavy` (error/warning), `Straight`, `Dotted`
+  (hints) y `Double`. El color lo elige el host desde su tema.
+- `set_editor_underlines` compara contra el set actual y solo repinta cuando
+  cambió; llamarlo cada frame es barato. `clear_editor_underlines` es el
+  atajo para vaciarlo.
+- `syntax_issues(name)` expone lo que el parser ya encontró al editar: los
+  nodos `ERROR`/`MISSING` con offsets, línea/columna de inicio y fin y un
+  mensaje (`Syntax error` o `Missing 'x'`). Los problemas de una misma línea
+  se fusionan para que un typo no genere decenas de filas.
+- El host decide qué hacer con ambos: pintar `EditorUnderline`, listarlos en
+  un panel de Problems, contarlos en la status bar, etc. BamboUI solo pinta
+  los spans que recibe.
+- El trazo es **una sola instancia SDF por span**: el patrón (onda, puntos,
+  doble línea) sale del ancho de la caja en el shader, no de un nodo por
+  punto. Un subrayado de 200 000 px cuesta lo mismo que uno de 2 px, y el
+  texto que se mide para calcular el ancho está acotado para líneas enormes
+  (archivos minificados de una sola línea).
 
 ## La interfaz del provider (la pide BamboUI)
 

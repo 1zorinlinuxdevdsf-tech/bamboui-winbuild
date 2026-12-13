@@ -206,5 +206,5 @@ trabajo del host; añadir una decoración, un folder nuevo en el componente.
 
 ## Siguientes pasos
 
-- [Índice de componentes](README.md) — los 24 que ya existen.
+- [Índice de componentes](README.md) — los 25 que ya existen.
 - [Arquitectura: sistema de componentes](../architecture/component-system.md) — el registro por dentro.

@@ -15,6 +15,10 @@ namespace bamboo::code_editor::ui::viewport {
 
 inline constexpr float kTopPad = 12.0f;
 inline constexpr int kOverscanLines = 24;
+// Blank space kept below the last line (scroll beyond the end). Editors let
+// the caret sit on the final line with room underneath instead of pinning it
+// to the bottom edge.
+inline constexpr float kBottomPadLines = 8.0f;
 
 struct Geometry {
     float line_height = 0.0f;

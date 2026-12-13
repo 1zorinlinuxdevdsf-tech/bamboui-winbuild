@@ -1,9 +1,13 @@
 #include "syntax_engine.hpp"
 
+
 #include <algorithm>
 #include <numeric>
 #include <functional>
 #include <cstring>
+#include <map>
+#include <mutex>
+#include <tuple>
 
 namespace bamboo::code_editor::logic {
 
@@ -38,16 +42,147 @@ const char* read_payload(void* payload, uint32_t byte_index, TSPoint position,
     return text->data() + byte_index;
 }
 
+// Compiled tree-sitter queries are immutable and tied to the language, not
+// to one editor. Keep one copy per (language, kind, source) for the process so
+// opening a second file never recompiles the same highlights/folds query.
+using QueryKey = std::tuple<const TSLanguage*, std::string, std::string>;
+
+std::mutex& query_cache_mutex() {
+    static std::mutex mutex;
+    return mutex;
+}
+
+std::map<QueryKey, TSQuery*>& query_cache() {
+    static std::map<QueryKey, TSQuery*> cache;
+    return cache;
+}
+
+TSQuery* cached_query(const TSLanguage* language, std::string_view kind,
+                      const std::string& source) {
+    if (!language) return nullptr;
+    std::lock_guard<std::mutex> lock(query_cache_mutex());
+    auto& cache = query_cache();
+    QueryKey key{language, std::string(kind), source};
+    const auto found = cache.find(key);
+    if (found != cache.end()) return found->second;
+
+    uint32_t error_offset = 0;
+    TSQueryError error_code = TSQueryErrorNone;
+    TSQuery* query = ts_query_new(language, source.data(), uint32_t(source.size()),
+                                  &error_offset, &error_code);
+    (void)error_offset;
+    (void)error_code;
+    cache.emplace(std::move(key), query); // a malformed query is cached as null
+    return query;
+}
+
+// The outermost recovery ERROR often starts on an arbitrary earlier token.
+// Its first error/missing descendant is the token the user actually got wrong,
+// which is the position LSP-style diagnostics should point at.
+TSNode first_error_leaf(TSNode node) {
+    const uint32_t count = ts_node_child_count(node);
+    for (uint32_t i = 0; i < count; ++i) {
+        const TSNode child = ts_node_child(node, i);
+        if (ts_node_has_error(child)) return first_error_leaf(child);
+    }
+    return node;
+}
+
+// Tree-sitter represents both hard syntax errors (ERROR nodes) and recoverable
+// missing tokens (MISSING nodes). Collect the leaves so the Problems panel has
+// a small, precise range per issue instead of one giant root error.
+void collect_syntax_issues(TSNode node, std::vector<SyntaxIssue>& out, int depth) {
+    if (out.size() >= 200 || depth > 64) return;
+    if (ts_node_is_missing(node)) {
+        SyntaxIssue issue;
+        issue.start_offset = ts_node_start_byte(node);
+        issue.end_offset = ts_node_end_byte(node);
+        const TSPoint start = ts_node_start_point(node);
+        const TSPoint end = ts_node_end_point(node);
+        issue.start_line = start.row;
+        issue.start_column = start.column;
+        issue.end_line = end.row;
+        issue.end_column = end.column;
+        issue.message = std::string("Missing '") + ts_node_type(node) + "'";
+        out.push_back(std::move(issue));
+        return;
+    }
+    if (ts_node_is_error(node)) {
+        // Report the OUTERMOST error node once, but point at its first real
+        // error/missing token. Descending into all leaves would turn one typo
+        // into dozens of problems; using the wrapper's start can point at an
+        // unrelated earlier line.
+        const TSNode leaf = first_error_leaf(node);
+        SyntaxIssue issue;
+        const TSPoint start = ts_node_start_point(leaf);
+        const TSPoint end = ts_node_end_point(leaf);
+        issue.start_offset = ts_node_start_byte(leaf);
+        issue.start_line = start.row;
+        issue.start_column = start.column;
+        if (end.row == start.row) {
+            issue.end_offset = ts_node_end_byte(leaf);
+            issue.end_line = end.row;
+            issue.end_column = end.column;
+        } else {
+            issue.end_offset = issue.start_offset + 1;
+            issue.end_line = start.row;
+            issue.end_column = start.column + 1;
+        }
+        issue.message = ts_node_is_missing(leaf)
+                            ? std::string("Missing '") + ts_node_type(leaf) + "'"
+                            : "Syntax error";
+        out.push_back(std::move(issue));
+        return;
+    }
+    if (!ts_node_has_error(node)) return;
+    const uint32_t count = ts_node_child_count(node);
+    for (uint32_t i = 0; i < count; ++i) {
+        collect_syntax_issues(ts_node_child(node, i), out, depth + 1);
+    }
+}
+
+// One malformed statement produces an ERROR plus several MISSING leaves. For
+// the Problems panel that is noise: merge all issues that start on the same
+// line into one range, preferring the generic "Syntax error" message.
+void merge_issues_by_line(std::vector<SyntaxIssue>& issues) {
+    std::sort(issues.begin(), issues.end(),
+              [](const SyntaxIssue& a, const SyntaxIssue& b) {
+                  if (a.start_line != b.start_line) return a.start_line < b.start_line;
+                  return a.start_column < b.start_column;
+              });
+    std::vector<SyntaxIssue> merged;
+    for (const SyntaxIssue& issue : issues) {
+        if (!merged.empty() && merged.back().start_line == issue.start_line) {
+            SyntaxIssue& into = merged.back();
+            if (issue.start_column < into.start_column) {
+                into.start_column = issue.start_column;
+                into.start_offset = issue.start_offset;
+            }
+            if (issue.end_line > into.end_line ||
+                (issue.end_line == into.end_line && issue.end_column > into.end_column)) {
+                into.end_line = issue.end_line;
+                into.end_column = issue.end_column;
+                into.end_offset = issue.end_offset;
+            }
+            if (into.message.rfind("Missing", 0) == 0 && issue.message == "Syntax error") {
+                into.message = issue.message;
+            }
+        } else {
+            merged.push_back(issue);
+        }
+    }
+    issues = std::move(merged);
+}
+
 } // namespace
 
 SyntaxEngine::~SyntaxEngine() { reset_parser(); }
 
 void SyntaxEngine::reset_parser() {
-    if (highlights_) ts_query_delete(highlights_);
-    if (indent_) ts_query_delete(indent_);
-    if (folds_) ts_query_delete(folds_);
-    if (tags_) ts_query_delete(tags_);
+    // Queries live in the process-wide cache; this engine only drops its
+    // references to them.
     highlights_ = indent_ = folds_ = tags_ = nullptr;
+    issues_.clear();
     symbols_cache_.clear();
     symbols_revision_ = UINT32_MAX;
     indent_spans_cache_.clear();
@@ -58,6 +193,7 @@ void SyntaxEngine::reset_parser() {
     parser_ = nullptr;
     language_ = nullptr;
     parsed_revision_ = UINT32_MAX;
+    parsed_serial_ = UINT32_MAX;
 }
 
 void SyntaxEngine::set_provider(const SyntaxProvider* provider, std::string lang_id) {
@@ -89,13 +225,9 @@ TSQuery* SyntaxEngine::compile_query(std::string_view kind) {
     if (!provider_ || !language_) return nullptr;
     auto source = provider_->query_for(lang_id_, kind);
     if (!source || source->empty()) return nullptr;
-    uint32_t error_offset = 0;
-    TSQueryError error_code = TSQueryErrorNone;
-    TSQuery* query = ts_query_new(language_, source->data(), uint32_t(source->size()),
-                                  &error_offset, &error_code);
-    (void)error_offset;
-    (void)error_code;
-    return query; // null when the host query is malformed for this grammar // stays null on a malformed query: decoration simply off
+    // null when the host query is malformed for this grammar: decoration
+    // simply stays off. The cache also remembers nulls.
+    return cached_query(language_, kind, *source);
 }
 
 void SyntaxEngine::on_buffer_changed(EditorBuffer& buffer) {
@@ -108,7 +240,15 @@ void SyntaxEngine::on_buffer_changed(EditorBuffer& buffer) {
     input.read = read_payload;
     input.encoding = TSInputEncodingUTF8;
 
-    TSTree* old_tree = tree_;
+    // last_edit() describes only the most recent buffer edit. When the host
+    // coalesced several edits into this parse (fast typing, paste, compound
+    // undo), applying just the last one leaves the old tree misaligned and
+    // tree-sitter invents ERROR nodes all over the file. Fall back to a full
+    // parse in that case; exactly-one-edit keeps the incremental fast path.
+    const bool incremental =
+        tree_ != nullptr && parsed_serial_ != UINT32_MAX &&
+        buffer.last_edit_valid() && buffer.edit_serial() == parsed_serial_ + 1;
+    TSTree* old_tree = incremental ? tree_ : nullptr;
     if (old_tree != nullptr) {
         const EditRecord& edit = buffer.last_edit();
         const uint32_t old_end = edit.pos + uint32_t(edit.removed.size());
@@ -126,7 +266,13 @@ void SyntaxEngine::on_buffer_changed(EditorBuffer& buffer) {
     }
     TSTree* fresh = ts_parser_parse(parser_, old_tree, input);
     if (old_tree) ts_tree_delete(old_tree);
+    parsed_serial_ = buffer.edit_serial();
     tree_ = fresh;
+    issues_.clear();
+    if (tree_) {
+        collect_syntax_issues(ts_tree_root_node(tree_), issues_, 0);
+        merge_issues_by_line(issues_);
+    }
 
     if (!highlights_) highlights_ = compile_query("highlights");
     if (!indent_) indent_ = compile_query("indent");
@@ -415,4 +561,22 @@ std::vector<int> SyntaxEngine::indent_levels(uint32_t first_line, uint32_t last_
     return levels;
 }
 
+void prewarm_queries(const SyntaxProvider& provider, std::string_view lang_id) {
+    GrammarHandle grammar = provider.grammar_for(lang_id);
+    if (!grammar) return;
+    const auto* language = static_cast<const TSLanguage*>(grammar.parser);
+    for (const std::string_view kind : {"highlights", "indent", "folds", "tags"}) {
+        auto source = provider.query_for(lang_id, kind);
+        if (source && !source->empty()) cached_query(language, kind, *source);
+    }
+}
+
 } // namespace bamboo::code_editor::logic
+
+namespace bamboo::code_editor {
+
+void prewarm_syntax(const SyntaxProvider& provider, std::string_view lang_id) {
+    logic::prewarm_queries(provider, lang_id);
+}
+
+} // namespace bamboo::code_editor

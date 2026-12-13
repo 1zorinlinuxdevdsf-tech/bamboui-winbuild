@@ -98,6 +98,9 @@ NodeId Frame::create(NodeKind kind, std::string_view text) {
     n.parent = kInvalidNode;
     n.rect = Rect{};
     n.on_click = nullptr;
+    n.on_wheel = nullptr;
+    n.on_layout = nullptr;
+    n.on_link = nullptr;
     n.on_right_click = nullptr;
     n.on_click_outside = nullptr;
     n.on_drag = nullptr;
@@ -107,6 +110,11 @@ NodeId Frame::create(NodeKind kind, std::string_view text) {
     n.on_text_change = nullptr;
     n.on_enter = nullptr;
     n.on_escape = nullptr;
+    n.on_key = nullptr;
+    n.on_char = nullptr;
+    n.on_pointer_down = nullptr;
+    n.on_pointer_move = nullptr;
+    n.on_pointer_up = nullptr;
     n.on_hover_enter = nullptr;
     n.on_hover_leave = nullptr;
     n.hovered = false;

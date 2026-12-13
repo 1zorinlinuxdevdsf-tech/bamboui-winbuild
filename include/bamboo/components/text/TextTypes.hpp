@@ -22,6 +22,12 @@ struct TextProps {
     // Text selection and the I-beam. Labels that are chrome (tabs, buttons)
     // turn it off so a click never starts a text selection there.
     bool selectable = true;
+    // > 0 lays the text out on a fixed character grid: every cluster occupies
+    // 1 or 2 columns of this width, glyphs are positioned at column * width
+    // instead of accumulating advances, and ligatures/kerning are off. This is
+    // what lets a terminal reuse the normal text renderer (Style::cell_width
+    // feeds it). 0 keeps the normal paragraph layout.
+    float cell_width = 0.0f;
     std::vector<TextRun> runs{};
 };
 

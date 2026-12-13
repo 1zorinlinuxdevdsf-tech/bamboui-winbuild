@@ -87,8 +87,8 @@ std::pair<Element, Element> build_columns(Ui& ui, const CodeEditorProps& props,
 
     // Decorations measure in the EDITOR font (never the UI default): guides
     // and match rects must land on the glyphs actually painted.
-    logic::DecorationContext ctx{state.buffer, state.syntax, theme, state.selection, props.size,
-                          props.font_family,
+    logic::DecorationContext ctx{state.buffer, state.syntax, theme, state.selection,
+                          state.effective_whitespace, props.size, props.font_family,
                           [font_size = props.size,
                            family = props.font_family](std::string_view s) {
                               return measure_prefix(s, uint32_t(s.size()), font_size, family);
@@ -106,10 +106,31 @@ std::pair<Element, Element> build_columns(Ui& ui, const CodeEditorProps& props,
     const uint32_t caret = state.selection.caret();
     const uint32_t caret_line = state.buffer.line_of_offset(caret);
     const bool focused = ui.surface_focused(props.name);
+    // Caret motion is data: the clip ids come from the component manifest's
+    // "caret" and "caret_line" roles, so retuning them is editing the JSON.
+    const bool caret_anim_on = props.caret_animation == CaretAnimation::Slide;
+    const bool caret_line_anim_on =
+        props.caret_line_animation == CaretLineAnimation::Slide;
+    // A line jump owns both axes: with only the row animation enabled the
+    // column player still runs so the caret can travel diagonally.
+    const bool caret_x_on = caret_anim_on || caret_line_anim_on;
+    const std::string_view caret_clip =
+        caret_x_on ? ui.components().animation("code_editor", "caret")
+                   : std::string_view{};
+    const std::string_view caret_line_clip =
+        caret_line_anim_on
+            ? ui.components().animation("code_editor", "caret_line")
+            : std::string_view{};
+    const std::string caret_role = caret_x_on ? "caret:" + props.name : std::string{};
+    const std::string caret_line_role =
+        caret_line_anim_on ? "caret_line:" + props.name : std::string{};
     // Matches the generic text selection alpha (0.15): a tint, not a fill.
     const Color selection_bg{theme.primary.r, theme.primary.g, theme.primary.b, 38};
 
-    Element gutter = div().flex_col().shrink(0.0f).w(px(geometry.gutter_width));
+    // The gutter is chrome, not text: force the arrow even though the whole
+    // editor is a focusable surface (which otherwise asks for an I-beam).
+    Element gutter = div().flex_col().shrink(0.0f).w(px(geometry.gutter_width))
+                         .cursor(Cursor::Arrow);
     gutter.child(div().h(px(kTopPad)));
     if (top_spacer > 0.0f) gutter.child(div().h(px(top_spacer)));
     for (uint32_t i = first; i < last; ++i) {
@@ -137,7 +158,16 @@ std::pair<Element, Element> build_columns(Ui& ui, const CodeEditorProps& props,
     }
     if (bottom_spacer > 0.0f) gutter.child(div().h(px(bottom_spacer)));
 
-    Element lines = div().flex_col().pl(geometry.pad_x);
+    // Keep glyphs and selection bands out of the rounded right corners: the
+    // editor surface is rounded but the scroll clip is rectangular, so code
+    // reaching the corner would paint over the radius while scrolling.
+    const float base_radius = props.radius < 0.0f ? theme.radius_input : props.radius;
+    const auto corner_radius = [base_radius](float value) {
+        return value < 0.0f ? base_radius : value;
+    };
+    const float right_corner =
+        std::max(corner_radius(props.radius_tr), corner_radius(props.radius_br));
+    Element lines = div().flex_col().pl(geometry.pad_x).pr(right_corner);
     lines.style().position = PositionMode::Relative;
 
     // Bezier (Monaco-style) selection: one smoothed polygon over every
@@ -202,7 +232,6 @@ std::pair<Element, Element> build_columns(Ui& ui, const CodeEditorProps& props,
         const std::string line_text = state.buffer.line_text(i);
         const uint32_t line_start = state.buffer.line_start(i);
         const uint32_t line_end = state.buffer.line_end(i);
-
         Element row = div().flex_row().h(px(line_height));
         row.style().position = PositionMode::Relative;
 
@@ -245,18 +274,116 @@ std::pair<Element, Element> build_columns(Ui& ui, const CodeEditorProps& props,
         if (!decor.runs.empty()) glyphs.text_runs(decor.runs);
         row.child(glyphs);
 
-        if (focused && caret_line == i) {
-            const uint32_t col = caret - line_start;
-            const float cx = measure_prefix_runs(line_text, col, decor.runs, props.size,
-                                                 props.font_family);
-            Element caret_bar = div().absolute().left(cx).top(3.0f)
-                                     .w(px(2.0f)).h(px(std::max(2.0f, line_height - 6.0f)))
-                                     .bg(theme.fg);
-            row.child(caret_bar);
+        // Whitespace markers come from WhitespaceDecoration as data; the
+        // painter only draws them. Dots are analytic circles (not rounded
+        // boxes) whose diameter and position are snapped to device pixels:
+        // every dot in a line is then pixel-identical, and none looks bigger
+        // than its neighbour because of a fractional advance or zoom.
+        const float dpi = std::max(0.25f, ui.scale());
+        auto snap = [dpi](float value) { return std::round(value * dpi) / dpi; };
+        const float dot_diameter = std::max(
+            2.0f / dpi, snap(std::clamp(line_height * 0.14f, 1.5f, 4.0f)));
+        for (const auto& marker : decor.markers) {
+            if (marker.tab) {
+                const float mid = line_height * 0.5f;
+                const float line_h = std::max(1.0f / dpi, snap(1.0f));
+                const float line_w = std::max(1.0f / dpi, snap(marker.w - 4.0f));
+                row.child(div().absolute().left(snap(marker.x + 1.0f))
+                             .top(snap(mid - line_h * 0.5f))
+                             .w(px(line_w)).h(px(line_h)).bg(marker.color));
+                Element head = div().absolute().left(snap(marker.x + marker.w - 3.5f))
+                                    .top(snap(mid - 2.0f)).w(px(4.0f)).h(px(4.0f));
+                head.polygon_points({{0.0f, 0.0f}, {4.0f, 2.0f}, {0.0f, 4.0f}}, marker.color);
+                row.child(std::move(head));
+            } else {
+                ShapePaint circle;
+                circle.kind = ShapeKind::Circle;
+                circle.fill = marker.color;
+                const float left = snap(marker.x + (marker.w - dot_diameter) * 0.5f);
+                const float top = snap((line_height - dot_diameter) * 0.5f);
+                row.child(div().absolute().left(left).top(top)
+                             .w(px(dot_diameter)).h(px(dot_diameter)).shape(circle));
+            }
         }
+
+        // Diagnostic/search underlines: one analytic SDF instance per span.
+        // A dotted/wavy span used to become one node per dot (or a polygon
+        // with thousands of points), which made long diagnostics lag while
+        // typing; the shader now draws the pattern from the box width.
+        for (const auto& u : decor.underlines) {
+            const float uw = std::max(2.0f, u.w);
+            ShapePaint stroke;
+            stroke.kind = ShapeKind::Underline;
+            stroke.fill = u.color;
+            stroke.thickness = 1.1f;
+            stroke.sides = int(u.style);
+            row.child(div().absolute().left(snap(u.x))
+                         .top(snap(line_height - 6.0f))
+                         .w(px(uw)).h(px(6.0f)).shape(stroke));
+        }
+
         lines.child(row);
     }
+
+    // Caret overlay. The players are sampled on EVERY build (not only while
+    // the blink paints the bar) so a hidden caret still keeps its targets in
+    // sync; otherwise the first Backspace after typing would animate from a
+    // stale column. The bar is only attached when the blink is on.
+    if (caret_line >= first && caret_line < last) {
+        const std::string caret_text = state.buffer.line_text(caret_line);
+        const uint32_t caret_start = state.buffer.line_start(caret_line);
+        const auto& caret_runs = decors[caret_line - first].runs;
+        float cx = measure_prefix_runs(caret_text, caret - caret_start, caret_runs,
+                                       props.size, props.font_family);
+        const bool had_caret = state.caret_anim_valid;
+        const bool same_line = had_caret && state.caret_anim_line == caret_line;
+        const bool line_slide = caret_line_anim_on && !caret_line_clip.empty();
+        if (caret_x_on && !caret_clip.empty()) {
+            const AnimStep step =
+                ui.anim().play("code_editor", caret_role, caret_clip, cx);
+            // Both animations are independent and can be active together:
+            //   - same line + column animation  -> smooth horizontal travel
+            //     (typing, Backspace, arrows, clicks), like VS Code;
+            //   - line change + line animation  -> the column player runs too,
+            //     so the caret travels diagonally.
+            const bool animate_column =
+                had_caret &&
+                ((same_line && caret_anim_on) || (!same_line && line_slide));
+            if (animate_column) cx = std::max(0.0f, step.t());
+            else ui.anim().snap(step.key(), cx);
+        }
+        // Document-space y: the position stays correct if the viewport
+        // scrolls while the caret is travelling. The animated value is the
+        // node's top directly, so no paint transform is needed.
+        float caret_y = float(caret_line) * line_height + kTopPad + 3.0f;
+        if (line_slide) {
+            const AnimStep step = ui.anim().play("code_editor", caret_line_role,
+                                                 caret_line_clip, caret_y);
+            if (!had_caret) ui.anim().snap(step.key(), caret_y);
+            else caret_y = step.t();
+        }
+        state.caret_anim_valid = true;
+        state.caret_anim_line = caret_line;
+        if (focused && ui.caret_visible()) {
+            // lines has the editor's left padding; absolute children start at
+            // its padding box, so the caret needs the same pad the selection
+            // overlay uses (without it the bar sits one character behind).
+            Element caret_bar =
+                div().absolute().left(cx + geometry.pad_x).top(caret_y)
+                    .w(px(2.0f)).h(px(std::max(2.0f, line_height - 6.0f))).bg(theme.fg);
+            lines.child(caret_bar);
+        }
+    } else {
+        // The caret left the built window (scroll jump): the next visible
+        // draw must land, not travel from an unrelated old position.
+        state.caret_anim_valid = false;
+    }
+
     if (bottom_spacer > 0.0f) lines.child(div().h(px(bottom_spacer)));
+    // Blank space below the last line, like every editor: the caret can sit
+    // on the final line without being flush with the bottom edge, and the
+    // view can scroll a bit past the end (rounded corners stay clean).
+    lines.child(div().h(px(line_height * kBottomPadLines)));
 
     return {gutter, lines};
 }

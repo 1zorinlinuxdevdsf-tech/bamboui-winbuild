@@ -1,0 +1,33 @@
+{
+  "id": "markdown",
+  "name": "Markdown",
+  "version": "0.1.0",
+  "entry": "markdown",
+  "description": "Full markdown reading view: GFM, Obsidian syntax, code highlighting, tables, callouts, math, footnotes, streaming and a typed event API.",
+  "props": {
+    "source": { "type": "string", "default": "" },
+    "key": { "type": "string", "default": "md" },
+    "selectable": { "type": "boolean", "default": true },
+    "streaming": { "type": "boolean", "default": false },
+    "scroll": { "type": "boolean", "default": false },
+    "copy_button": { "type": "boolean", "default": true },
+    "line_numbers": { "type": "boolean", "default": false },
+    "highlight": { "type": "boolean", "default": true },
+    "show_properties": { "type": "boolean", "default": true },
+    "footnotes_section": { "type": "boolean", "default": true },
+    "code_max_height": { "type": "number", "default": 0 },
+    "gfm": { "type": "boolean", "default": true },
+    "obsidian": { "type": "boolean", "default": true },
+    "math": { "type": "boolean", "default": true },
+    "frontmatter": { "type": "boolean", "default": true },
+    "emoji": { "type": "boolean", "default": true },
+    "html": { "type": "boolean", "default": true },
+    "size": { "type": "number", "default": 0 },
+    "line_height": { "type": "number", "default": 1.6 },
+    "max_width": { "type": "number", "default": 0 },
+    "virtualize": { "type": "boolean", "default": false },
+    "virtual_width": { "type": "number", "default": 0 },
+    "virtual_height": { "type": "number", "default": 0 },
+    "virtual_overscan": { "type": "number", "default": 400 }
+  }
+}

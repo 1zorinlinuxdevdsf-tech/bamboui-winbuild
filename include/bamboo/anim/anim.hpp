@@ -110,6 +110,13 @@ public:
     void toggle_target(std::string_view key);
     [[nodiscard]] float target(std::string_view key) const;
 
+    // Jumps a player to `target` without easing, keeping its key and clip.
+    // The component calls this when the value it follows changed for a reason
+    // that is not a step of the animation itself (a caret changing line, a
+    // layout swap) so the next step()/play() starts from there instead of
+    // sliding across the jump.
+    void snap(std::string_view key, float target);
+
     [[nodiscard]] const anim::Clip* clip(std::string_view id) const;
     [[nodiscard]] double now() const;
 

@@ -107,6 +107,9 @@ FontId default_family_font(int weight, bool italic);
 
 FontMetrics font_metrics(FontId id, float px);
 ShapedRun shape(FontId id, float px, std::string_view utf8);
+// Cell-mode shaping: ligatures and contextual alternates disabled so every
+// grapheme cluster produces its own glyph, positioned by the cell layout.
+ShapedRun shape_cells(FontId id, float px, std::string_view utf8);
 // Rasterizes one glyph. `subpixel_x` is the fractional pen position inside
 // the device pixel (0..1) used for subpixel positioning; the bitmap is
 // rendered as if the pen were at that offset so it stays crisp.

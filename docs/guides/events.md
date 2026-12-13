@@ -2,7 +2,7 @@
 title: "Eventos e input"
 group: guides
 order: 50
-summary: "Cómo entra el usuario: clicks, hover, drag, texto editable, Enter/Escape, atajos del core, foco y portapapeles. Todo se adjunta al Element y escribe antes del siguiente build."
+summary: "Cómo entra el usuario: clicks, hover, control del cursor por nodo, drag, texto editable, Enter/Escape, atajos del core, foco y portapapeles. Todo se adjunta al Element y escribe antes del siguiente build."
 ---
 
 # Eventos e input
@@ -43,6 +43,13 @@ Para el hover visual no necesitas un callback: los componentes con estilo de
 hover (botón, filas de menú) aplican su `hover_style` solos. Los callbacks de
 hover-enter/leave son para cuando el hover debe cambiar *estado*.
 
+### Botón central
+
+Sobre cualquier viewport de scroll, el botón central activa autoscroll:
+alejar el puntero del ancla sube o baja a velocidad proporcional; otro clic
+central, `Esc`, la rueda o perder el foco lo paran. Detalle y límites en
+[Scroll](scroll.md#botón-central-autoscroll).
+
 ### Semántica de hover: un solo objetivo, el más profundo
 
 No hay hover de ancestro estilo CSS. El hit-test (`hoverable_recursive` en
@@ -67,6 +74,51 @@ lift en un hijo se activa con el puntero sobre su ancestro. Si necesitas
 «hover de fila ilumina la tarjeta», modela la tarjeta entera como objetivo
 de lift/motion, no como `hover_style` de ancestro.
 
+## Cursor del puntero
+
+El host elige el cursor según lo que hay bajo el puntero: mano sobre lo
+clicable y los enlaces, I-beam sobre texto seleccionable, campos editables y
+superficies enfocables, flechas de resize sobre grips y splitters, y la flecha
+normal en el resto. Cada nodo puede cambiar esa elección para **todo su
+subárbol** (`include/bamboo/ui/cursor.hpp`):
+
+| Llamada | Efecto |
+| --- | --- |
+| `cursor(Cursor::Hand)` | Fuerza una forma. Gana el ancestro más cercano que fuerza una. `Cursor::Auto` devuelve la elección al host. |
+| `disable_cursor(Cursor::IBeam)` | Prohíbe una forma: donde el host la pondría, se ve la flecha. |
+| `disable_cursors({Cursor::IBeam, Cursor::Hand})` | Prohíbe varias a la vez (`CursorSet`). |
+| `disable_all_cursors()` | Prohíbe todas las formas: el puntero se oculta sobre el subárbol. |
+
+Formas: `Arrow`, `Hand`, `IBeam`, `ResizeH`, `ResizeV`, `ResizeNWSE`,
+`ResizeNESW`, `Crosshair` y `Hidden` (oculta el puntero).
+
+Reglas de resolución (`input::resolve_cursor`, sobre el nodo más profundo
+bajo el puntero):
+
+1. El ancestro más cercano con forma forzada reemplaza la elección del host.
+2. Las formas prohibidas se **acumulan** hacia abajo: lo que prohíbe un
+   ancestro vale para todos sus descendientes, y también se aplica a una
+   forma forzada.
+3. Una forma prohibida cae a la flecha; si la flecha también está prohibida,
+   el puntero se oculta.
+
+```cpp
+// Un párrafo que no muestra el I-beam (y no deja seleccionar).
+Element note = text("Solo lectura").text_selectable(false).disable_cursor(Cursor::IBeam);
+
+// Una tarjeta clicable entera con mano, aunque tenga texto dentro.
+card.cursor(Cursor::Hand);
+
+// Un lienzo propio que dibuja su cursor: ocultar el del sistema.
+canvas.disable_all_cursors();   // o canvas.cursor(Cursor::Hidden)
+
+// Una barra lateral sin manos ni I-beams, solo la flecha.
+sidebar.disable_cursors({Cursor::Hand, Cursor::IBeam});
+```
+
+`text_selectable(false)` sigue controlando la **selección**; el cursor es
+independiente. Los bordes de resize de una ventana sin titlebar nativo y el
+selector de devtools conservan su cursor: son del host, no del árbol.
 ## Arrastrar un control
 
 `on_drag` entrega una coordenada normalizada (0..1) sobre el nodo; es
@@ -83,6 +135,25 @@ pad.on_drag_xy([&ui](float nx, float ny) {
 
 Arrastrar *items entre contenedores* (no un valor continuo) es otro sistema:
 ver [Arrastrar y soltar](drag-and-drop.md).
+
+## Enlaces en texto
+
+Un `TextRun` con `link = true` se vuelve una caja de hit tras el layout
+(`LinkRegion`, con el nodo dueño). El clic se resuelve de dentro hacia fuera:
+
+1. `Element::on_link` del nodo de texto más cercano que tenga uno.
+2. Sus ancestros, hasta la raíz.
+3. Si nadie lo consume, `platform::open_url(href)`.
+
+```cpp
+doc.on_link([](std::string_view href) {
+    if (href.starts_with("wiki:")) { open_note(href.substr(5)); return true; }
+    return false;   // el resto lo abre el sistema
+});
+```
+
+El componente [markdown](../components/markdown.md) lo usa para sus enlaces
+wiki, tags, anclas y footnotes.
 
 ## Texto editable
 
@@ -122,6 +193,10 @@ Los componentes de campo exponen la misma política como props
 (`enable_select_all`, `enable_copy`, `enable_cut`,
 `enable_paste`).
 
+Para atajos de **aplicación** (Ctrl+S, abrir una paleta, toggles de layout) el
+core expone un hook global de teclado en fase de captura:
+[Atajos globales](global-shortcuts.md).
+
 ## Foco, selección y portapapeles vía Ui
 
 `Ui` (`include/bamboo/core/app.hpp`) es también la puerta a las
@@ -135,9 +210,14 @@ std::string clip = ui.get_clipboard_text();  // texto actual del portapapeles (f
 auto picked = ui.pick_file("Imagen", "*.png"); // diálogo nativo; nullopt = cancelado/sin toolkit
 std::string sel = ui.selected_text(); // selección del editable activo (o vacío)
 bool can_cut = ui.can_cut_text();    // habilita filas de menú contextual
+bool caret = ui.caret_visible();     // fase del caret (para caret propio)
 ui.cut_text(); ui.copy_text(); ui.paste_text();
 ui.set_clipboard_text(ruta);         // texto arbitrario al portapapeles del sistema
 ```
+
+`ui.caret_visible()` cambia cada 500 ms mientras un editable o una superficie
+enfocable tiene el foco. Los componentes que dibujan su propio cursor usan
+ese valor; no necesitan un timer propio.
 
 Las superficies enfocables (`Element::focusable()` + `on_key`/`on_char`/`on_pointer_*`, ver la referencia de `Element`) reciben teclado antes que los campos del host; `request_focus`/`surface_focused` son su puerta desde `Ui`.
 

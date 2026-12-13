@@ -99,6 +99,145 @@ void Renderer::init_blur_pipelines(const wgpu::Device& device,
                                            m_composite_pipeline_layout, false,
                                            "bamboo blit pipeline", m_effects_shader);
 
+    // Vibrancy/material: the blur composite plus a colour grade and tint.
+    // Reuses vs_main and the backdrop texture; the extra binding carries the
+    // material parameters, so the shared composite layout stays untouched.
+    m_vibrancy_shader = make_wgsl(device, kVibrancyWGSL, "bamboo vibrancy");
+    {
+        wgpu::BindGroupLayoutEntry entries[4]{};
+        entries[0].binding = 0;
+        entries[0].visibility = wgpu::ShaderStage::Vertex | wgpu::ShaderStage::Fragment;
+        entries[0].buffer.type = wgpu::BufferBindingType::Uniform;
+        entries[0].buffer.minBindingSize = 80;
+        entries[1].binding = 1;
+        entries[1].visibility = wgpu::ShaderStage::Fragment;
+        entries[1].texture.sampleType = wgpu::TextureSampleType::Float;
+        entries[1].texture.viewDimension = wgpu::TextureViewDimension::e2D;
+        entries[2].binding = 2;
+        entries[2].visibility = wgpu::ShaderStage::Fragment;
+        entries[2].sampler.type = wgpu::SamplerBindingType::Filtering;
+        entries[3].binding = 3;
+        entries[3].visibility = wgpu::ShaderStage::Fragment;
+        entries[3].buffer.type = wgpu::BufferBindingType::Uniform;
+        entries[3].buffer.minBindingSize = 32;
+        wgpu::BindGroupLayoutDescriptor layout_desc{};
+        layout_desc.entryCount = 4;
+        layout_desc.entries = entries;
+        m_vibrancy_layout = device.CreateBindGroupLayout(&layout_desc);
+        wgpu::BindGroupLayout groups[2] = {m_tri_layout, m_vibrancy_layout};
+        wgpu::PipelineLayoutDescriptor pipeline_layout_desc{};
+        pipeline_layout_desc.bindGroupLayoutCount = 2;
+        pipeline_layout_desc.bindGroupLayouts = groups;
+        m_vibrancy_pipeline_layout = device.CreatePipelineLayout(&pipeline_layout_desc);
+
+        wgpu::BlendState blend{};
+        blend.color.operation = wgpu::BlendOperation::Add;
+        blend.color.srcFactor = wgpu::BlendFactor::One;
+        blend.color.dstFactor = wgpu::BlendFactor::OneMinusSrcAlpha;
+        blend.alpha.operation = wgpu::BlendOperation::Add;
+        blend.alpha.srcFactor = wgpu::BlendFactor::One;
+        blend.alpha.dstFactor = wgpu::BlendFactor::OneMinusSrcAlpha;
+        wgpu::ColorTargetState target{};
+        target.format = format;
+        target.blend = &blend;
+        target.writeMask = wgpu::ColorWriteMask::All;
+        wgpu::FragmentState fragment{};
+        fragment.module = m_vibrancy_shader;
+        fragment.entryPoint = "fs_vibrancy";
+        fragment.targetCount = 1;
+        fragment.targets = &target;
+        wgpu::RenderPipelineDescriptor desc{};
+        desc.label = "bamboo vibrancy pipeline";
+        desc.layout = m_vibrancy_pipeline_layout;
+        desc.vertex.module = m_effects_shader;
+        desc.vertex.entryPoint = "vs_main";
+        desc.vertex.bufferCount = 0;
+        desc.primitive.topology = wgpu::PrimitiveTopology::TriangleList;
+        desc.multisample.count = 1;
+        desc.fragment = &fragment;
+        m_vibrancy_pipeline = device.CreateRenderPipeline(&desc);
+    }
+
+    // Grain shares the composite vertex and bind groups; only the fragment
+    // stage differs. It is blended (premultiplied) because it writes the
+    // node's own pixels back with the rounded-corner alpha.
+    m_grain_shader = make_wgsl(device, kGrainWGSL, "bamboo grain");
+    {
+        wgpu::BlendState blend{};
+        blend.color.operation = wgpu::BlendOperation::Add;
+        blend.color.srcFactor = wgpu::BlendFactor::One;
+        blend.color.dstFactor = wgpu::BlendFactor::OneMinusSrcAlpha;
+        blend.alpha.operation = wgpu::BlendOperation::Add;
+        blend.alpha.srcFactor = wgpu::BlendFactor::One;
+        blend.alpha.dstFactor = wgpu::BlendFactor::OneMinusSrcAlpha;
+        wgpu::ColorTargetState target{};
+        target.format = format;
+        target.blend = &blend;
+        target.writeMask = wgpu::ColorWriteMask::All;
+        wgpu::FragmentState fragment{};
+        fragment.module = m_grain_shader;
+        fragment.entryPoint = "fs_grain";
+        fragment.targetCount = 1;
+        fragment.targets = &target;
+        wgpu::RenderPipelineDescriptor desc{};
+        desc.label = "bamboo grain pipeline";
+        desc.layout = m_composite_pipeline_layout;
+        desc.vertex.module = m_effects_shader;
+        desc.vertex.entryPoint = "vs_main";
+        desc.vertex.bufferCount = 0;
+        desc.primitive.topology = wgpu::PrimitiveTopology::TriangleList;
+        desc.multisample.count = 1;
+        desc.fragment = &fragment;
+        m_grain_pipeline = device.CreateRenderPipeline(&desc);
+    }
+
+    // Border beam: its own vertex/fragment (no texture), a 112-byte uniform
+    // and the same premultiplied blend. Post-content, capture-free.
+    m_beam_shader = make_wgsl(device, kBorderBeamWGSL, "bamboo border beam");
+    {
+        wgpu::BindGroupLayoutEntry entry{};
+        entry.binding = 0;
+        entry.visibility = wgpu::ShaderStage::Vertex | wgpu::ShaderStage::Fragment;
+        entry.buffer.type = wgpu::BufferBindingType::Uniform;
+        entry.buffer.minBindingSize = 112;
+        wgpu::BindGroupLayoutDescriptor layout_desc{};
+        layout_desc.entryCount = 1;
+        layout_desc.entries = &entry;
+        m_beam_layout = device.CreateBindGroupLayout(&layout_desc);
+        wgpu::BindGroupLayout groups[2] = {m_tri_layout, m_beam_layout};
+        wgpu::PipelineLayoutDescriptor pipeline_layout_desc{};
+        pipeline_layout_desc.bindGroupLayoutCount = 2;
+        pipeline_layout_desc.bindGroupLayouts = groups;
+        m_beam_pipeline_layout = device.CreatePipelineLayout(&pipeline_layout_desc);
+
+        wgpu::BlendState blend{};
+        blend.color.operation = wgpu::BlendOperation::Add;
+        blend.color.srcFactor = wgpu::BlendFactor::One;
+        blend.color.dstFactor = wgpu::BlendFactor::OneMinusSrcAlpha;
+        blend.alpha.operation = wgpu::BlendOperation::Add;
+        blend.alpha.srcFactor = wgpu::BlendFactor::One;
+        blend.alpha.dstFactor = wgpu::BlendFactor::OneMinusSrcAlpha;
+        wgpu::ColorTargetState target{};
+        target.format = format;
+        target.blend = &blend;
+        target.writeMask = wgpu::ColorWriteMask::All;
+        wgpu::FragmentState fragment{};
+        fragment.module = m_beam_shader;
+        fragment.entryPoint = "fs_beam";
+        fragment.targetCount = 1;
+        fragment.targets = &target;
+        wgpu::RenderPipelineDescriptor desc{};
+        desc.label = "bamboo border beam pipeline";
+        desc.layout = m_beam_pipeline_layout;
+        desc.vertex.module = m_beam_shader;
+        desc.vertex.entryPoint = "vs_beam";
+        desc.vertex.bufferCount = 0;
+        desc.primitive.topology = wgpu::PrimitiveTopology::TriangleList;
+        desc.multisample.count = 1;
+        desc.fragment = &fragment;
+        m_beam_pipeline = device.CreateRenderPipeline(&desc);
+    }
+
     // Dual-filter pyramid pipelines (own module: its bindings differ).
     m_pyr_shader = make_wgsl(device, kPyramidWGSL, "bamboo blur pyramid");
     wgpu::BindGroupLayoutEntry pyr_entries[4]{};
@@ -534,7 +673,9 @@ void Renderer::execute_blur_op(const BlurOp& op, wgpu::CommandEncoder& encoder,
     };
     m_queue.WriteBuffer(m_effect_params, slot, values, sizeof(values));
 
-    wgpu::BindGroupEntry entries[3]{};
+    const bool material = op.kind == EffectKind::Vibrancy &&
+                          static_cast<bool>(m_vibrancy_pipeline);
+    wgpu::BindGroupEntry entries[4]{};
     entries[0].binding = 0;
     entries[0].buffer = m_effect_params;
     entries[0].offset = slot;
@@ -545,9 +686,29 @@ void Renderer::execute_blur_op(const BlurOp& op, wgpu::CommandEncoder& encoder,
                 : (cache_hit ? cache.view : (pyr_result ? *pyr_result : scratch.c_view));
     entries[2].binding = 2;
     entries[2].sampler = m_effect_sampler;
+    if (material) {
+        const uint32_t material_slot = effect_param_slot();
+        const Vibrancy& v = op.vibrancy;
+        const float values[8] = {
+            std::max(0.0f, v.saturation),
+            v.brightness,
+            std::max(0.0f, v.contrast),
+            std::clamp(v.tint_opacity, 0.0f, 1.0f),
+            float(v.tint.r) / 255.0f,
+            float(v.tint.g) / 255.0f,
+            float(v.tint.b) / 255.0f,
+            float(v.tint.a) / 255.0f,
+        };
+        m_queue.WriteBuffer(m_effect_params, material_slot, values, sizeof(values));
+        entries[3].binding = 3;
+        entries[3].buffer = m_effect_params;
+        entries[3].offset = material_slot;
+        entries[3].size = sizeof(values);
+    }
     wgpu::BindGroupDescriptor bg_desc{};
-    bg_desc.layout = m_composite_layout;
-    bg_desc.entryCount = 3;
+    bg_desc.label = "bamboo blur composite bg";
+    bg_desc.layout = material ? m_vibrancy_layout : m_composite_layout;
+    bg_desc.entryCount = material ? 4 : 3;
     bg_desc.entries = entries;
     const wgpu::BindGroup bg = m_device.CreateBindGroup(&bg_desc);
 
@@ -564,7 +725,7 @@ void Renderer::execute_blur_op(const BlurOp& op, wgpu::CommandEncoder& encoder,
     desc.colorAttachmentCount = 1;
     desc.colorAttachments = &color;
     wgpu::RenderPassEncoder pass = encoder.BeginRenderPass(&desc);
-    pass.SetPipeline(m_composite_pipeline);
+    pass.SetPipeline(material ? m_vibrancy_pipeline : m_composite_pipeline);
     pass.SetBindGroup(0, globals_bg);
     pass.SetBindGroup(1, bg);
     pass.Draw(6);

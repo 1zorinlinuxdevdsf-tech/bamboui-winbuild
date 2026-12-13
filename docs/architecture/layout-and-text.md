@@ -64,6 +64,15 @@ pasada plana; el componente text parsea markdown inline a runs
 (`components/text/syntax/markdown.cpp`) antes de llamar al layout. El
 core transporta runs, no parsea nada.
 
+### Modo celdas
+
+`TextProps::cell_width > 0` (desde `Style::cell_width` / `cell_grid(w)`)
+salta el flujo de párrafo y emite el mismo `Line`/`PlacedGlyph` con
+posiciones de columna: `x = columna * cell_width`. Los anchos siguen las
+reglas de libvterm (combinantes 0, EAW Wide/Fullwidth 2, emoji 2, VS16
+convierte 1→2), y `shape_cells` apaga ligaduras para que un cluster sea un
+glifo. Es la pieza que permite que la terminal reutilice este renderer.
+
 ## Medición al servicio de la vista
 
 El layout de texto es también una API pública de medición
@@ -172,3 +181,12 @@ El costo por frame no debe escalar con el tamaño de la ventana:
 
 - [Guía de Layout](../guides/layout.md) — la superficie fluida.
 - [Guía de Texto](../guides/text.md) — markdown, wrap y runs.
+
+
+## Familias por run
+
+Cada `TextRun` puede pedir su propia
+`font_family` (`"monospace"` para código inline y kbd). La resolución de
+la cara ocurre por run en `resolve_run_font`, así que un párrafo mezcla
+familias sin partir el nodo ni la selección; la clave de cache de layout
+incluye la familia de cada run.

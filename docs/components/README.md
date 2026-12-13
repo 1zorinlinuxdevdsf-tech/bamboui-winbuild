@@ -2,7 +2,7 @@
 title: "Índice de componentes"
 group: components
 order: 0
-summary: "Los 24 componentes descubiertos por carpeta en components/, su namespace tipado y el enlace a su página con las props exactas del manifiesto."
+summary: "Los 26 componentes descubiertos por carpeta en components/, su namespace tipado y el enlace a su página con las props exactas del manifiesto."
 ---
 
 # Índice de componentes
@@ -25,6 +25,7 @@ Hay dos caminos para crearlos: por el registro genérico (`ui.components().creat
 | `gifviewer` | GIF Viewer | `bamboo::gifviewer::build(props)` | [gifviewer.md](gifviewer.md) |
 | `icon` | Icon | `bamboo::icon::set(...).size().color()` | [icon.md](icon.md) |
 | `imagecontainer` | ImageContainer | `bamboo::imagecontainer::build(props)` | [imagecontainer.md](imagecontainer.md) |
+| `markdown` | Markdown | `bamboo::markdown::view(ui, ViewProps)` | [markdown.md](markdown.md) |
 | `input` | Input | `bamboo::field::build(InputProps)` | [input.md](input.md) |
 | `multilineinput` | Multiline Input | `bamboo::multilineinput::build(props)` | [multilineinput.md](multilineinput.md) |
 | `overlay` | Overlay | `bamboo::overlay::build(props)` | [overlay.md](overlay.md) |
@@ -34,6 +35,7 @@ Hay dos caminos para crearlos: por el registro genérico (`ui.components().creat
 | `shapes` | Shapes | `bamboo::shapes::build(ShapesProps)` | [shapes.md](shapes.md) |
 | `slider` | Slider | `bamboo::slider::build(SliderProps)` | [slider.md](slider.md) |
 | `switch` | Switch | `bamboo::toggle::build(props, ui)` | [switch.md](switch.md) |
+| `terminal` | Terminal | `bamboo::terminal::build(ui, props)` | [terminal.md](terminal.md) |
 | `text` | Text | `registro: create("text", ui, props)` | [text.md](text.md) |
 | `titlebar` | Titlebar | `bamboo::titlebar::build(props, ui)` | [titlebar.md](titlebar.md) |
 | `tooltip` | Tooltip | `bamboo::tooltip::attach / show / build` | [tooltip.md](tooltip.md) |

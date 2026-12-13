@@ -21,3 +21,7 @@ tests/out/
 /.kolargrep/
 /.scrakk/
 examples/*/target/
+
+# Windows cross-build environment (large, machine-local)
+/.win-deps/
+/third_party/dawn-win/

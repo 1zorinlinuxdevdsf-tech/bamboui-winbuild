@@ -356,6 +356,53 @@ bool handle_char(EditorState& state, Ui& ui, const CodeEditorProps& props,
     return true;
 }
 
+void reveal_caret(Ui& ui, const CodeEditorProps& props, EditorState& state) {
+    const std::string scroll_key = props.name + "::scroll";
+    const Frame& frame = detail::frame();
+    NodeId view = kInvalidNode;
+    for (NodeId i = 0; i < frame.node_count(); ++i) {
+        const Node& node = frame.node(i);
+        if (node.style.scroll.enabled && node.scroll_key == scroll_key) {
+            view = i;
+            break;
+        }
+    }
+    if (view == kInvalidNode) return;
+    const Node& vp = frame.node(view);
+    const float view_h = vp.rect.h - vp.style.padding.top - vp.style.padding.bottom -
+                         vp.style.border_width * 2.0f;
+    if (view_h <= 0.0f || vp.scroll_max <= 0.0f) return;
+
+    const float line_h = viewport::line_height_for(props.size);
+    const uint32_t caret_line = state.buffer.line_of_offset(state.selection.caret());
+    const float line = float(caret_line);
+    const float top = viewport::kTopPad + line * line_h;
+    const float bottom = top + line_h;
+    const float offset = ui.scroll_offset(scroll_key);
+    const float margin = 2.0f;
+    float next = offset;
+    if (top < offset + margin) {
+        next = top - margin;
+    } else if (bottom > offset + view_h - margin) {
+        next = bottom + margin - view_h;
+    }
+    // The frame still has the pre-edit content height; when Enter adds a line
+    // at the very bottom the stored scroll_max is one line short. Derive the
+    // new maximum from the buffer so the last line can still be revealed.
+    const float doc_height =
+        viewport::kTopPad +
+        (float(state.buffer.line_count()) + viewport::kBottomPadLines) * line_h;
+    const float max_offset = std::max(vp.scroll_max, doc_height - view_h);
+    // Inside the reserved bottom area, reveal by scrolling all the way to the
+    // end: the blank block below the last line stays whole instead of being
+    // eaten one line at a time when Enter adds rows.
+    if (line + viewport::kBottomPadLines >= float(state.buffer.line_count())) {
+        next = max_offset;
+    }
+    next = std::clamp(next, 0.0f, max_offset);
+    if (std::fabs(next - offset) > 0.5f) ui.set_scroll_offset(scroll_key, next);
+}
+
 void attach_pointer(Element& root, EditorState& state, Ui& ui,
                     const CodeEditorProps& props) {
     auto position_from_local = [&state, &ui, props](float x, float y) -> uint32_t {

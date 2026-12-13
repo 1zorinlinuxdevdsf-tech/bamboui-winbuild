@@ -795,6 +795,8 @@ Style blend_style(const Style& from, const Style& to, float t) {
     out.anim_offset_x = from.anim_offset_x + (to.anim_offset_x - from.anim_offset_x) * t;
     out.anim_offset_y = from.anim_offset_y + (to.anim_offset_y - from.anim_offset_y) * t;
     out.anim_scale = from.anim_scale + (to.anim_scale - from.anim_scale) * t;
+    // Backdrop effects transition too (a glass that swells under the pointer).
+    out.effect = mix(from.effect, to.effect, t);
     return out;
 }
 
@@ -923,14 +925,55 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
     // repaint, because the damage-clear above already erased that area.
     if (m_partial && m_skip_ids.count(id) && !damage_intersects(box)) return;
 
-    // Leaf cull for partial frames: untouched leaves emit nothing.
-    if (m_partial && node.children.empty() && !damage_intersects(node.rect)) return;
+    // Leaf cull for partial frames: untouched leaves emit nothing. Use the
+    // painted box (it carries the drag/anim offsets): `node.rect` is the
+    // layout origin, so a node travelling on the drag layer would lose its
+    // glyphs/icons as soon as the pointer leaves the original slot.
+    if (m_partial && node.children.empty() && !damage_intersects(box)) return;
+
+    // Paint order across batches: a segment draws rects, triangles, glyphs and
+    // icons, then raster images. A node painted after an image it overlaps
+    // would land under it, so it opens a new segment first: a barrier with no
+    // effect (kind None). Images that only sit side by side never pay for it.
+    {
+        Rect& area = slot < 0 ? m_base_raster_area : m_layers[slot].raster_area;
+        bool& pending = slot < 0 ? m_base_raster_pending : m_layers[slot].raster_pending;
+        if (pending && on_screen(box) && box.x < area.x + area.w && area.x < box.x + box.w &&
+            box.y < area.y + area.h && area.y < box.y + box.h) {
+            BlurOp split{};
+            split.kind = EffectKind::None;
+            split.rects = rects.size();
+            split.glyphs = glyphs.size();
+            split.images = images.size();
+            split.rasters = rasters.size();
+            split.tris = tris.size();
+            blurs.push_back(split);
+            pending = false;
+            area = Rect{};
+        }
+    }
+
+    // The surface this node lies on is its nearest painted ancestor; its own
+    // background becomes the surface of its subtree (restored on return).
+    struct SurfaceScope {
+        Color& ref;
+        Color saved;
+        ~SurfaceScope() { ref = saved; }
+    };
+    const SurfaceScope surface_scope{m_paint_surface, m_paint_surface};
 
     // Backdrop effect: everything painted before this node is blurred and
     // blended back before the node's own content is drawn, which is exactly
     // CSS backdrop-filter semantics. The barrier records the current instance
     // counts so the encoder can split the batches at this point.
-    if (paint_style.effect.enabled() && on_screen(box)) {
+    // Grain and border beam are post-content effects: they run after the node
+    // is painted (see the barrier before the scrollbars), so they must not
+    // open a backdrop barrier here.
+    const bool grain_post =
+        paint_style.effect.enabled() && paint_style.effect.kind == EffectKind::Grain;
+    const bool beam_post =
+        paint_style.effect.enabled() && paint_style.effect.kind == EffectKind::BorderBeam;
+    if (paint_style.effect.enabled() && !grain_post && !beam_post && on_screen(box)) {
         const Rect visible = has_clip ? intersect_rect(box, clip) : box;
         if (visible.w > 0.0f && visible.h > 0.0f) {
             BlurOp op{};
@@ -950,6 +993,18 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
             op.radius[3] = paint_style.radius.bl;
             op.mask_top = paint_style.effect.mask_top;
             op.mask_bottom = paint_style.effect.mask_bottom;
+            op.glass = paint_style.effect.glass;
+            op.vibrancy = paint_style.effect.vibrancy;
+            op.surface = m_paint_surface;
+            if (op.kind == EffectKind::LiquidGlass && op.glass.cursor_light) {
+                m_pointer_effects = true;
+            }
+            if (has_clip) {
+                op.clip[0] = clip.x;
+                op.clip[1] = clip.y;
+                op.clip[2] = clip.w;
+                op.clip[3] = clip.h;
+            }
             op.rects = rects.size();
             op.glyphs = glyphs.size();
             op.images = images.size();
@@ -957,6 +1012,18 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
             op.tris = tris.size();
             bench::counters().blur_ops += 1;
             blurs.push_back(op);
+        }
+    }
+
+    {
+        auto over = [](Color under, Color c) {
+            return mix(under, Color{c.r, c.g, c.b, 255}, float(c.a) / 255.0f);
+        };
+        if (paint_style.gradient.enabled) {
+            m_paint_surface = over(m_paint_surface,
+                                   mix(paint_style.gradient.from, paint_style.gradient.to, 0.5f));
+        } else if (paint_style.bg.visible()) {
+            m_paint_surface = over(m_paint_surface, paint_style.bg);
         }
     }
 
@@ -1047,6 +1114,7 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
         // the distance function. A line at 37° costs what a rect costs.
         const ShapePaint& paint_shape = node.shape_paint;
         const bool line = paint_shape.kind == ShapeKind::Line;
+        const bool underline = paint_shape.kind == ShapeKind::Underline;
         const Color stroke = line ? colors::transparent : paint_shape.stroke;
         const Color body = line && !paint_shape.fill.visible() ? paint_shape.stroke
                                                                : paint_shape.fill;
@@ -1070,13 +1138,19 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
             instance.rect[1] = box.y;
             instance.rect[2] = box.w;
             instance.rect[3] = box.h;
-            instance.radius[0] = line ? 0.0f : paint_style.radius.tl;
-            instance.radius[1] = line ? 0.0f : paint_style.radius.tr;
-            instance.radius[2] = line ? 0.0f : paint_style.radius.br;
-            instance.radius[3] = line ? 0.0f : paint_style.radius.bl;
-            instance.params[0] = line ? 0.0f : paint_shape.thickness;
+            const bool stroke_only = line || underline;
+            instance.radius[0] = stroke_only ? 0.0f : paint_style.radius.tl;
+            instance.radius[1] = stroke_only ? 0.0f : paint_style.radius.tr;
+            instance.radius[2] = stroke_only ? 0.0f : paint_style.radius.br;
+            instance.radius[3] = stroke_only ? 0.0f : paint_style.radius.bl;
+            instance.params[0] =
+                (line || underline) ? 0.0f : paint_shape.thickness;
             instance.shape[0] = static_cast<float>(int(paint_shape.kind));
-            instance.shape[1] = line ? paint_shape.thickness * 0.5f : paint_style.superellipse;
+            // Underline uses shape.y as its stroke width; shape.w carries the
+            // pattern (the public UnderlineStyle value).
+            instance.shape[1] = line   ? paint_shape.thickness * 0.5f
+                                : underline ? paint_shape.thickness
+                                            : paint_style.superellipse;
             instance.shape[2] = paint_shape.angle * 3.14159265358979323846f / 180.0f;
             instance.shape[3] = static_cast<float>(paint_shape.sides);
             write_color(instance.color, body, op);
@@ -1193,6 +1267,23 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
             write_clip(instance.clip, clip, has_clip);
             rasters.push_back(instance);
             raster_images.push_back(image_frame);
+            {
+                Rect& area = slot < 0 ? m_base_raster_area : m_layers[slot].raster_area;
+                bool& pending =
+                    slot < 0 ? m_base_raster_pending : m_layers[slot].raster_pending;
+                const Rect drawn{x0, y0, x1 - x0, y1 - y0};
+                if (!pending) {
+                    area = drawn;
+                } else {
+                    const float ax1 = std::max(area.x + area.w, drawn.x + drawn.w);
+                    const float ay1 = std::max(area.y + area.h, drawn.y + drawn.h);
+                    area.x = std::min(area.x, drawn.x);
+                    area.y = std::min(area.y, drawn.y);
+                    area.w = ax1 - area.x;
+                    area.h = ay1 - area.y;
+                }
+                pending = true;
+            }
             if (entry->animated()) {
                 m_next_animation_time =
                     std::min(m_next_animation_time,
@@ -1366,6 +1457,13 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
             for (const auto& span : line.spans) {
                 const TextRun& run = run_at(span.run);
                 const Color color = color_for(run);
+                // Solid run background: a terminal cell (square, full line
+                // height) or any host that wants a rectangular highlight.
+                if (run.background.visible()) {
+                    const float radius = std::max(0.0f, run.background_radius);
+                    fill_rect(x + span.x, line_top, span.width, layout.line_height,
+                              Radius4{radius, radius, radius, radius}, run.background);
+                }
                 if (run.chip) {
                     const float h = std::max(0.0f, layout.line_height - 2.0f);
                     fill_rect(x + span.x, line_top + 1.0f, span.width + 4.0f, h,
@@ -1378,7 +1476,7 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
                                       std::min(4.0f, h * 0.5f), std::min(4.0f, h * 0.5f)},
                               theme.surface_alt);
                 }
-                if (run.link || run.underline) {
+                if ((run.link && !run.chip) || run.underline) {
                     fill_rect(x + span.x, baseline + 1.5f, span.width, 1.25f,
                               Radius4{0.5f, 0.5f, 0.5f, 0.5f}, color);
                 }
@@ -1507,6 +1605,106 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
                       child_clip, child_has_clip, anim_dx + style.anim_offset_x,
                       anim_dy + style.anim_offset_y);
             }
+        }
+    }
+
+    // Grain/dither post-content barrier: everything this node owns is already
+    // in the scene (background, text, children), so capturing this region and
+    // writing it back with noise reaches the node's own pixels. The barrier
+    // sits before the scrollbars and before later siblings, which stay crisp.
+    if (grain_post && on_screen(box)) {
+        const Rect visible = has_clip ? intersect_rect(box, clip) : box;
+        if (visible.w > 0.0f && visible.h > 0.0f) {
+            BlurOp op{};
+            op.rect[0] = visible.x;
+            op.rect[1] = visible.y;
+            op.rect[2] = visible.w;
+            op.rect[3] = visible.h;
+            op.node[0] = box.x;
+            op.node[1] = box.y;
+            op.node[2] = box.w;
+            op.node[3] = box.h;
+            op.kind = EffectKind::Grain;
+            op.radius[0] = paint_style.radius.tl;
+            op.radius[1] = paint_style.radius.tr;
+            op.radius[2] = paint_style.radius.br;
+            op.radius[3] = paint_style.radius.bl;
+            op.mask_top = paint_style.effect.mask_top;
+            op.mask_bottom = paint_style.effect.mask_bottom;
+            op.grain = paint_style.effect.grain;
+            op.grain_time = float(now_seconds) * op.grain.speed;
+            op.surface = m_paint_surface;
+            if (op.grain.speed > 0.0f) {
+                // The host watches next_animation_time() and repaints; grain
+                // runs at 30 Hz, enough for film noise and cheaper than the
+                // display refresh.
+                m_next_animation_time =
+                    std::min(m_next_animation_time, now_seconds + 1.0 / 30.0);
+            }
+            if (has_clip) {
+                op.clip[0] = clip.x;
+                op.clip[1] = clip.y;
+                op.clip[2] = clip.w;
+                op.clip[3] = clip.h;
+            }
+            op.rects = rects.size();
+            op.glyphs = glyphs.size();
+            op.images = images.size();
+            op.rasters = rasters.size();
+            op.tris = tris.size();
+            bench::counters().blur_ops += 1;
+            blurs.push_back(op);
+        }
+    }
+
+    // Border beam: a conic gradient + travelling arc over the node's outline,
+    // plus an outer glow. No capture: the quad is expanded by the glow and
+    // the shader masks the ring and the soft falloff. It sits before the
+    // scrollbars and later siblings, like grain.
+    if (beam_post && on_screen(box)) {
+        BorderBeam beam = paint_style.effect.border_beam;
+        if (!beam.from.visible()) beam.from = theme.primary;
+        if (!beam.to.visible()) beam.to = mix(theme.primary, theme.fg, 0.55f);
+        const float pad = std::max(0.0f, beam.width) +
+                          std::max(0.0f, beam.glow) * 3.0f + 2.0f;
+        const Rect grown{box.x - pad, box.y - pad, box.w + pad * 2.0f,
+                         box.h + pad * 2.0f};
+        const Rect visible = has_clip ? intersect_rect(grown, clip) : grown;
+        if (visible.w > 0.0f && visible.h > 0.0f) {
+            BlurOp op{};
+            op.rect[0] = visible.x;
+            op.rect[1] = visible.y;
+            op.rect[2] = visible.w;
+            op.rect[3] = visible.h;
+            op.node[0] = box.x;
+            op.node[1] = box.y;
+            op.node[2] = box.w;
+            op.node[3] = box.h;
+            op.kind = EffectKind::BorderBeam;
+            op.radius[0] = paint_style.radius.tl;
+            op.radius[1] = paint_style.radius.tr;
+            op.radius[2] = paint_style.radius.br;
+            op.radius[3] = paint_style.radius.bl;
+            op.border_beam = beam;
+            op.beam_time = float(now_seconds);
+            if (beam.speed > 0.0f) {
+                // A moving beam wants a smoother cadence than grain's 30 Hz.
+                m_next_animation_time =
+                    std::min(m_next_animation_time, now_seconds + 1.0 / 60.0);
+            }
+            if (has_clip) {
+                op.clip[0] = clip.x;
+                op.clip[1] = clip.y;
+                op.clip[2] = clip.w;
+                op.clip[3] = clip.h;
+            }
+            op.rects = rects.size();
+            op.glyphs = glyphs.size();
+            op.images = images.size();
+            op.rasters = rasters.size();
+            op.tris = tris.size();
+            bench::counters().blur_ops += 1;
+            blurs.push_back(op);
         }
     }
 
@@ -1695,6 +1893,7 @@ std::string text_layout_key(uint32_t font, const txt::TextProps& props,
     append_scalar(key, props.size);
     append_scalar(key, props.line_height);
     append_scalar(key, props.letter_spacing);
+    append_scalar(key, props.cell_width);
     append_scalar(key, int(props.align));
     append_scalar(key, int(props.wrap));
     append_scalar(key, props.line_clamp);
@@ -1705,12 +1904,17 @@ std::string text_layout_key(uint32_t font, const txt::TextProps& props,
     for (const TextRun& run : props.runs) {
         append_text(key, run.text);
         append_scalar(key, int(run.weight));
+        append_scalar(key, run.italic);
+        append_text(key, run.font_family);
         append_scalar(key, run.code);
         append_scalar(key, run.link);
         append_scalar(key, run.image);
         append_scalar(key, run.chip);
         append_scalar(key, int(run.chip_color.r) << 24 | int(run.chip_color.g) << 16 |
                                 int(run.chip_color.b) << 8 | int(run.chip_color.a));
+        append_scalar(key, int(run.background.r) << 24 | int(run.background.g) << 16 |
+                                int(run.background.b) << 8 | int(run.background.a));
+        append_scalar(key, run.background_radius);
     }
     return key;
 }
@@ -2005,7 +2209,10 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                     bool has_clip) -> uint64_t {
                     const uint32_t my_dfs = dfs_counter++;
                     const Node& n = frame.node(id);
-                    if (n.style.effect.blur > 0.0f || n.hover_style.effect.blur > 0.0f) {
+                    // Any backdrop effect needs the whole scene: a partial
+                    // frame only repaints damage and the effect would read the
+                    // retained texture instead of the real backdrop.
+                    if (n.style.effect.enabled() || n.hover_style.effect.enabled()) {
                         blur_scan = true;
                     }
                     Rect prect = n.rect;
@@ -2542,6 +2749,11 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
     m_layers.clear();
     prefetch_images(frame);
     const auto paint_begin = std::chrono::steady_clock::now();
+    m_paint_surface = Color{theme.bg.r, theme.bg.g, theme.bg.b, 255};
+    m_base_raster_area = Rect{};
+    m_base_raster_pending = false;
+    m_pointer = frame.pointer();
+    m_pointer_effects = false;
     paint(frame, frame.root(), 1.0f, scale, now_seconds, theme, -1, 0, Rect{}, false);
     bench::counters().paint_ms +=
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - paint_begin)
@@ -2800,8 +3012,14 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
     // A blur barrier needs the frame as a texture: a render target cannot be
     // sampled while it is being written. Without barriers the frame keeps
     // rendering straight into the view, exactly as before.
-    bool has_blur = !m_base_blurs.empty();
-    for (const Layer& layer : m_layers) has_blur = has_blur || !layer.blurs.empty();
+    // Only barriers that run an effect need the scene target; paint-order
+    // splits (kind None) draw straight to the frame like any segment.
+    auto runs_effect = [](const std::vector<BlurOp>& ops) {
+        return std::any_of(ops.begin(), ops.end(),
+                           [](const BlurOp& op) { return op.kind != EffectKind::None; });
+    };
+    bool has_blur = runs_effect(m_base_blurs);
+    for (const Layer& layer : m_layers) has_blur = has_blur || runs_effect(layer.blurs);
 
     wgpu::TextureView target = view;
     wgpu::BindGroup globals_bg;

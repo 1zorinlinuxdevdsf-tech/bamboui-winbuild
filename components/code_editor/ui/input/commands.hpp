@@ -16,6 +16,11 @@ bool handle_key(logic::EditorState& state, Ui& ui, const CodeEditorProps& props,
 bool handle_char(logic::EditorState& state, Ui& ui, const CodeEditorProps& props,
                  unsigned int codepoint);
 
+// Keeps the caret line inside the editor's scroll viewport. Call after a key
+// or char changed the selection: the scroll metrics come from the last laid
+// out frame, so it works from callbacks without waiting for another build.
+void reveal_caret(Ui& ui, const CodeEditorProps& props, logic::EditorState& state);
+
 // Pointer down/move/up on the editor root (local px), with capture handled
 // by the host's surface plumbing.
 void attach_pointer(Element& root, logic::EditorState& state, Ui& ui,

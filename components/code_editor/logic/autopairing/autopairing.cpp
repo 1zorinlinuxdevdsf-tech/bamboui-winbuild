@@ -72,8 +72,9 @@ std::optional<AutopairDecision> AutopairEngine::on_typed_char(
     const std::string& text = buffer.text();
     const uint32_t caret = selection.caret();
 
-    // Dynamic tags first: '>' after <name ...> closes the tag (tags/logic).
-    if (typed == ">") {
+    // Dynamic tags first: '>' after <name ...> closes the tag (tags/logic),
+    // but only for languages whose config opts into tag pairs.
+    if (tag_pairs_ && typed == ">") {
         if (auto decision = autopairing::tags::try_close_tag(buffer, selection)) return decision;
     }
 
@@ -115,7 +116,8 @@ std::optional<PairSpan> AutopairEngine::pair_around(EditorBuffer& buffer,
             return PairSpan{uint32_t(rule->open.size()), uint32_t(rule->close.size())};
         }
     }
-    return autopairing::tags::pair_around_tag(buffer, selection);
+    if (tag_pairs_) return autopairing::tags::pair_around_tag(buffer, selection);
+    return std::nullopt;
 }
 
 } // namespace bamboo::code_editor::logic

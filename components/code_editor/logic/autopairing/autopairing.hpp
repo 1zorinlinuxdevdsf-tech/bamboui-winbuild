@@ -56,6 +56,10 @@ public:
         enabled_ = on;
         touched_ = true;
     }
+    // Markup tag completion is a language capability, not a static rule:
+    // only HTML/XML/Vue/Svelte/TSX enable it. C++/Rust generics stay plain.
+    [[nodiscard]] bool tag_pairs() const { return tag_pairs_; }
+    void set_tag_pairs(bool on) { tag_pairs_ = on; }
     [[nodiscard]] const std::vector<AutopairRule>& rules() const { return rules_; }
     void set_rules(std::vector<AutopairRule> rules) {
         rules_ = std::move(rules);
@@ -83,6 +87,7 @@ public:
 private:
     std::vector<AutopairRule> rules_;
     bool enabled_ = true;
+    bool tag_pairs_ = false;
     bool touched_ = false;
 };
 

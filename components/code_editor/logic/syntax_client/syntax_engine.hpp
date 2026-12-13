@@ -2,6 +2,8 @@
 
 #include "../buffer/buffer.hpp"
 
+#include <bamboo/components/code_editor/CodeEditorTypes.hpp>
+
 #include <bamboo/components/code_editor/SyntaxProvider.hpp>
 
 #include <tree_sitter/api.h>
@@ -34,6 +36,10 @@ public:
     [[nodiscard]] bool has_folds() const { return folds_ != nullptr; }
     [[nodiscard]] bool has_tags() const { return tags_ != nullptr; }
     [[nodiscard]] uint32_t parsed_revision() const { return parsed_revision_; }
+
+    // ERROR / MISSING nodes from the last parse. Refreshed by
+    // on_buffer_changed; empty when the language has no parser.
+    [[nodiscard]] const std::vector<SyntaxIssue>& issues() const { return issues_; }
 
     // Reparses when the buffer revision moved (incremental via ts_tree_edit
     // when the last edit is known). Safe to call on every build.
@@ -92,6 +98,7 @@ private:
     TSQuery* folds_ = nullptr;
     TSQuery* tags_ = nullptr;
     mutable std::vector<DocumentSymbolInfo> symbols_cache_;
+    std::vector<SyntaxIssue> issues_{};
     // Full-document indent spans, cached per parsed revision. A windowed
     // query drops blocks that start above the window, so levels (and thus
     // guides) would change with the scroll position.
@@ -99,6 +106,7 @@ private:
     mutable uint32_t indent_spans_revision_ = UINT32_MAX;
     mutable uint32_t symbols_revision_ = UINT32_MAX;
     uint32_t parsed_revision_ = UINT32_MAX;
+    uint32_t parsed_serial_ = UINT32_MAX;
 };
 
 } // namespace bamboo::code_editor::logic

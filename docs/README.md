@@ -35,7 +35,7 @@ int main() {
 2. **Primera ventana** — [Quick start](getting-started/quickstart.md): el `main.cpp` mínimo y qué hace cada línea.
 3. **Primera app real** — [Tu primera app](getting-started/your-first-app.md): un contador con slider y switch controlados desde el estado del host.
 4. **Layout** — [Layout](guides/layout.md): `div()`, `row()`, `col()`, flex, block y grid sin salir de `Element`.
-5. **Componentes** — [Índice de componentes](components/README.md): los 24 componentes descubiertos por carpeta, con sus props exactas.
+5. **Componentes** — [Índice de componentes](components/README.md): los 26 componentes descubiertos por carpeta, con sus props exactas.
 
 ## Mapa de la documentación
 
@@ -55,8 +55,10 @@ int main() {
 | [Layout](guides/layout.md) | Flex, block, grid, tamaños, espaciado, posición absoluta y capas de paint. |
 | [Estilo y tema](guides/styling-and-theme.md) | `Theme`, tokens, `Color`, gradientes, radios, bordes y la gramática de colores string. |
 | [Texto](guides/text.md) | El nodo primitivo, el componente `text`, markdown inline, wrap/ellipsis/clamp y medición. |
+| [Markdown](components/markdown.md) | Documento completo: parser GFM + Obsidian, renderer por bloques, código resaltado, tablas, callouts, math, anclas, outline, streaming, edición por bloques y virtualización. |
 | [Estado](guides/state.md) | `Ui::state()` (del host, sobrevive al hot-reload) frente a `Signal<T>`. Componentes controlados. |
 | [Eventos e input](guides/events.md) | Click, hover, drag, texto editable, atajos, foco y portapapeles vía `Ui`. |
+| [Atajos globales](guides/global-shortcuts.md) | Hook de teclado a nivel ventana: handlers en captura, contexto de foco, supresión de texto y caret de superficies. |
 | [Scroll](guides/scroll.md) | `ScrollOptions`, barras cápsula, eje horizontal, `auto_bottom` y virtualización. |
 | [Sombras](guides/shadows.md) | El sistema único de sombras: presets, dirección, dispersión por eje, intensidad y opacidad. |
 | [Overlays, menús y tooltips](guides/overlays-menus-tooltips.md) | `overlay`, `contextmenu`, `select`, `tooltip` y `Ui::show_overlay()`. |

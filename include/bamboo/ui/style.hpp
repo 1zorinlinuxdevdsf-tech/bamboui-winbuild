@@ -62,19 +62,159 @@ inline GridTemplate equal_tracks(int n) {
     return out;
 }
 
-enum class EffectKind : uint8_t { None, Blur };
+enum class EffectKind : uint8_t { None, Blur, LiquidGlass, Grain, BorderBeam, Vibrancy };
+
+// Liquid-glass optics: the single-lens path of bilalgursen/liquid-glass (MIT).
+// Like the reference, every glass is 120 design units tall whatever its size,
+// so a button and a panel bend, shade and light in proportion. The backdrop
+// already painted behind the node is magnified, bent inwards at the rim and
+// split into colours there, covered by the tint, shaded inside the rim, lit
+// along it, and the rim mirrors what surrounds the glass.
+struct LiquidGlass {
+    // x the reference's rim bend (44 design units). 0 disables the bend.
+    float refraction = 1.0f;
+    // Magnification of the middle (0 = none).
+    float magnify = 0.0f;
+    // Colour split at the rim.
+    float dispersion = 0.12f;
+    // How sharply the bend falls off from the rim inwards.
+    float bend_curve = 1.6f;
+    // Bevel width in logical px; 0 = the reference's (0.42 x the height,
+    // kept within a square corner).
+    float bevel = 0.0f;
+    // Frost: gaussian blur in logical px, like CSS blur() (0 = sharp glass).
+    float blur = 0.0f;
+    // How much the tint covers what shows through (0 = invisible, 1 = solid).
+    float tint = 0.6f;
+    // Tint colour. Transparent = the reference's: white on a light page,
+    // black on a dark one.
+    Color tint_color = colors::transparent;
+    // Saturation of what shows through (1 = unchanged).
+    float saturation = 1.0f;
+    // x the rim light (and what the rim mirrors), x the fresnel glow.
+    float rim = 1.0f;
+    float fresnel = 1.0f;
+    // Light on the glass, all of it.
+    float light = 1.0f;
+    // Direction the rim light leans to, in degrees (270 = up, the reference's
+    // light without a cursor).
+    float light_angle = 270.0f;
+    // The rim light leans towards the pointer while it is near (the
+    // reference's cursorLight). Needs repaints on pointer motion, which the
+    // host schedules only while such glass is on screen.
+    bool cursor_light = true;
+    // x what the rim mirrors of the surroundings (0 = nothing).
+    float mirror = 1.0f;
+    // x the drop shadow under the glass (0 = none, as a card whose shadow is
+    // its own Style::shadow).
+    float shadow = 1.0f;
+};
+
+// Mix of two glasses, field by field: what a hover transition paints.
+LiquidGlass mix(const LiquidGlass& a, const LiquidGlass& b, float t);
+
+// Film grain + ordered dithering over the element's already painted content.
+// Unlike blur/glass (which replace the backdrop *behind* the node), grain is a
+// post-content pass: the node's background, children and text are captured
+// after they are drawn and written back with noise, so it can dither a
+// gradient or texture the whole surface. It respects the node's rounded
+// corners and clip. The capture is the shared backdrop service, so the region
+// is bounded to 2048x2048 device px like the other backdrop effects.
+struct Grain {
+    // Noise amplitude, 0..1 (0.06 is a light film grain).
+    float intensity = 0.06f;
+    // Noise cell size in logical px (1 = one cell per logical pixel).
+    float scale = 1.0f;
+    // 0 = off. Above 0, ordered 4x4 Bayer dithering is applied before
+    // quantizing to fewer colour levels: this is what removes banding from
+    // smooth gradients without making the grain look like random static.
+    float dither = 0.0f;
+    // Noise animation in cycles per second (0 = still). The host repaints
+    // while a speed above 0 is on screen.
+    float speed = 0.0f;
+};
+
+// Field-by-field mix, for hover transitions.
+Grain mix(const Grain& a, const Grain& b, float t);
+
+// Animated border: a conic gradient along the node's outline, with an
+// optional bright arc travelling around it and a soft outer glow. Like grain
+// it is a post-content pass (it draws over the node's own pixels), but unlike
+// grain it does not capture the backdrop: the border and glow are additive
+// geometry, so it is cheap and works on any element. Colors left transparent
+// resolve from the theme (primary -> a lighter primary) in the paint walk.
+struct BorderBeam {
+    // Thickness of the ring in logical px. 0 with glow 0 disables the effect.
+    float width = 1.5f;
+    // Falloff radius of the outer glow in logical px (0 = no glow).
+    float glow = 8.0f;
+    // Alpha multiplier of the glow.
+    float glow_strength = 0.5f;
+    // Beam travel in turns per second (0 = still).
+    float speed = 0.35f;
+    // Base rotation in degrees.
+    float angle = 0.0f;
+    // Width of the bright arc in radians (0.05 = a thin streak, 1.5 = broad).
+    float softness = 0.35f;
+    // 0 = only the smooth conic gradient, 1 = the bright travelling arc.
+    float beam = 0.8f;
+    // Gradient stops. Transparent = automatic from the theme.
+    Color from = colors::transparent;
+    Color to = colors::transparent;
+};
+
+BorderBeam mix(const BorderBeam& a, const BorderBeam& b, float t);
+
+// Vibrancy / material: the backdrop blur plus a colour grade and a tint, the
+// way iOS materials and Windows Acrylic/Mica read. Saturation above 1 is what
+// makes the blurred colour behind a panel feel alive instead of grey.
+struct Vibrancy {
+    // 1 = unchanged; 1.6-2.0 is the iOS material look.
+    float saturation = 1.8f;
+    // Multiplicative-ish brightness offset: 1 = unchanged.
+    float brightness = 1.0f;
+    // Contrast around 0.5: 1 = unchanged.
+    float contrast = 1.0f;
+    // Tint colour. Transparent = no tint.
+    Color tint = colors::transparent;
+    // How much the tint covers the graded backdrop (0..1).
+    float tint_opacity = 0.0f;
+};
+
+Vibrancy mix(const Vibrancy& a, const Vibrancy& b, float t);
+
 struct Effect {
     EffectKind kind = EffectKind::None;
-    // Gaussian standard deviation in logical px.
+    // Gaussian standard deviation in logical px (blur kind, or the glass frost).
     float blur = 0.0f;
     // Vertical alpha mask over the node box, 0..1 of its height: opaque above
     // `mask_top`, fading linearly to transparent at `mask_bottom`. Equal
     // values disable the mask.
     float mask_top = 0.0f;
     float mask_bottom = 1.0f;
+    LiquidGlass glass{};
+    Grain grain{};
+    BorderBeam border_beam{};
+    Vibrancy vibrancy{};
 
-    [[nodiscard]] bool enabled() const { return kind != EffectKind::None && blur > 0.0f; }
+    [[nodiscard]] bool enabled() const {
+        if (kind == EffectKind::LiquidGlass) return true;
+        if (kind == EffectKind::Grain) {
+            return grain.intensity > 0.0f || grain.dither > 0.0f;
+        }
+        if (kind == EffectKind::BorderBeam) {
+            return border_beam.width > 0.0f || border_beam.glow > 0.0f;
+        }
+        if (kind == EffectKind::Vibrancy) return blur > 0.0f;
+        return kind == EffectKind::Blur && blur > 0.0f;
+    }
 };
+
+// Mix of two effects for a hover transition. Same kind: every number
+// interpolates. Different kinds: the target's kind takes over at the halfway
+// point (a backdrop pass cannot be half one effect and half another), with
+// its numbers ramping from the source's where they share a meaning.
+Effect mix(const Effect& a, const Effect& b, float t);
 
 // Window-space overlays (tooltips, popups) use the top paint layer. The value
 // is just the highest index the engine reserves for hosts.
@@ -188,6 +328,9 @@ struct Style {
     Color text_color = colors::transparent;
     float letter_spacing = 0.0f;
     float line_height = 1.3f;
+    // > 0 lays text out on a fixed character grid of this width (see
+    // txt::TextProps::cell_width). Terminals set it to the mono advance.
+    float cell_width = 0.0f;
     TextAlign text_align = TextAlign::Start;
     TextWrap text_wrap = TextWrap::Wrap;
     int line_clamp = 0;

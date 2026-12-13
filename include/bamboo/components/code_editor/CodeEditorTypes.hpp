@@ -8,6 +8,105 @@
 
 namespace bamboo::code_editor {
 
+// Whitespace rendering. Selection (the default) shows a dot for every space
+// and an arrow for every tab inside the current selection; All shows them on
+// every visible line; None turns them off. They are painted from the
+// WhitespaceDecoration, never by the line painter itself.
+enum class WhitespaceMode : uint8_t { None, Selection, All };
+
+inline WhitespaceMode whitespace_mode_from(std::string_view name) {
+    if (name == "all" || name == "always" || name == "on") return WhitespaceMode::All;
+    if (name == "none" || name == "off" || name == "never") return WhitespaceMode::None;
+    return WhitespaceMode::Selection;
+}
+
+inline std::string_view whitespace_mode_name(WhitespaceMode mode) {
+    if (mode == WhitespaceMode::None) return "none";
+    if (mode == WhitespaceMode::All) return "all";
+    return "selection";
+}
+
+// Caret motion. Type 0 (Off, the default) paints the caret exactly at the text
+// position. Type 1 (Slide) eases it between columns using the animation clip
+// bound to the editor's `caret` role, so duration and curve live in
+// animations/code_editor/caret.json, never here. More types can be added as
+// new enum values + manifest roles without touching the painter.
+enum class CaretAnimation : uint8_t {
+    Off = 0,
+    Slide = 1,
+};
+
+inline CaretAnimation caret_animation_from_type(int type) {
+    return type == int(CaretAnimation::Slide) ? CaretAnimation::Slide
+                                              : CaretAnimation::Off;
+}
+
+inline CaretAnimation caret_animation_from(std::string_view name) {
+    if (name == "1" || name == "slide" || name == "smooth" || name == "on" ||
+        name == "active") {
+        return CaretAnimation::Slide;
+    }
+    return CaretAnimation::Off;
+}
+
+inline std::string_view caret_animation_name(CaretAnimation type) {
+    return type == CaretAnimation::Slide ? "slide" : "off";
+}
+
+// Vertical caret motion. Independent from the column animation: type 0 (Off)
+// snaps to the destination row, type 1 (Slide) eases the caret between rows
+// with the clip bound to the editor's `caret_line` role. Same data rule:
+// duration and curve live in animations/code_editor/caret_line.json.
+enum class CaretLineAnimation : uint8_t {
+    Off = 0,
+    Slide = 1,
+};
+
+inline CaretLineAnimation caret_line_animation_from_type(int type) {
+    return type == int(CaretLineAnimation::Slide) ? CaretLineAnimation::Slide
+                                                  : CaretLineAnimation::Off;
+}
+
+inline CaretLineAnimation caret_line_animation_from(std::string_view name) {
+    if (name == "1" || name == "slide" || name == "smooth" || name == "on" ||
+        name == "active") {
+        return CaretLineAnimation::Slide;
+    }
+    return CaretLineAnimation::Off;
+}
+
+inline std::string_view caret_line_animation_name(CaretLineAnimation type) {
+    return type == CaretLineAnimation::Slide ? "slide" : "off";
+}
+
+// Decoration stroke drawn under a text range. Diagnostics use wavy for
+// error/warning/info and dotted for hints, like VS Code/Boreal.
+enum class UnderlineStyle : uint8_t { Wavy, Straight, Dotted, Double };
+
+// One host-supplied underline. Lines and columns are 0-based and columns are
+// BYTE offsets inside the line (the editor buffer and tree-sitter points agree
+// on that). `message` is reserved for hover/tooltips; the painter ignores it.
+struct EditorUnderline {
+    uint32_t start_line = 0;
+    uint32_t start_column = 0;
+    uint32_t end_line = 0;
+    uint32_t end_column = 0;
+    Color color{};
+    UnderlineStyle style = UnderlineStyle::Wavy;
+    std::string message;
+};
+
+// A syntax problem found by the tree-sitter parser (ERROR / MISSING nodes).
+struct SyntaxIssue {
+    uint32_t start_offset = 0;
+    uint32_t end_offset = 0;
+    uint32_t start_line = 0;
+    uint32_t start_column = 0;
+    uint32_t end_line = 0;
+    uint32_t end_column = 0;
+    std::string message;
+};
+
 struct CodeEditorProps {
     std::string name;
     std::string value;
@@ -36,6 +135,26 @@ struct CodeEditorProps {
     // the editor's own selection model supersedes them.
     bool selectable = true;
     bool selection_bezier = true;
+    // Corner radius of the whole editor surface and its scroll viewport.
+    // -1 = Theme::radius_input, 0 = square; pass the containing panel's radius
+    // to make the editor sit flush inside it. The per-corner fields override
+    // the general radius; -1 keeps the general one, 0 makes that corner square.
+    float radius = -1.0f;
+    float radius_tl = -1.0f;
+    float radius_tr = -1.0f;
+    float radius_br = -1.0f;
+    float radius_bl = -1.0f;
+    // Spaces/tabs marker mode. Also switchable at runtime per editor with
+    // set_editor_whitespace()/editor_whitespace().
+    WhitespaceMode whitespace = WhitespaceMode::Selection;
+    // Caret motion between columns. Off keeps it instant; Slide eases it with
+    // the clip the component manifest binds to role "caret". Also switchable
+    // per editor with set_editor_caret_animation().
+    CaretAnimation caret_animation = CaretAnimation::Off;
+    // Caret motion between lines. Off snaps to the new row; Slide eases it
+    // with the clip bound to role "caret_line". Independent from the column
+    // animation, so a host can enable one, both or neither.
+    CaretLineAnimation caret_line_animation = CaretLineAnimation::Off;
 };
 
 // One auto-pairing rule for the public API (see logic/autopairing). Strings

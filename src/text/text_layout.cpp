@@ -1,6 +1,7 @@
 #include "text_internal.hpp"
 
 #include <unicode/ubidi.h>
+#include <unicode/uchar.h>
 #include <unicode/ubrk.h>
 #include <unicode/ustring.h>
 #include <unicode/utf16.h>
@@ -372,6 +373,8 @@ const PreparedDoc& prepared_doc_cached(const std::vector<Item>& items,
         key.append(run.text);
         num(uint64_t(run.weight));
         num(run.italic ? 1 : 0);
+        num(run.font_family.size());
+        key.append(run.font_family);
     }
     num(uint64_t(id));
     num(uint64_t(props.weight));
@@ -408,8 +411,174 @@ const PreparedDoc& prepared_doc_cached(const std::vector<Item>& items,
     return result->second;
 }
 
+namespace {
+
+// ── Cell mode (terminals) ────────────────────────────────────────────────────
+// A terminal grid is not a paragraph: every cluster starts at an exact column
+// and wide clusters occupy two. The rules mirror libvterm 0.3.3 (the parser
+// the terminal component vendors), so the text drawn here lands on the same
+// columns the screen buffer reserved:
+//   · combining marks / format chars (Mn, Me, Cf, ZWJ, VS) are zero width;
+//   · East Asian Wide/Fullwidth and Emoji_Presentation are two columns;
+//   · everything else (including East Asian Ambiguous) is one;
+//   · a one-column cluster containing VS16 becomes two (TR51).
+bool cell_zero_width(UChar32 cp) {
+    const int8_t category = u_charType(cp);
+    if (category == U_NON_SPACING_MARK || category == U_ENCLOSING_MARK ||
+        (category == U_FORMAT_CHAR && cp != 0x00AD)) {
+        // libvterm's table excludes the soft hyphen (U+00AD), which it treats
+        // as a normal one-column character; match that or a line containing
+        // one shifts a column.
+        return true;
+    }
+    if (cp >= 0x1160 && cp <= 0x11FF) return true;
+    if (cp >= 0x200B && cp <= 0x200F) return true;
+    if (cp >= 0xFE00 && cp <= 0xFE0F) return true;
+    if (cp >= 0xE0100 && cp <= 0xE01EF) return true;
+    return false;
+}
+
+int cell_columns(UChar32 cp) {
+    if (cp <= 0) return 0;
+    if (cell_zero_width(cp)) return 0;
+    const int8_t category = u_charType(cp);
+    if (category == U_CONTROL_CHAR || category == U_LINE_SEPARATOR ||
+        category == U_PARAGRAPH_SEPARATOR) {
+        return 0;
+    }
+    const int32_t width = u_getIntPropertyValue(cp, UCHAR_EAST_ASIAN_WIDTH);
+    if (width == U_EA_WIDE || width == U_EA_FULLWIDTH) return 2;
+    if (u_hasBinaryProperty(cp, UCHAR_EMOJI_PRESENTATION)) return 2;
+    return 1;
+}
+
+} // namespace
+
+Layout layout_cells_uncached(FontId id, const TextProps& props, std::string_view utf8) {
+    Layout out;
+    if (id == kInvalidFont) return out;
+
+    const std::vector<TextRun>* runs = &props.runs;
+    std::vector<TextRun> fallback;
+    if (runs->empty()) {
+        if (utf8.empty()) return out;
+        TextRun run;
+        run.text.assign(utf8);
+        run.weight = props.weight;
+        fallback.push_back(std::move(run));
+        runs = &fallback;
+    }
+
+    std::vector<uint32_t> run_base(runs->size() + 1, 0);
+    for (size_t i = 0; i < runs->size(); ++i) {
+        run_base[i + 1] = run_base[i] + uint32_t((*runs)[i].text.size());
+    }
+    out.text_length = run_base.back();
+
+    const float px = props.size > 0.0f ? props.size : 15.0f;
+    const FontMetrics fm = font_metrics(id, px);
+    const float line_h = px * (props.line_height > 0.0f ? props.line_height : 1.3f);
+    const float cell_w = props.cell_width;
+    out.line_height = line_h;
+
+    Line current;
+    current.baseline = fm.ascent;
+    uint32_t line_start = 0;
+    float column = 0.0f;
+
+    auto finish_line = [&](uint32_t end_byte) {
+        current.width = column * cell_w;
+        current.start = line_start;
+        current.end = end_byte;
+        out.lines.push_back(std::move(current));
+        current = Line{};
+        current.baseline = fm.ascent;
+        line_start = end_byte;
+        column = 0.0f;
+    };
+
+    for (size_t run_index = 0; run_index < runs->size(); ++run_index) {
+        const TextRun& run = (*runs)[run_index];
+        if (run.text.empty()) continue;
+        const FontId run_id = resolve_run_font(id, props, &run);
+        const ShapedRun shaped = shape_cells(run_id, px, run.text);
+
+        size_t glyph_index = 0;
+        const int32_t length = int32_t(run.text.size());
+        int32_t i = 0;
+        while (i < length) {
+            if (run.text[size_t(i)] == '\n') {
+                finish_line(run_base[run_index] + uint32_t(i + 1));
+                ++i;
+                continue;
+            }
+
+            const int32_t start = i;
+            UChar32 cp = 0;
+            U8_NEXT(run.text.data(), i, length, cp);
+            int columns = cell_columns(cp);
+            bool emoji_presentation = cp == 0xFE0F;
+
+            // A cell owns its base plus every zero-width codepoint that follows
+            // it (combining marks, variation selectors, ZWJ). A following
+            // visible codepoint starts the next cell, exactly like libvterm.
+            while (i < length) {
+                int32_t probe = i;
+                UChar32 next = 0;
+                U8_NEXT(run.text.data(), probe, length, next);
+                if (!cell_zero_width(next)) break;
+                if (next == 0xFE0F) emoji_presentation = true;
+                i = probe;
+            }
+            if (columns == 1 && emoji_presentation) columns = 2;
+            const int32_t end = i;
+
+            size_t first_glyph = glyph_index;
+            while (glyph_index < shaped.glyphs.size() &&
+                   int32_t(shaped.glyphs[glyph_index].cluster) < end) {
+                ++glyph_index;
+            }
+
+            const float x = column * cell_w;
+            if (glyph_index > first_glyph) {
+                const float base_x = shaped.glyphs[first_glyph].x;
+                for (size_t g = first_glyph; g < glyph_index; ++g) {
+                    const ShapedGlyph& glyph = shaped.glyphs[g];
+                    current.glyphs.push_back(
+                        PlacedGlyph{glyph.glyph, x + (glyph.x - base_x), glyph.advance,
+                                    uint32_t(run_index),
+                                    run_base[run_index] + uint32_t(start), glyph.font});
+                }
+            }
+
+            const float span_w = float(columns) * cell_w;
+            if (span_w > 0.0f) {
+                const uint32_t run_u = uint32_t(run_index);
+                if (!current.spans.empty() && current.spans.back().run == run_u &&
+                    std::fabs((current.spans.back().x + current.spans.back().width) - x) <
+                        0.01f) {
+                    current.spans.back().width += span_w;
+                } else {
+                    current.spans.push_back(LineSpan{x, span_w, run_u});
+                }
+            }
+            column += float(columns);
+        }
+    }
+
+    if (!current.glyphs.empty() || out.lines.empty()) finish_line(out.text_length);
+
+    float max_line = 0.0f;
+    for (const auto& line : out.lines) max_line = std::max(max_line, line.width);
+    out.width = max_line;
+    out.height = float(out.lines.size()) * line_h;
+    return out;
+}
+
 Layout layout_uncached(FontId id, const TextProps& props, std::string_view utf8,
-                         float max_width) {
+                       float max_width) {
+    if (props.cell_width > 0.0f) return layout_cells_uncached(id, props, utf8);
+
     Layout out;
     if (id == kInvalidFont) return out;
 
@@ -663,6 +832,7 @@ std::string layout_cache_key(FontId id, const TextProps& props, std::string_view
     num(uint64_t(props.weight));
     flt(props.line_height);
     flt(props.letter_spacing);
+    flt(props.cell_width);
     num(uint64_t(props.align));
     num(uint64_t(props.wrap));
     num(uint64_t(props.line_clamp));
@@ -684,6 +854,8 @@ std::string layout_cache_key(FontId id, const TextProps& props, std::string_view
         num(uint64_t(run.color.r) << 24 | uint64_t(run.color.g) << 16 |
                 uint64_t(run.color.b) << 8 | uint64_t(run.color.a));
         key.append(run.href);
+        num(run.font_family.size());
+        key.append(run.font_family);
     }
     key.append(utf8);
     return key;
@@ -700,7 +872,10 @@ std::unordered_map<std::string, Layout>& layout_cache() {
 FontId resolve_run_font(FontId id, const TextProps& props, const TextRun* run) {
     const int weight = run ? int(run->weight) : int(props.weight);
     const bool italic = run ? run->italic : false;
-    const FontId found = font_for_family_or_default(props.font_family, weight, italic);
+    const std::string_view family =
+        run && !run->font_family.empty() ? std::string_view(run->font_family)
+                                         : std::string_view(props.font_family);
+    const FontId found = font_for_family_or_default(family, weight, italic);
     return found != kInvalidFont ? found : id;
 }
 
@@ -828,6 +1003,7 @@ TextProps props_from_style(const Style& style, float resolved_size, std::string_
     props.font_family = style.font_family;
     props.line_height = style.line_height > 0.0f ? style.line_height : 1.3f;
     props.letter_spacing = style.letter_spacing;
+    props.cell_width = style.cell_width;
     props.align = style.text_align;
     props.wrap = style.text_wrap;
     props.line_clamp = style.line_clamp;

@@ -12,6 +12,19 @@ void Renderer::execute_effect_op(const BlurOp& op, wgpu::CommandEncoder& encoder
         case EffectKind::Blur:
             execute_blur_op(op, encoder, globals_bg, scale);
             break;
+        case EffectKind::LiquidGlass:
+            execute_liquid_glass_op(op, encoder, globals_bg, scale);
+            break;
+        case EffectKind::Grain:
+            execute_grain_op(op, encoder, globals_bg, scale);
+            break;
+        case EffectKind::BorderBeam:
+            execute_border_beam_op(op, encoder, globals_bg, scale);
+            break;
+        case EffectKind::Vibrancy:
+            // Same blur pass; the composite applies the colour grade/tint.
+            execute_blur_op(op, encoder, globals_bg, scale);
+            break;
         case EffectKind::None:
         default:
             break;

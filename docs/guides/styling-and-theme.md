@@ -94,6 +94,8 @@ card.hover_style(hover);
 
 Los botones ya lo hacen por ti con `hover_background`, `hover_border_color` y `hover_text_color` (ver la página de `button`). El detalle del sistema está en [Animaciones](animations.md).
 
+El estilo de hover también mezcla el **efecto de fondo** (`Style::effect`): un cristal puede hincharse bajo el puntero cambiando `magnify`, `tint` o `light` en su `hover_style`, y un blur puede subir su sigma. Ver [Effects](../components/effects.md#hover-y-transiciones).
+
 ## Límites
 
 - Un color string irreconocible cae al fallback del componente, no rompe nada: si un color no aparece, revisa primero el nombre del token.

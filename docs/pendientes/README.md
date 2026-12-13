@@ -12,6 +12,9 @@ Cosas investigadas y **decididas a medias a propósito**: hay plan, falta la evi
 | Documento | Estado |
 | --- | --- |
 | [Carga por componente (dlopen)](carga-por-componente.md) | Pendiente — el escalón 1 (parseo + entry diferidos) ya está hecho; este es el escalón 2, bloqueado hasta medir si compensa. |
+| [Liquid glass](liquid-glass.md) | Implementado — port del camino de una lente con mips reales, mirror, luz de cursor y hover; quedan cohesión, gotas, bends radial/bezel y formas no rectangulares. |
+| [Markdown nivel Obsidian / NSH](markdown.md) | Plan — fases 1–3 entregadas (componente `markdown`: parser, renderer, extensiones, streaming); quedan la virtualización por bloque y el Live Preview. |
+| [Efectos de apps: roadmap](effects-roadmap.md) | Investigación + prioridades: vibrancy/materials, grano/dither, shimmer, border beam, inner shadow, glow, edge fade, spotlight, mesh gradients y el resto. Sin código. |
 
 ## Ya hecho en esta línea
 

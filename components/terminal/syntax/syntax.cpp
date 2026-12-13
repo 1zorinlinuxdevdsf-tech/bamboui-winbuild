@@ -1,0 +1,37 @@
+#include "syntax.hpp"
+
+#include <algorithm>
+
+namespace bamboo::terminal::syntax {
+
+Props from_props(const bamboo::Props& props) {
+    Props out;
+    out.name = props.string("name", out.name);
+    out.shell = props.string("shell", out.shell);
+    out.command = props.string("command", out.command);
+    out.cwd = props.string("cwd", out.cwd);
+    out.font_family = props.string("font_family", out.font_family);
+    out.font_size = static_cast<float>(props.number("font_size", out.font_size));
+    out.line_height = static_cast<float>(props.number("line_height", out.line_height));
+    out.padding = static_cast<float>(props.number("padding", out.padding));
+    out.cols = static_cast<int>(props.number("cols", out.cols));
+    out.rows = static_cast<int>(props.number("rows", out.rows));
+    out.scrollback = static_cast<int>(props.number("scrollback", out.scrollback));
+    out.copy_on_select = props.boolean("copy_on_select", out.copy_on_select);
+    out.mouse = props.boolean("mouse", out.mouse);
+
+    const std::string cursor = props.string("cursor", "block");
+    if (cursor == "bar") out.cursor = CursorStyle::Bar;
+    else if (cursor == "underline") out.cursor = CursorStyle::Underline;
+    else out.cursor = CursorStyle::Block;
+
+    out.font_size = std::max(1.0f, out.font_size);
+    out.line_height = std::max(0.5f, out.line_height);
+    out.padding = std::max(0.0f, out.padding);
+    out.cols = std::max(0, out.cols);
+    out.rows = std::max(0, out.rows);
+    out.scrollback = std::max(0, out.scrollback);
+    return out;
+}
+
+} // namespace bamboo::terminal::syntax

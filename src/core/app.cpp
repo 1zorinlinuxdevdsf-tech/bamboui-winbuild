@@ -19,12 +19,22 @@
 #if defined(__linux__)
 #define GLFW_EXPOSE_NATIVE_X11 1
 #endif
+#if defined(_WIN32)
+#define GLFW_EXPOSE_NATIVE_WIN32 1
+#endif
 #include <GLFW/glfw3.h>
-#if defined(__linux__)
+#if defined(__linux__) || defined(_WIN32)
 #include <GLFW/glfw3native.h>
-// Xlib defines None as a macro (0L), which collides with hot::Key::None
+// Xlib defines `None` as a macro (0L), which collides with hot::Key::None
 // when this TU uses it below. Nothing in this file needs the macro.
 #undef None
+#endif
+#if defined(_WIN32)
+#include <commctrl.h>
+#include <dwmapi.h>
+#include <windowsx.h>
+#pragma comment(lib, "comctl32.lib")
+#pragma comment(lib, "dwmapi.lib")
 #endif
 
 #if defined(__linux__)
@@ -44,6 +54,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+
 
 namespace bamboo {
 
@@ -104,7 +115,8 @@ struct AppState final : Ui {
     GLFWcursor* m_resize_nwse_cursor = nullptr;
     GLFWcursor* m_resize_nesw_cursor = nullptr;
     GLFWcursor* m_crosshair_cursor = nullptr;
-    int m_cursor_kind = -1; // 0 arrow, 1 hand, 2 I-beam, 3 resize-h, 4 resize-v, 5 crosshair, 6 nwse, 7 nesw
+    int m_cursor_kind = -1; // 0 arrow, 1 hand, 2 I-beam, 3 resize-h, 4 resize-v, 5 crosshair, 6 nwse, 7 nesw, 8 hidden
+    bool m_cursor_hidden = false;
     std::function<Element(Ui&)> m_build;
     // First-frame phase timings (ms). Printed once, when the window is shown.
     struct StartupPhases {
@@ -144,6 +156,13 @@ struct AppState final : Ui {
     NodeId m_focused_surface = kInvalidNode;
     std::string m_focused_surface_key{};
     std::string m_surface_focus_request{};
+    // Application-level key hooks registered through Ui. They run in id order
+    // (registration order) before every other keyboard consumer.
+    std::map<GlobalKeyHandlerId, GlobalKeyHandler> m_global_key_handlers{};
+    GlobalKeyHandlerId m_next_global_key_handler = 1;
+    // A captured key asked BamboUI to drop the char events it produces. The
+    // flag survives until the next key event decides the text phase again.
+    bool m_suppress_char = false;
     // Surface node currently capturing the pointer (press..release), by id
     // plus key so a rebuild mid-drag can re-resolve it.
     NodeId m_pointer_surface = kInvalidNode;
@@ -179,6 +198,34 @@ struct AppState final : Ui {
         m_scroll_active = true;
         m_scroll_last_time = glfwGetTime();
         m_needs_render = true;
+    }
+    bool scroll_into_view(std::string_view key, float margin) override {
+        if (key.empty() || frame.root() == kInvalidNode) return false;
+        NodeId target = kInvalidNode;
+        for (NodeId i = 0; i < NodeId(frame.node_count()); ++i) {
+            if (frame.node(i).key == key) {
+                target = i;
+                break;
+            }
+        }
+        if (target == kInvalidNode) return false;
+        for (NodeId cur = frame.node(target).parent; cur != kInvalidNode;
+             cur = frame.node(cur).parent) {
+            Node& vp = frame.node(cur);
+            if (!vp.style.scroll.enabled || vp.scroll_max <= 0.0f || vp.scroll_key.empty()) {
+                continue;
+            }
+            const float top = vp.rect.y + vp.style.padding.top + vp.style.border_width;
+            const float delta = frame.node(target).rect.y - top - margin;
+            vp.scroll_target = std::clamp(vp.scroll_offset + delta, 0.0f, vp.scroll_max);
+            vp.scroll_animating = vp.scroll_target != vp.scroll_offset;
+            m_scroll_targets[vp.scroll_key] = vp.scroll_target;
+            m_scroll_active = vp.scroll_animating;
+            m_scroll_last_time = glfwGetTime();
+            m_needs_render = true;
+            return true;
+        }
+        return false;
     }
 
     NodeId m_splitter_node = kInvalidNode;
@@ -375,6 +422,7 @@ struct AppState final : Ui {
         using SendFn = int (*)(void*, unsigned long, int, long, void*);
         using RootFn = unsigned long (*)(void*);
         using FlushFn = int (*)(void*);
+        using UngrabFn = int (*)(void*, unsigned long);
         static AtomFn intern =
             reinterpret_cast<AtomFn>(x11_symbol("XInternAtom"));
         static SendFn send_event =
@@ -383,6 +431,8 @@ struct AppState final : Ui {
             reinterpret_cast<RootFn>(x11_symbol("XDefaultRootWindow"));
         static FlushFn flush =
             reinterpret_cast<FlushFn>(x11_symbol("XFlush"));
+        static UngrabFn ungrab_pointer =
+            reinterpret_cast<UngrabFn>(x11_symbol("XUngrabPointer"));
         if (std::getenv("BAMBOO_DRAG_TRACE")) {
             std::fprintf(stderr, "[drag] moveresize rsrc display=%p win=%llu intern=%p send=%p root=%p flush=%p\n",
                          m_x11_display, (unsigned long long)m_x11_window,
@@ -407,6 +457,15 @@ struct AppState final : Ui {
         pump_xi_events();
         const unsigned long stamp = m_drag_press_time;
         event.xclient.data.l[4] = (long)(stamp ? stamp : CurrentTime);
+        // A ButtonPress arms an implicit pointer grab for this client that
+        // lasts until release. While it is held the WM cannot take the drag
+        // (Mutter then ignores the request and only the constrained manual
+        // fallback works: no snapping, tiling or moving past screen edges).
+        // Release it first, exactly like winit's drag_initiate does.
+        if (ungrab_pointer) {
+            ungrab_pointer(m_x11_display, 0 /* CurrentTime */);
+            if (flush) flush(m_x11_display);
+        }
         const int ok = send_event(m_x11_display, root_fn(m_x11_display), 0,
                                   SubstructureNotifyMask | SubstructureRedirectMask,
                                   &event);
@@ -446,6 +505,7 @@ struct AppState final : Ui {
         m_drag_start_time = glfwGetTime();
         m_drag_wm_active = false;
         m_drag_unmax_restored = false;
+        m_drag_wm_retries = 0;
 #if defined(__linux__)
         // Let the WM own the move: Mutter and friends ignore client
         // XMoveWindow/glfwSetWindowPos requests for mapped windows, which is
@@ -543,6 +603,7 @@ struct AppState final : Ui {
     double m_drag_start_root_y = 0.0;
     bool m_drag_wm_active = false; // WM owns the move (_NET_WM_MOVERESIZE)
     bool m_drag_unmax_restored = false; // manual fallback already restored once
+    int m_drag_wm_retries = 0; // WM sometimes needs a resend before it takes the drag
     double m_drag_start_time = 0.0;
     // Live resize updates existing node sizes, then re-runs layout/draw only.
     // Rebuilding components on every pointer sample is what makes drags stutter.
@@ -551,6 +612,14 @@ struct AppState final : Ui {
     // viewport toward it without rebuilding or re-laying out the tree.
     bool m_scroll_active = false;
     double m_scroll_last_time = 0.0;
+    // Middle-click autoscroll: press the middle button over any scroll
+    // viewport, then move away from the anchor to scroll; the distance sets
+    // the speed. Any click, Esc or the wheel cancels it.
+    bool m_autoscroll_active = false;
+    NodeId m_autoscroll_node = kInvalidNode;
+    std::string m_autoscroll_scroll_key{};
+    float m_autoscroll_anchor_x = 0.0f;
+    float m_autoscroll_anchor_y = 0.0f;
     // Display refresh interval for the scroll loop: one eased step per
     // presented frame, like a vsync-locked renderer. Running the loop faster
     // than the panel only feeds Mailbox frames that get dropped (uneven steps).
@@ -628,6 +697,26 @@ struct AppState final : Ui {
     [[nodiscard]] bool surface_focused(std::string_view key) const override {
         return !m_focused_surface_key.empty() && m_focused_surface_key == key;
     }
+
+    GlobalKeyHandlerId add_global_key_handler(GlobalKeyHandler handler) override {
+        const GlobalKeyHandlerId id = m_next_global_key_handler++;
+        m_global_key_handlers.emplace(id, std::move(handler));
+        return id;
+    }
+
+    void remove_global_key_handler(GlobalKeyHandlerId id) override {
+        m_global_key_handlers.erase(id);
+    }
+
+    [[nodiscard]] std::string_view focused_surface_key() const override {
+        return m_focused_surface_key;
+    }
+
+    [[nodiscard]] bool text_input_focused() const override {
+        return !m_focused_edit.empty();
+    }
+
+    [[nodiscard]] bool caret_visible() const override { return frame.caret_visible(); }
 
     std::optional<std::string> pick_file(std::string_view filter_name,
                                          std::string_view pattern) override {
@@ -1086,13 +1175,25 @@ void reset_caret_blink(AppState& state) {
 }
 
 void update_caret_blink(AppState& state) {
-    if (state.m_focused_edit.empty()) return;
+    const bool owner = !state.m_focused_edit.empty() ||
+                       state.m_focused_surface != kInvalidNode;
+    if (!owner) {
+        if (!state.frame.caret_visible()) {
+            state.frame.set_caret_visible(true);
+            state.m_needs_render = true;
+        }
+        return;
+    }
     const double phase =
         std::fmod(glfwGetTime() - state.m_caret_blink_start, 1.0);
     const bool visible = phase < 0.5;
     if (visible == state.frame.caret_visible()) return;
     state.frame.set_caret_visible(visible);
-    state.m_needs_render = true;
+    // Edit fields paint their caret dynamically in the renderer. Focusable
+    // surfaces (code editor, terminal) embed the caret in the built tree, so
+    // they need a rebuild to cross the blink boundary.
+    if (state.m_focused_surface != kInvalidNode) state.m_dirty = true;
+    else state.m_needs_render = true;
 }
 
 // Walks the tree once, reusing one path buffer: building "a/b/c" with string
@@ -1150,6 +1251,8 @@ void focus_surface_node(AppState& state, NodeId id) {
     state.m_focused_edit.clear();
     state.m_focused_node = kInvalidNode;
     clear_selection(state.frame);
+    // The surface draws its own caret; start it visible and restart the phase.
+    reset_caret_blink(state);
 }
 
 NodeId surface_ancestor(const AppState& state, NodeId id) {
@@ -1645,6 +1748,15 @@ int window_resize_edges(AppState& state) {
 }
 
 void update_cursor(AppState& state) {
+    // Autoscroll keeps a real, theme-provided cursor: the vertical resize
+    // arrow GLFW loads from the OS cursor theme. Nothing is drawn by hand.
+    if (state.m_autoscroll_active) {
+        if (state.m_window) {
+            glfwSetCursor(state.m_window,
+                          standard_cursor(state.m_resize_v_cursor, GLFW_VRESIZE_CURSOR));
+        }
+        return;
+    }
     if (state.m_window_resizing) {
         // Keep the resize cursor for the whole gesture.
         GLFWcursor* cursor = nullptr;
@@ -1715,9 +1827,29 @@ void update_cursor(AppState& state) {
             // document text and editable fields ask for the I-beam.
             kind = 2;
         }
+        // The node under the pointer has the last word: a shape it forces, or
+        // shapes it disables (Element::cursor / disable_cursor). Window edges
+        // and the devtools picker above are the host's own and stay as they are.
+        static constexpr Cursor kShapes[] = {Cursor::Arrow,      Cursor::Hand,
+                                             Cursor::IBeam,      Cursor::ResizeH,
+                                             Cursor::ResizeV,    Cursor::Crosshair,
+                                             Cursor::ResizeNWSE, Cursor::ResizeNESW,
+                                             Cursor::Hidden};
+        const NodeId hit = input::hit_test(state.frame, state.m_mouse_x, state.m_mouse_y);
+        const Cursor shape = input::resolve_cursor(state.frame, hit, kShapes[kind]);
+        for (int i = 0; i < int(std::size(kShapes)); ++i) {
+            if (kShapes[i] == shape) kind = i;
+        }
     }
     if (kind == state.m_cursor_kind) return;
     state.m_cursor_kind = kind;
+
+    // Hidden is an input mode, not a shape: switch it only on change.
+    const bool hide = kind == 8;
+    if (hide != state.m_cursor_hidden) {
+        glfwSetInputMode(state.m_window, GLFW_CURSOR, hide ? GLFW_CURSOR_HIDDEN : GLFW_CURSOR_NORMAL);
+        state.m_cursor_hidden = hide;
+    }
 
     GLFWcursor* cursor = nullptr;
     if (kind == 1) cursor = standard_cursor(state.m_hand_cursor, GLFW_HAND_CURSOR);
@@ -1733,6 +1865,73 @@ void update_cursor(AppState& state) {
         cursor = nesw ? nesw : standard_cursor(state.m_resize_v_cursor, GLFW_VRESIZE_CURSOR);
     }
     glfwSetCursor(state.m_window, cursor);
+}
+
+void start_autoscroll(AppState& state, NodeId node) {
+    if (node == kInvalidNode || node >= state.frame.node_count()) return;
+    Node& target = state.frame.node(node);
+    if (!target.style.scroll.enabled) return;
+    state.m_autoscroll_active = true;
+    state.m_autoscroll_node = node;
+    state.m_autoscroll_scroll_key = target.scroll_key;
+    state.m_autoscroll_anchor_x = state.m_mouse_x;
+    state.m_autoscroll_anchor_y = state.m_mouse_y;
+    // The middle button is not a click or a drag: drop whatever gesture was
+    // in flight and keep focus where it was.
+    state.m_pressed = false;
+    state.m_drag.reset();
+    clear_selection(state.frame);
+    state.m_needs_render = true;
+    update_cursor(state);
+}
+
+void stop_autoscroll(AppState& state) {
+    if (!state.m_autoscroll_active) return;
+    state.m_autoscroll_active = false;
+    state.m_autoscroll_node = kInvalidNode;
+    state.m_autoscroll_scroll_key.clear();
+    state.m_cursor_kind = -1;
+    state.m_needs_render = true;
+    if (state.m_window) update_cursor(state);
+}
+
+// One autoscroll step: the distance from the anchor sets the speed, so moving
+// further up/down scrolls faster. The existing smooth-scroll loop eases the
+// target, which keeps the motion continuous without rebuilding the tree.
+void apply_autoscroll(AppState& state, float dt) {
+    if (!state.m_autoscroll_active) return;
+    NodeId target = kInvalidNode;
+    if (!state.m_autoscroll_scroll_key.empty()) {
+        for (NodeId i = 0; i < NodeId(state.frame.node_count()); ++i) {
+            if (state.frame.node(i).scroll_key == state.m_autoscroll_scroll_key) {
+                target = i;
+                break;
+            }
+        }
+    }
+    if (target == kInvalidNode && state.m_autoscroll_node < state.frame.node_count() &&
+        state.frame.node(state.m_autoscroll_node).style.scroll.enabled) {
+        target = state.m_autoscroll_node;
+    }
+    if (target == kInvalidNode) {
+        stop_autoscroll(state);
+        return;
+    }
+    state.m_autoscroll_node = target;
+    Node& node = state.frame.node(target);
+    const float dy = state.m_mouse_y - state.m_autoscroll_anchor_y;
+    constexpr float kDeadzone = 10.0f;
+    float velocity = 0.0f;
+    if (std::fabs(dy) > kDeadzone) {
+        velocity = std::copysign((std::fabs(dy) - kDeadzone) * 18.0f, dy);
+        velocity = std::clamp(velocity, -6000.0f, 6000.0f);
+    }
+    if (velocity != 0.0f && node.scroll_max > 0.0f) {
+        const float base = node.scroll_animating ? node.scroll_target : node.scroll_offset;
+        node.scroll_target = std::clamp(base + velocity * dt, 0.0f, node.scroll_max);
+        node.scroll_animating = node.scroll_target != node.scroll_offset;
+        if (!node.scroll_key.empty()) state.m_scroll_targets[node.scroll_key] = node.scroll_target;
+    }
 }
 
 void update_hover(AppState& state) {
@@ -2317,6 +2516,7 @@ int App::run(const WindowOptions& options, const Theme& theme,
     glfwSetCursorEnterCallback(window, [](GLFWwindow* w, int entered) {
         auto* st = state_of(w);
         st->m_pointer_inside = entered == GLFW_TRUE;
+        st->frame.set_pointer(st->m_mouse_x, st->m_mouse_y, st->m_pointer_inside);
         if (std::getenv("BAMBOO_CLICK_TRACE")) {
             std::fprintf(stderr, "[click] pointer entered=%d pos=(%.1f,%.1f)\n",
                          int(entered), st->m_mouse_x, st->m_mouse_y);
@@ -2341,6 +2541,10 @@ int App::run(const WindowOptions& options, const Theme& theme,
         // Position events only fire while the pointer is inside: restore the
         // flag here so a missed enter event cannot wedge hover or cursor state.
         st->m_pointer_inside = true;
+        st->frame.set_pointer(float(x), float(y), true);
+        // Effects that light towards the pointer (liquid glass cursor_light)
+        // repaint on motion; nothing else pays for it.
+        if (st->m_renderer.has_pointer_effects()) st->m_needs_render = true;
         if (st->m_window_resizing) {
             if (!st->m_window_resize_wm_active) {
                 int wx = 0, wy = 0;
@@ -2532,6 +2736,26 @@ int App::run(const WindowOptions& options, const Theme& theme,
                 st->m_dirty = true;
             }
             return;
+        }
+
+        // Middle-click autoscroll works over every scroll viewport layout
+        // creates. Press toggles it; the release never becomes a click.
+        if (button == GLFW_MOUSE_BUTTON_MIDDLE) {
+            if (action == GLFW_PRESS) {
+                if (st->m_autoscroll_active) {
+                    stop_autoscroll(*st);
+                } else if (const NodeId target =
+                               input::scroll_at(st->frame, st->m_mouse_x, st->m_mouse_y);
+                           target != kInvalidNode) {
+                    start_autoscroll(*st, target);
+                }
+                st->m_needs_render = true;
+            }
+            return;
+        }
+        if (action == GLFW_PRESS && st->m_autoscroll_active &&
+            (button == GLFW_MOUSE_BUTTON_LEFT || button == GLFW_MOUSE_BUTTON_RIGHT)) {
+            stop_autoscroll(*st);
         }
 
         if (action == GLFW_PRESS) {
@@ -2913,7 +3137,20 @@ int App::run(const WindowOptions& options, const Theme& theme,
     });
     glfwSetScrollCallback(window, [](GLFWwindow* w, double xoffset, double yoffset) {
         auto* st = state_of(w);
+        if (st->m_autoscroll_active) stop_autoscroll(*st);
         if (st->m_logical_h <= 0.0f) return;
+        // Raw wheel handlers (terminal mouse reporting / scrollback) win over
+        // scroll containers; the nearest ancestor with a handler sees it.
+        {
+            const NodeId hit =
+                input::hit_test(st->frame, st->m_mouse_x, st->m_mouse_y);
+            for (NodeId cur = hit; cur != kInvalidNode; cur = st->frame.node(cur).parent) {
+                if (!st->frame.node(cur).on_wheel) continue;
+                auto handler = st->frame.node(cur).on_wheel;
+                if (handler(float(xoffset), float(yoffset))) return;
+                break;
+            }
+        }
         const NodeId target = input::scroll_at(st->frame, st->m_mouse_x, st->m_mouse_y);
         if (target == kInvalidNode || target >= st->frame.node_count()) return;
         Node& node = st->frame.node(target);
@@ -2972,6 +3209,13 @@ int App::run(const WindowOptions& options, const Theme& theme,
         st->m_scroll_last_time = glfwGetTime();
         st->m_needs_render = true;
     });
+    // Losing focus ends an autoscroll session: the pointer is no longer over
+    // the window and the page must not keep moving on its own.
+    glfwSetWindowFocusCallback(window, [](GLFWwindow* w, int focused) {
+        if (focused) return;
+        auto* st = state_of(w);
+        if (st->m_autoscroll_active) stop_autoscroll(*st);
+    });
     glfwSetCharCallback(window, [](GLFWwindow* w, unsigned int codepoint) {
         // Ctrl/Super+key chords are commands, not text: GLFW still delivers
         // a character for them (Ctrl+0 arriving as '0'), which would leak
@@ -2984,6 +3228,9 @@ int App::run(const WindowOptions& options, const Theme& theme,
             return;
         }
         auto* st = state_of(w);
+        // A captured global shortcut swallows the text it would have produced
+        // until the next key event starts a new text phase.
+        if (st->m_suppress_char) return;
         if (st->m_focused_surface != kInvalidNode &&
             offer_char_to_surface(*st, codepoint)) {
             return;
@@ -3005,9 +3252,14 @@ int App::run(const WindowOptions& options, const Theme& theme,
         st->m_dirty = true;
         reset_caret_blink(*st);
     });
-    glfwSetKeyCallback(window, [](GLFWwindow* w, int key, int, int action, int mods) {
+    glfwSetKeyCallback(window, [](GLFWwindow* w, int key, int scancode, int action, int mods) {
         if (action != GLFW_PRESS && action != GLFW_REPEAT) return;
         auto* st = state_of(w);
+        // Every key press starts a new text phase; a capture handler below can
+        // suppress the character events it would produce.
+        st->m_suppress_char = false;
+        // Focusable surfaces draw their own caret: typing restarts the blink.
+        if (st->m_focused_surface != kInvalidNode) reset_caret_blink(*st);
         // The inspector is a window of its own, started on demand.
         if (key == GLFW_KEY_F12 && action == GLFW_PRESS) {
             (void)devtools::toggle();
@@ -3027,6 +3279,29 @@ int App::run(const WindowOptions& options, const Theme& theme,
             devtools::detail::set_picking(false);
             st->m_dirty = true;
             return;
+        }
+        if (key == GLFW_KEY_ESCAPE && st->m_autoscroll_active) {
+            // Esc stops autoscroll and does not also close the window.
+            stop_autoscroll(*st);
+            return;
+        }
+        // Application-level hooks run in the capture phase: before surfaces,
+        // editable fields and the core editing shortcuts. Returning handled
+        // consumes the key for every later stage; suppress_text also drops the
+        // character event it would produce.
+        if (!st->m_global_key_handlers.empty()) {
+            GlobalKeyEvent event;
+            event.key = key;
+            event.scancode = scancode;
+            event.action = action;
+            event.mods = mods;
+            for (const auto& [id, handler] : st->m_global_key_handlers) {
+                if (!handler) continue;
+                const KeyResult result = handler(event);
+                if (!result.handled) continue;
+                st->m_suppress_char = result.suppress_text;
+                return;
+            }
         }
         // A focused surface (full-app component) sees the key first; a
         // handler returning true consumes it before edit fields/shortcuts.
@@ -3356,7 +3631,30 @@ int App::run(const WindowOptions& options, const Theme& theme,
                     wm_handling = !wm_ignored;
                     if (wm_ignored) {
                         state.m_drag_wm_active = false;
-                        if (std::getenv("BAMBOO_DRAG_TRACE")) {
+                        // The WM sometimes misses the first request (button
+                        // state race right after press). Resend from the
+                        // current pointer before giving up on WM-owned
+                        // dragging: only the WM gives snapping, tiling and
+                        // movement past the screen edges.
+                        if (state.m_drag_wm_retries < 2) {
+                            ++state.m_drag_wm_retries;
+                            state.m_drag_wm_active = state.send_wm_moveresize(
+                                8, 1, (int)std::lround(root_x),
+                                (int)std::lround(root_y));
+                            state.m_drag_start_time = glfwGetTime();
+                            // Re-anchor to the present position so neither the
+                            // WM nor the fallback applies the skipped delta.
+                            state.m_drag_origin_x = wx_now;
+                            state.m_drag_origin_y = wy_now;
+                            state.m_drag_start_root_x = root_x;
+                            state.m_drag_start_root_y = root_y;
+                            wm_handling = state.m_drag_wm_active;
+                            if (std::getenv("BAMBOO_DRAG_TRACE")) {
+                                std::fprintf(stderr, "[drag] wm moveresize retry %d -> wm=%d\n",
+                                             state.m_drag_wm_retries,
+                                             int(state.m_drag_wm_active));
+                            }
+                        } else if (std::getenv("BAMBOO_DRAG_TRACE")) {
                             std::fprintf(stderr, "[drag] wm moveresize ignored -> manual fallback\n");
                         }
                     }
@@ -3716,7 +4014,7 @@ int App::run(const WindowOptions& options, const Theme& theme,
                     state.m_components.preload_parsed();
                 });
             }
-        } else if (state.m_scroll_active) {
+        } else if (state.m_scroll_active || state.m_autoscroll_active) {
             // Smooth scroll: ease the target, shift the rects that already
             // exist and repaint. A wheel gesture never rebuilds, measures or
             // arranges the tree.
@@ -3732,6 +4030,7 @@ int App::run(const WindowOptions& options, const Theme& theme,
             }
             state.m_scroll_last_time = glfwGetTime();
             const float dt = float(std::clamp(elapsed, 0.001, 0.05));
+            apply_autoscroll(state, dt);
             const bool still = layout::step_scroll(state.frame, dt);
             // Content glides under the pointer: keep hover and the scrollbar
             // reveal aligned with the rows that are actually there.
@@ -3820,10 +4119,12 @@ int App::run(const WindowOptions& options, const Theme& theme,
                 glfwPollEvents();
                 continue;
             }
-            // Event-driven: no frames while nothing changes. While an input is
-            // focused, wake at the next caret toggle instead of polling.
+            // Event-driven: no frames while nothing changes. While an input or
+            // focusable surface owns the keyboard, wake at the next caret
+            // toggle instead of polling.
             double timeout = 0.15;
-            if (!state.m_focused_edit.empty()) {
+            if (!state.m_focused_edit.empty() ||
+                state.m_focused_surface != kInvalidNode) {
                 const double phase =
                     std::fmod(glfwGetTime() - state.m_caret_blink_start, 1.0);
                 timeout = std::max(0.01, phase < 0.5 ? 0.5 - phase : 1.0 - phase);

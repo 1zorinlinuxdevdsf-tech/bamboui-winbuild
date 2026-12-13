@@ -92,50 +92,77 @@ Element bamboo_app_view(Ui& ui) {
         return lower_ascii(text).find(query) != std::string::npos;
     };
 
+    // The builder is stored, not the built tree: a card is only constructed
+    // when it survives the filter. A heavy card (the 800-block markdown
+    // document) no longer costs anything while hidden.
     struct DemoCard {
-        Element card;
+        Element (*build)(Ui&);
         const char* title;
         const char* keywords;
     };
     const DemoCard demos[] = {
-        {text_example::media_card(ui), "Media",
+        {text_example::media_card, "Media",
          "imagen image png jpeg webp gif galeria gallery"},
-        {text_example::inputs_card(ui), "Inputs",
+        {text_example::inputs_card, "Inputs",
          "input campo texto multiline multilinea"},
-        {text_example::slider_card(ui), "Sliders",
+        {text_example::slider_card, "Sliders",
          "slider rango volumen vertical horizontal"},
-        {text_example::panel_card(ui), "Panel",
+        {text_example::panel_card, "Panel",
          "container contenedor panel scroll tooltip"},
-        {text_example::buttons_card(ui), "Botones",
+        {text_example::buttons_card, "Botones",
          "boton button borde border hover tipografia"},
-        {text_example::split_card(ui), "Resize",
+        {text_example::split_card, "Resize",
          "resize split panel division capsula"},
-        {text_example::shapes_card(ui), "Shapes",
+        {text_example::shapes_card, "Shapes",
          "forma shapes raya linea diagonal triangulo poligono cuadrado circulo grosor"},
-        {text_example::checkbox_card(ui), "Checkbox",
+        {text_example::checkbox_card, "Checkbox",
          "check checkmark checkbox casilla marca tick svg radio"},
-        {text_example::switch_card(ui), "Switch",
+        {text_example::switch_card, "Switch",
          "switch toggle interruptor palanca track thumb circulo svg"},
-        {text_example::contextmenu_card(ui), "Menú contextual",
+        {text_example::contextmenu_card, "Menú contextual",
          "menu contextual contextmenu select desplegable opciones svg borde"},
-        {text_example::shadows_card(ui), "Sombras",
+        {text_example::shadows_card, "Sombras",
          "sombra shadow elevation profundidad contexto tooltip select boton input"},
-        {text_example::icons_card(ui), "Iconos",
+        {text_example::icons_card, "Iconos",
          "icon icono svg proicons tamano tinte color escala paquete"},
-        {text_example::lift_card(ui), "Levantamiento",
+        {text_example::lift_card, "Levantamiento",
          "animacion anim lift levantamiento hover click motion paint"},
-        {text_example::colorpicker_card(ui), "Color Picker",
+        {text_example::colorpicker_card, "Color Picker",
          "color picker colorpicker hsv rgb hex selector paleta saturacion brillo alpha opacidad"},
-        {text_example::overlay_card(ui), "Overlay",
+        {text_example::overlay_card, "Overlay",
          "overlay scrim modal dialogo popup capa index zindex fondo oscurecer"},
-        {text_example::dragdrop_card(ui), "Drag & Drop",
+        {text_example::dragdrop_card, "Drag & Drop",
          "drag drop arrastrar soltar dragdrop grupo destino origen handler mover"},
+        {text_example::liquid_glass_sliders_card, "Liquid glass sliders",
+         "liquid glass slider range brightness slide explore confirm deslizar cristal"},
+        {text_example::liquid_glass_card, "Liquid glass",
+         "liquid glass cristal vidrio refraccion refraction blur desenfoque tinte boton input"},
+        {text_example::markdown_card, "Markdown",
+         "markdown md gfm tabla table codigo code callout cita lista tarea math footnote documento"},
+        {text_example::markdown_stream_card, "Markdown streaming",
+         "markdown streaming stream vivo caret tokens respuesta ia append"},
+        {text_example::markdown_outline_card, "Markdown outline",
+         "markdown outline indice tabla de contenidos anclas anchor scroll heading"},
+        {text_example::markdown_editor_card, "Markdown editor",
+         "markdown editor editar edicion live preview fuente bloques esc"},
+        {text_example::vibrancy_card, "Vibrancy",
+         "vibrancy material materiales blur saturacion tinte mica acrilico vidrio esmerilado"},
+        {text_example::border_beam_card, "Border beam",
+         "border beam borde degradado gradient glow arc luz animado conico"},
+        {text_example::grain_card, "Grain",
+         "grain grano noise ruido dithering dither textura film efecto"},
+        {text_example::code_editor_card, "Code editor",
+         "code editor codigo espacios tabs whitespace dots puntos decorations seleccion"},
+        {text_example::terminal_card, "Terminal",
+         "terminal shell pty consola libvterm ansi scrollback cursor comando"},
+        {text_example::markdown_long_card, "Markdown documento largo",
+         "markdown large long documento largo virtualizacion virtualize scroll performance"},
     };
 
     int visible_cards = 0;
     for (const DemoCard& demo : demos) {
         if (!matches(demo.title) && !matches(demo.keywords)) continue;
-        fields.child(demo.card);
+        fields.child(demo.build(ui));
         ++visible_cards;
     }
 

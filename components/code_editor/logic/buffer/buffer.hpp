@@ -20,6 +20,10 @@ public:
     [[nodiscard]] uint32_t size() const { return pieces_.size(); }
     [[nodiscard]] bool empty() const { return pieces_.empty(); }
     [[nodiscard]] uint32_t revision() const { return revision_; }
+    // Monotonic count of edits. SyntaxEngine uses it to know whether exactly
+    // one edit happened since the last parse (safe incremental ts_tree_edit)
+    // or several were coalesced by a fast typist/paste (full reparse needed).
+    [[nodiscard]] uint32_t edit_serial() const { return edit_serial_; }
     [[nodiscard]] uint32_t dirty_start() const { return dirty_start_; }
     [[nodiscard]] uint32_t dirty_end() const { return dirty_end_; }
 
@@ -34,7 +38,11 @@ public:
     [[nodiscard]] uint32_t offset_of(uint32_t line, uint32_t column);
 
     // The most recent edit, in pre-edit coordinates (for ts_tree_edit).
+    // `last_edit_valid` is false after set_text(): the document was replaced
+    // wholesale, so an incremental client cannot apply last_edit() to its old
+    // tree and must parse from scratch.
     [[nodiscard]] const EditRecord& last_edit() const { return last_edit_; }
+    [[nodiscard]] bool last_edit_valid() const { return last_edit_valid_; }
 
     EditRecord insert(uint32_t pos, std::string_view inserted);
     EditRecord erase(uint32_t pos, uint32_t len);
@@ -47,10 +55,12 @@ private:
 
     PieceTable pieces_;
     EditRecord last_edit_;
+    bool last_edit_valid_ = false;
     LineIndex index_;
     std::string cache_;
     bool fresh_ = true;
     uint32_t revision_ = 0;
+    uint32_t edit_serial_ = 0;
     uint32_t dirty_start_ = 0;
     uint32_t dirty_end_ = 0;
 };

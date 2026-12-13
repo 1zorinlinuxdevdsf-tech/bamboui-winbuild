@@ -33,6 +33,18 @@ Element lift_card(Ui& ui);
 Element colorpicker_card(Ui& ui);
 Element overlay_card(Ui& ui);
 Element dragdrop_card(Ui& ui);
+Element liquid_glass_card(Ui& ui);
+Element liquid_glass_sliders_card(Ui& ui);
+Element markdown_card(Ui& ui);
+Element markdown_stream_card(Ui& ui);
+Element markdown_outline_card(Ui& ui);
+Element markdown_editor_card(Ui& ui);
+Element markdown_long_card(Ui& ui);
+Element code_editor_card(Ui& ui);
+Element terminal_card(Ui& ui);
+Element grain_card(Ui& ui);
+Element border_beam_card(Ui& ui);
+Element vibrancy_card(Ui& ui);
 
 // Full-window modal, built only while its state key is open. The view adds it
 // next to the root surface, never inside a card.

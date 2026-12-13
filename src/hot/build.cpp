@@ -7,12 +7,24 @@
 #include <string>
 #include <vector>
 
+#if !defined(_WIN32)
 #include <sys/wait.h>
+#endif
 
 namespace bamboo::hot {
 namespace {
 
 std::string shell_quote(const std::string& value) {
+#if defined(_WIN32)
+    std::string quoted = "\"";
+    for (const char c : value) {
+        if (c == '"') quoted += "\\\"";
+        else if (c == '\\') quoted += "\\\\";
+        else quoted += c;
+    }
+    quoted += "\"";
+    return quoted;
+#else
     std::string quoted = "'";
     for (const char c : value) {
         if (c == '\'') {
@@ -23,6 +35,7 @@ std::string shell_quote(const std::string& value) {
     }
     quoted += "'";
     return quoted;
+#endif
 }
 
 bool ends_with(const std::string& value, const char* suffix) {
@@ -140,7 +153,11 @@ BuildResult run_build(const std::string& build_dir, const std::string& target,
     }
     command += " 2>&1";
 
+#if defined(_WIN32)
+    std::FILE* pipe = ::_popen(command.c_str(), "r");
+#else
     std::FILE* pipe = ::popen(command.c_str(), "r");
+#endif
     if (!pipe) {
         result.log = "hot: cannot start the build";
         return result;
@@ -156,9 +173,15 @@ BuildResult run_build(const std::string& build_dir, const std::string& target,
         }
     }
 
+#if defined(_WIN32)
+    const int status = ::_pclose(pipe);
+    result.ok = status == 0;
+    result.exit_code = status;
+#else
     const int status = ::pclose(pipe);
     result.ok = status != -1 && WIFEXITED(status) && WEXITSTATUS(status) == 0;
     result.exit_code = (status != -1 && WIFEXITED(status)) ? WEXITSTATUS(status) : -1;
+#endif
     result.ms = std::chrono::duration<double, std::milli>(
                     std::chrono::steady_clock::now() - start)
                     .count();

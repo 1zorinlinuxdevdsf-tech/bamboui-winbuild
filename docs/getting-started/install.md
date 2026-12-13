@@ -77,6 +77,72 @@ Si tu app no usa CMake, enlaza la librería y añade `include/` (y el directorio
 
 - El árbol está probado en **Linux** (X11/Wayland). No documentamos como disponibles plataformas que el árbol no ejercita.
 
+## Windows (cross-compile desde Linux)
+
+BamboUI compila y enlaza `bamboo.dll` en Windows con el target **MSVC ABI**
+(clang en modo MSVC + `lld-link`), que es el mismo que consume una app
+hecha con Visual Studio. MinGW/GCC **no** sirve para esta vía: el Dawn
+prebuildeado de Windows es una librería estática MSVC y su ABI (mangling
++ SEH) no mezcla con GCC.
+
+Piezas necesarias en disco (fuera del árbol, bajo `.win-deps/`):
+
+- **Dawn de Windows**: mismo tag que el de Linux
+  (`BAMBOO_DAWN_TAG`, ver `cmake/Dependencies.cmake`), asset
+  `…-windows-latest-Release.tar.gz`, extraído en `third_party/dawn-win/`.
+  Trae `lib/webgpu_dawn.lib` (estático, runtime `/MD`).
+- **SDK de Windows + CRT**: splat de [xwin](https://github.com/Jake-Shadle/xwin)
+  (`xwin-sdk/`). Los headers se consumen vía un espejo case-insensitive
+  (`xwin-sdk-ci/`): el SDK usa mayúsculas canónicas (`Windows.h`) y hosts
+  Linux son case-sensitive, así que hace falta la variante en minúscula
+  enlazada para cada header.
+- **FreeType y zlib MSVC** en `.win-deps/deps-msvc/` (mismo ABI y runtime).
+- **ICU MSVC**: se compila con su `configure` apuntando al toolchain
+  MSVC (`--host=x86_64-windows-msvc --with-cross-build=<host-build>`),
+  con datos estáticos. Queda en `.win-deps/deps-msvc/`.
+- **LLVM ≥ 19** (los headers del STL actual exigen Clang 19+ para el modo
+  MSVC; se usó el tarball oficial 23.1.7 en `.win-deps/toolchain/`).
+
+Todo va alineado a **`/MD`** (`MultiThreadedDLL`), que es el runtime del
+prebuildeado de Dawn: mezclar `/MT` con `/MD` rompe el enlace con
+`/failifmismatch: RuntimeLibrary`.
+
+Comandos (desde la raíz del repo):
+
+```bash
+CL=$PWD/.win-deps/toolchain/LLVM-23.1.7-Linux-X64/bin
+export PATH=$CL:$PATH
+export PKG_CONFIG_LIBDIR=$PWD/.win-deps/deps-msvc/lib/pkgconfig:$HOME/vcpkg/installed/x64-mingw-static/lib/pkgconfig
+cmake -S . -B build-win-msvc \
+    -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/windows-msvc.cmake \
+    -DCMAKE_C_COMPILER=$CL/clang -DCMAKE_CXX_COMPILER=$CL/clang++ \
+    -DBAMBOO_DAWN_ROOT=$PWD/third_party/dawn-win -DBAMBOO_DAWN_MODE=local \
+    -DPKG_CONFIG_EXECUTABLE=/usr/bin/pkg-config
+cmake --build build-win-msvc -j4 --target bamboo bamboo_tests
+WINEPREFIX=/tmp/winepref wine build-win-msvc/bamboo_tests.exe
+```
+
+Notas de plataforma:
+
+- La DLL **exporta todo** vía `bamboo_exports_msvc.def` (generado desde
+  los símbolos `T` de los objetos). No hay anotaciones `dllexport` en el
+  código; cuando se publique una DLL de Windows hay que curar un `.def`
+  público en vez del automático.
+- `BAMBOO_HOT_REPL` queda OFF por defecto en el cross MSVC (sin clang
+  enlazado); el hot-reload funciona por la vía de build del sistema.
+- Los iconos de ventana del titlebar custom salen de la fuente del OS
+  (**Segoe MDL2 Assets**: minimizar E921, maximizar E922, restaurar
+  E923, cerrar E8BB), sin SVGs hardcodeados — igual que Electron/DWM.
+  En Linux ese mismo componente sigue usando los iconos del tema del
+  sistema (`find_system_icon`) y los SVGs solo como último fallback.
+- Runtime necesario al correr: `MSVCP140.dll`/`VCRUNTIME140.dll` +
+  familia (en un Windows sin redistributable hay que desplegarlas junto
+  al exe, como hace el paquete de scrakk).
+
+Verificado: `bamboo_tests.exe` pasa bajo Wine, y `scrakk-studio-n.exe`
+compilado contra esta DLL arranca en la VM Windows 11 IoT LTSC del host
+(en QEMU, `~/VMs/win11-iot`).
+
 ## Siguientes pasos
 
 - [Quick start](quickstart.md) — la primera ventana.

@@ -1,0 +1,53 @@
+#pragma once
+#include <bamboo/components/markdown/MarkdownDocument.hpp>
+
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// Shared by the block and inline phases of the parser. Not public API.
+namespace bamboo::markdown::detail {
+
+struct InlineContext {
+    const Options* options = nullptr;
+    const std::map<std::string, std::pair<std::string, std::string>, std::less<>>* references = nullptr;
+    const std::set<std::string, std::less<>>* footnote_labels = nullptr;
+    // Labels in first-reference order; the footnote number is index + 1.
+    std::vector<std::string>* footnote_order = nullptr;
+};
+
+std::vector<Inline> parse_inlines(std::string_view text, uint32_t base, const InlineContext& cx);
+
+// Lowercased, whitespace-collapsed link label (CommonMark label matching).
+std::string normalize_label(std::string_view label);
+// Decodes the entity at s[i] ('&'); on success appends it and advances i.
+bool decode_entity(std::string_view s, size_t& i, std::string& out);
+// Unescapes backslash escapes and entities (link destinations, titles).
+std::string unescape(std::string_view s);
+const char* emoji_for(std::string_view name);
+
+inline bool is_space(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v'; }
+inline bool is_ascii_punct(char c) {
+    return (c >= '!' && c <= '/') || (c >= ':' && c <= '@') || (c >= '[' && c <= '`') ||
+           (c >= '{' && c <= '~');
+}
+inline bool is_alnum(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+}
+inline char lower(char c) { return (c >= 'A' && c <= 'Z') ? char(c - 'A' + 'a') : c; }
+inline bool starts_with(std::string_view s, std::string_view p) { return s.substr(0, p.size()) == p; }
+inline bool starts_with_ci(std::string_view s, std::string_view p) {
+    if (s.size() < p.size()) return false;
+    for (size_t i = 0; i < p.size(); ++i) {
+        if (lower(s[i]) != lower(p[i])) return false;
+    }
+    return true;
+}
+inline std::string_view trim(std::string_view s) {
+    while (!s.empty() && is_space(s.front())) s.remove_prefix(1);
+    while (!s.empty() && is_space(s.back())) s.remove_suffix(1);
+    return s;
+}
+
+} // namespace bamboo::markdown::detail

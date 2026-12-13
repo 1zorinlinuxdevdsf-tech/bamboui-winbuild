@@ -26,10 +26,50 @@ if(NOT TARGET BambooVendored::harfbuzz)
 endif()
 pkg_check_modules(FREETYPE2 REQUIRED IMPORTED_TARGET freetype2)
 # Unicode segmentation (graphemes, line-break opportunities, bidi).
-pkg_check_modules(ICU REQUIRED IMPORTED_TARGET icu-uc icu-i18n)
+if(CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
+    # Cross MSVC build: ICU archives were built for the MSVC ABI out of
+    # tree. Import them explicitly (FindICU only probes .so/.lib names
+    # and ICUConfig.cmake does not exist for this install).
+    set(BAMBOO_ICU_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/.win-deps/deps-msvc-md/include")
+    foreach(_icu_comp uc i18n data)
+        set(_icu_lib "${CMAKE_CURRENT_SOURCE_DIR}/.win-deps/deps-msvc-md/lib/libicu${_icu_comp}.a")
+        if(NOT EXISTS "${_icu_lib}")
+            set(_icu_lib "${CMAKE_CURRENT_SOURCE_DIR}/.win-deps/icu-msvc-build/lib/libicu${_icu_comp}.a")
+        endif()
+        add_library(ICU::${_icu_comp} STATIC IMPORTED)
+        set_target_properties(ICU::${_icu_comp} PROPERTIES
+            IMPORTED_LOCATION "${_icu_lib}"
+            INTERFACE_INCLUDE_DIRECTORIES "${BAMBOO_ICU_INCLUDE_DIR}")
+    endforeach()
+    target_link_libraries(ICU::uc INTERFACE ICU::data)
+    # udata.o references icudt79_dat via the dllimport pointer; the
+    # archive only defines the plain symbol. Alias the import pointer
+    # onto it so the stubdata lookup resolves locally.
+    set_property(TARGET ICU::data APPEND PROPERTY INTERFACE_LINK_OPTIONS
+        "-Wl,/alternatename:$__imp_icudt79_dat=icudt79_dat")
+    # (same escaping workaround as in the top-level CMakeLists)
+    target_link_libraries(ICU::i18n INTERFACE ICU::uc)
+else()
+    pkg_check_modules(ICU REQUIRED IMPORTED_TARGET icu-uc icu-i18n)
+endif()
 # Optional raster formats beyond stb_image's built-in set.
 pkg_check_modules(WEBP QUIET IMPORTED_TARGET libwebp)
 pkg_check_modules(TIFF QUIET IMPORTED_TARGET libtiff-4)
+# MinGW pkg-config files drag GCC runtime libs (-lstdc++ -lpthread -lm)
+# that have no meaning for an MSVC-ABI link.
+if(CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
+    get_property(_imported DIRECTORY PROPERTY IMPORTED_TARGETS)
+    foreach(_pkg_target IN LISTS _imported)
+        if(_pkg_target MATCHES "^PkgConfig::")
+            get_target_property(_libs ${_pkg_target} INTERFACE_LINK_LIBRARIES)
+            if(_libs)
+                list(FILTER _libs EXCLUDE REGEX "stdc|gcc_s|pthread|^-lm|^m(\\.lib)?$")
+                set_property(TARGET ${_pkg_target} PROPERTY INTERFACE_LINK_LIBRARIES "${_libs}")
+            endif()
+        endif()
+    endforeach()
+endif()
+
 find_package(Threads REQUIRED)
 
 # ── Dawn (WebGPU) ───────────────────────────────────────────────────────────
@@ -77,13 +117,16 @@ else()
     message(STATUS "Dawn: ${BAMBOO_DAWN_ROOT}")
 endif()
 
-# The Dawn config carries MSVC consumer link flags (-ignore:4221 and
-# .lib names) that non-MSVC toolchains (MinGW) reject or cannot resolve.
-# Swap in the MinGW equivalents for the Windows system libraries Dawn
-# needs (the genex soup also guards Darwin/Unix libs behind platform
-# checks that do not survive a cross configure).
-if(NOT MSVC AND NOT CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC" AND WIN32 AND TARGET dawn::webgpu_dawn)
-    set_property(TARGET dawn::webgpu_dawn PROPERTY INTERFACE_LINK_OPTIONS "")
-    set_property(TARGET dawn::webgpu_dawn PROPERTY INTERFACE_LINK_LIBRARIES
-        "dawn::dawn_public_config;Threads::Threads;user32;advapi32;bcrypt;dbghelp;dxguid;d3d12;dxgi;ole32")
+# The Dawn config carries MSVC consumer link flags (-ignore:4221 and .lib
+# names). clang++ in MSVC mode forwards to lld-link, which resolves .lib
+# names but rejects the raw flag as a driver argument.
+if(WIN32 AND TARGET dawn::webgpu_dawn)
+    if(CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
+        set_property(TARGET dawn::webgpu_dawn PROPERTY INTERFACE_LINK_LIBRARIES
+            "dawn::dawn_public_config;Threads::Threads;user32.lib;advapi32.lib;bcrypt.lib;dbghelp.lib;dxguid.lib;d3d12.lib;dxgi.lib;ole32.lib")
+    elseif(NOT MSVC)
+        set_property(TARGET dawn::webgpu_dawn PROPERTY INTERFACE_LINK_OPTIONS "")
+        set_property(TARGET dawn::webgpu_dawn PROPERTY INTERFACE_LINK_LIBRARIES
+            "dawn::dawn_public_config;Threads::Threads;user32;advapi32;bcrypt;dbghelp;dxguid;d3d12;dxgi;ole32")
+    endif()
 endif()

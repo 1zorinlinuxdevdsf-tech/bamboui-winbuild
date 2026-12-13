@@ -1,0 +1,81 @@
+#pragma once
+#include <bamboo/ui/color.hpp>
+#include <bamboo/ui/theme.hpp>
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace bamboo::terminal {
+
+class Session;
+
+// One ANSI palette per terminal. The 16 indexed colours are the app's; the
+// default fg/bg/cursor and the selection tint come from the theme in
+// from_theme(), so a terminal always sits inside the host's look.
+struct Palette {
+    std::array<Color, 16> ansi{};
+    Color fg = colors::white;
+    Color bg = colors::black;
+    Color cursor = colors::white;
+    Color selection = colors::transparent;
+
+    static Palette from_theme(const Theme& theme);
+};
+
+enum class CursorStyle : uint8_t { Block, Bar, Underline };
+
+// One terminal view. The shell/session behind it is identified by `name`:
+// rebuilding the view (or hot reloading it) keeps the process and scrollback.
+struct Props {
+    std::string name = "terminal";
+    // Empty = $SHELL (or /bin/bash). `command` runs through `shell -c`.
+    std::string shell{};
+    std::string command{};
+    std::string cwd{};
+    std::vector<std::pair<std::string, std::string>> env{};
+
+    std::string font_family = "monospace";
+    float font_size = 13.0f;
+    float line_height = 1.3f;
+    float padding = 0.0f;
+    // 0 = derive the grid from the laid-out view (the usual choice).
+    int cols = 0;
+    int rows = 0;
+    int scrollback = 2000;
+    // The view overwrites this with ui.theme() unless the host supplied its
+    // own palette explicitly (palette_from_theme = false).
+    Palette palette{};
+    bool palette_from_theme = true;
+    CursorStyle cursor = CursorStyle::Block;
+    bool copy_on_select = false;
+    bool mouse = true;
+
+    // A host-owned process (build task, test run). When null the component
+    // spawns and owns a shell under `name`.
+    std::shared_ptr<Session> session{};
+
+    std::function<void(std::string_view)> on_title;
+    std::function<void()> on_bell;
+    std::function<void(int)> on_exit;
+};
+
+// One screen cell, already resolved against the palette. `extra` carries the
+// combining marks / variation selectors that travel with the base character.
+// `cont` marks the second column of a wide character: it has no glyph.
+struct Cell {
+    uint32_t ch = ' ';
+    uint32_t extra[5] = {};
+    uint8_t extra_count = 0;
+    Color fg = colors::white;
+    Color bg = colors::black;
+    uint16_t attrs = 0; // bit0 bold, 1 italic, 2 underline, 3 reverse, 4 strike
+    bool cont = false;
+};
+
+} // namespace bamboo::terminal

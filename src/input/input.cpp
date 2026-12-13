@@ -77,6 +77,7 @@ bool layer_contains_point(const Frame& frame, int layer, float x, float y) {
         const Node& n = frame.node(id);
         if (effective_layer(frame, id) != layer) continue;
         if (id == frame.root()) continue;
+        if (n.pointer_events_none) continue;
         if (n.rect.contains(x, y)) return true;
     }
     return false;
@@ -108,7 +109,8 @@ NodeId hit_test_recursive(const Frame& frame, NodeId id, float x, float y, int l
             return hit_test_recursive(frame, child, x, y, layer);
         });
     if (hit != kInvalidNode) return hit;
-    if (!contains || effective_layer(frame, id) != layer) return kInvalidNode;
+    if (!contains || node.pointer_events_none) return kInvalidNode;
+    if (effective_layer(frame, id) != layer) return kInvalidNode;
     return id;
 }
 
@@ -122,8 +124,10 @@ const LinkRegion* link_recursive(const Frame& frame, NodeId id, float x, float y
             [&](NodeId child) { return link_recursive(frame, child, x, y); })) {
         return hit;
     }
-    for (auto it = node.links.rbegin(); it != node.links.rend(); ++it) {
-        if (it->rect.contains(x, y)) return &*it;
+    if (!node.pointer_events_none) {
+        for (auto it = node.links.rbegin(); it != node.links.rend(); ++it) {
+            if (it->rect.contains(x, y)) return &*it;
+        }
     }
     return nullptr;
 }
@@ -144,7 +148,7 @@ NodeId clickable_recursive(const Frame& frame, NodeId id, float x, float y, int 
         hit != kInvalidNode) {
         return hit;
     }
-    if (!contains || !node.on_click) return kInvalidNode;
+    if (!contains || node.pointer_events_none || !node.on_click) return kInvalidNode;
     return effective_layer(frame, id) == layer ? id : kInvalidNode;
 }
 
@@ -165,7 +169,7 @@ NodeId right_clickable_recursive(const Frame& frame, NodeId id, float x, float y
         hit != kInvalidNode) {
         return hit;
     }
-    if (!contains || !node.on_right_click) return kInvalidNode;
+    if (!contains || node.pointer_events_none || !node.on_right_click) return kInvalidNode;
     return effective_layer(frame, id) == layer ? id : kInvalidNode;
 }
 
@@ -185,7 +189,10 @@ NodeId draggable_recursive(const Frame& frame, NodeId id, float x, float y, int 
         hit != kInvalidNode) {
         return hit;
     }
-    if (!contains || !(node.on_drag || node.on_drag_xy)) return kInvalidNode;
+    if (!contains || node.pointer_events_none ||
+        !(node.on_drag || node.on_drag_xy)) {
+        return kInvalidNode;
+    }
     return effective_layer(frame, id) == layer ? id : kInvalidNode;
 }
 
@@ -205,7 +212,7 @@ NodeId drag_source_recursive(const Frame& frame, NodeId id, float x, float y, in
         hit != kInvalidNode) {
         return hit;
     }
-    if (!contains || !node.drag_item) return kInvalidNode;
+    if (!contains || node.pointer_events_none || !node.drag_item) return kInvalidNode;
     return effective_layer(frame, id) == layer ? id : kInvalidNode;
 }
 
@@ -740,8 +747,16 @@ void dispatch_drag(Frame& frame, NodeId id, float x, float y) {
 bool dispatch_click(Frame& frame, float x, float y) {
     // Links are per-run, so they are resolved before node-level handlers.
     if (const LinkRegion* link = link_at(frame, x, y)) {
-        BAMBOO_INFO("Link: opening %s", link->href.c_str());
-        if (platform::open_url(link->href)) return true;
+        // Copy first: a handler may rebuild the frame and free the region.
+        const std::string href = link->href;
+        for (NodeId cur = link->node; cur != kInvalidNode && cur < frame.node_count();
+             cur = frame.node(cur).parent) {
+            if (!frame.node(cur).on_link) continue;
+            auto handler = frame.node(cur).on_link;
+            if (handler(href)) return true;
+        }
+        BAMBOO_INFO("Link: opening %s", href.c_str());
+        if (platform::open_url(href)) return true;
     }
 
     const NodeId id = clickable_at(frame, x, y);
@@ -766,6 +781,22 @@ bool dispatch_right_click(Frame& frame, float x, float y) {
         return true;
     }
     return false;
+}
+
+Cursor resolve_cursor(const Frame& frame, NodeId hit, Cursor automatic) {
+    if (hit == kInvalidNode || hit >= frame.node_count()) return automatic;
+    Cursor forced = Cursor::Auto;
+    CursorSet disabled{};
+    for (NodeId cur = hit; cur != kInvalidNode; cur = frame.node(cur).parent) {
+        const Node& n = frame.node(cur);
+        if (forced == Cursor::Auto && n.cursor != Cursor::Auto) forced = n.cursor;
+        disabled = disabled | n.cursor_disabled;
+    }
+    Cursor shape = forced != Cursor::Auto ? forced : automatic;
+    if (shape == Cursor::Auto) shape = Cursor::Arrow;
+    if (shape != Cursor::Hidden && disabled.has(shape)) shape = Cursor::Arrow;
+    if (shape == Cursor::Arrow && disabled.has(Cursor::Arrow)) shape = Cursor::Hidden;
+    return shape;
 }
 
 } // namespace bamboo::input

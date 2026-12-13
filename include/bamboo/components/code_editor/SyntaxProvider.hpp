@@ -25,6 +25,10 @@ struct LangConfig {
     std::string block_comment_end;               // "*/"
     std::vector<std::pair<std::string, std::string>> brackets; // (open, close)
     std::string indent_unit = "    ";            // one indent level, visual
+    // True for markup/host languages where typing '>' after `<name ...>`
+    // should insert the matching closing tag. Hosts decide per language, so
+    // C++/Rust generics never get HTML-style tag completion.
+    bool tag_pairs = false;
 };
 
 class SyntaxProvider {

@@ -163,6 +163,52 @@ public:
         st().effect.mask_bottom = bottom;
         return *this;
     }
+    // Liquid glass over what is painted behind (see components/effects). Keep
+    // the element's own background transparent so the glass shows; the mask
+    // set by blur_mask applies to it too.
+    Element& liquid_glass(const LiquidGlass& glass = {}) {
+        st().effect.kind = EffectKind::LiquidGlass;
+        st().effect.blur = glass.blur;
+        st().effect.glass = glass;
+        return *this;
+    }
+    // Chrome grain + dithering over this element's painted content: its own
+    // background, text and children. Post-content (later siblings are not
+    // affected), clipped to the node's rounded box. intensity 0..1, scale is
+    // the noise cell in logical px, dither 0..1 adds ordered dithering, speed
+    // animates the noise (cycles/s). See components/effects.
+    Element& grain(const Grain& params = {}) {
+        st().effect.kind = EffectKind::Grain;
+        st().effect.grain = params;
+        return *this;
+    }
+    Element& grain(float intensity, float scale = 1.0f, float dither = 0.0f,
+                   float speed = 0.0f) {
+        return grain(Grain{intensity, scale, dither, speed});
+    }
+
+    // Vibrancy/material: the backdrop is blurred and then graded (saturation,
+    // brightness, contrast) and tinted. Same backdrop semantics as blur():
+    // everything painted behind the element is filtered and blended back
+    // before its own content. Keep the element background transparent or
+    // translucent so the material shows.
+    Element& vibrancy(float sigma, const Vibrancy& params = {}) {
+        st().effect.kind = EffectKind::Vibrancy;
+        st().effect.blur = sigma;
+        st().effect.vibrancy = params;
+        return *this;
+    }
+
+    // Animated gradient border + glow along this element's outline. Like
+    // grain, it paints over the element's own content and respects its
+    // rounded corners and clip; unlike grain it does not capture anything,
+    // so it is cheap. Colors left transparent come from the theme.
+    Element& border_beam(const BorderBeam& params = {}) {
+        st().effect.kind = EffectKind::BorderBeam;
+        st().effect.border_beam = params;
+        return *this;
+    }
+
     // Paints this subtree on its own layer above the base tree. Higher numbers
     // sit on top; 0 keeps the normal tree order.
     Element& index(int v) { st().index = v; return *this; }
@@ -390,6 +436,10 @@ public:
     Element& font_family(std::string_view name) { st().font_family = std::string(name); return *this; }
     Element& letter_spacing(float v) { st().letter_spacing = v; return *this; }
     Element& leading(float v) { st().line_height = v; return *this; }
+    // Fixed character grid: every cluster occupies 1 or 2 columns of this
+    // width and glyphs snap to column * width. 0 = normal paragraph text.
+    // The terminal builds one row per text node with this set.
+    Element& cell_grid(float width) { st().cell_width = width; return *this; }
     // Discord's squircle: the rect SDF's corners take a power-norm of this
     // exponent instead of a circle (4 is Discord's). Needs rounded(half size).
     Element& superellipse(float power) { st().superellipse = power; return *this; }
@@ -404,6 +454,35 @@ public:
     // there never starts a selection or shows the I-beam.
     Element& text_selectable(bool value = true) {
         detail::frame().node(m_id).text_selectable = value;
+        return *this;
+    }
+
+    // Pointer cursor over this subtree. `cursor(shape)` forces one shape (the
+    // nearest ancestor that forces one wins); Cursor::Auto gives the choice
+    // back to the host. `disable_cursor` removes shapes the host would pick
+    // here: a disabled shape falls back to the arrow, and with the arrow
+    // disabled too the pointer is hidden. Disabled shapes add up down the
+    // tree; a forced shape is still subject to them.
+    Element& cursor(Cursor shape) {
+        detail::frame().node(m_id).cursor = shape;
+        return *this;
+    }
+    Element& disable_cursor(Cursor shape) {
+        detail::frame().node(m_id).cursor_disabled.add(shape);
+        return *this;
+    }
+    Element& disable_cursors(CursorSet shapes) {
+        Node& n = detail::frame().node(m_id);
+        n.cursor_disabled = n.cursor_disabled | shapes;
+        return *this;
+    }
+    Element& disable_all_cursors() { return disable_cursors(CursorSet::all()); }
+
+    // Pointer events opt-out: the node still lays out and paints, but hit
+    // testing skips it. Its children keep their own behaviour, so a container
+    // can be transparent to the pointer while its cards stay interactive.
+    Element& ignore_pointer(bool value = true) {
+        detail::frame().node(m_id).pointer_events_none = value;
         return *this;
     }
     // Texto en una sola linea: lo que no entra se corta con "..." en vez de
@@ -452,6 +531,26 @@ public:
 
     Element& on_click(std::function<void()> fn) {
         detail::frame().node(m_id).on_click = std::move(fn);
+        return *this;
+    }
+    // Intercepts clicks on inline links (TextRun::link) anywhere in this
+    // subtree. The nearest ancestor with a handler sees the href first;
+    // returning true handles it, false passes it up and finally to the
+    // system URL opener.
+    Element& on_link(std::function<bool(std::string_view href)> fn) {
+        detail::frame().node(m_id).on_link = std::move(fn);
+        return *this;
+    }
+    // Raw wheel handler for this subtree. Returning true consumes the event;
+    // false lets the nearest scroll container handle it. Receives dx, dy.
+    Element& on_wheel(std::function<bool(float, float)> fn) {
+        detail::frame().node(m_id).on_wheel = std::move(fn);
+        return *this;
+    }
+    // Final box after layout. Called once per laid-out frame; do not rebuild
+    // here, only store the size / request a repaint for the next frame.
+    Element& on_layout(std::function<void(Rect)> fn) {
+        detail::frame().node(m_id).on_layout = std::move(fn);
         return *this;
     }
 

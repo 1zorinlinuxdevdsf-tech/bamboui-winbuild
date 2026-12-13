@@ -54,7 +54,7 @@ Primitivas: `div()` (contenedor), `row()` (div en fila),
 `opacity(v)`, `clip()`, `rounded(v)` + rounded_full/sm/md/lg/xl()`
 `rounded_tl/tr/br/bl(v)`, `superellipse(power)`
 `border(width, color)`, `border_color(color)`
-`effect(Effect)`, `blur(sigma)`, `blur_mask(top, bottom)`
+`effect(Effect)`, `blur(sigma)`, `blur_mask(top, bottom)`, `liquid_glass(LiquidGlass)` (cristal con refracción) y `grain(Grain)` / `grain(intensity, scale, dither, speed)` (grano + dithering post-contenido) y `border_beam(BorderBeam)` (borde degradado animado con glow) y `vibrancy(sigma, Vibrancy)` (blur + saturación/brillo/contraste/tinte; ver [Effects](../components/effects.md))
 `anim_offset(x, y)`, `anim_scale(s)`, `translate_pct(x, y)`
 
 ## Sombras
@@ -69,7 +69,8 @@ Detalle en [Sombras](../guides/shadows.md).
 ## Texto (superficie genérica)
 
 `text_size(v)`, `text_color(color)`, `font_weight(w)`, `font_family(name)` (familia por nodo; el manifiesto de `text` no la expone, se fija tras crear)
-`letter_spacing(v)`, `leading(v)` (line-height), `text_align(v)`
+`letter_spacing(v)`, `leading(v)` (line-height), `text_align(v)`,
+`cell_grid(w)` (layout en columnas fijas de `w` px; terminal)
 `text_wrap(v)` (Wrap/NoWrap/Ellipsis/Balance), `line_clamp(n)`,
 `ellipsis()` (una línea + corte), `text_offset(x, y)`
 `text_selectable(bool)`, `text_runs(runs)`, `text_placeholder(bool)`
@@ -99,9 +100,29 @@ El componente `resize` es el camino recomendado para barras entre paneles.
 `on_hover_enter(fn)`, `on_hover_leave(fn)`, `hover_style(style)`
 `on_drag(fn(normalizado))`, `drag_vertical(bool)`, `on_drag_xy(fn(nx, ny))`
 `on_text_change(fn(texto))`, `on_enter(fn)`, `on_escape(fn)`
+`on_wheel(fn(dx, dy)) -> bool` (rueda cruda antes de los scroll containers;
+la usa el terminal para mouse reporting) y `on_layout(fn(Rect))` (caja final
+tras cada layout; el terminal deriva su grilla de ahí).
 Drag-and-drop de items: `drag_item(key, group)`, `drag_axis(axis)`,
 `drag_bounds(bool)`, `drop_target(accepts, on_drop)`, `on_drop(fn)`,
 `on_drag_start(fn)` — detalle en [Arrastrar y soltar](../guides/drag-and-drop.md).
+
+## Enlaces
+
+`on_link(std::function<bool(std::string_view href)>)` intercepta los clics en
+runs de enlace (`TextRun::link`) de todo el subárbol. Gana el ancestro más
+cercano; devolver `true` consume el clic y `false` lo deja pasar al ancestro
+siguiente y, al final, al abridor del sistema. `on_click` sigue siendo para el
+nodo; `on_link` es por rango de texto. Detalle en
+[Eventos](../guides/events.md#enlaces-en-texto).
+
+## Cursor
+
+`cursor(Cursor)` (fuerza una forma en el subárbol; `Cursor::Auto` = la del host),
+`disable_cursor(Cursor)`, `disable_cursors(CursorSet)` (p. ej. `{Cursor::IBeam, Cursor::Hand}`),
+`disable_all_cursors()` (oculta el puntero). Una forma prohibida cae a la flecha;
+con la flecha prohibida el puntero se oculta. Detalle en
+[Eventos e input](../guides/events.md#cursor-del-puntero).
 
 ## Scroll en el nodo
 

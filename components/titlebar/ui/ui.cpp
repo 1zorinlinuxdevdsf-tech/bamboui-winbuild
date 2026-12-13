@@ -30,7 +30,8 @@ std::string g_icon_theme;
 
 std::string detect_icon_theme() {
     if (!g_icon_theme.empty()) return g_icon_theme;
-    // Try gsettings (fast).
+    // Try gsettings (fast). Linux only: no gsettings elsewhere.
+#if defined(__linux__)
     FILE* p = popen("gsettings get org.gnome.desktop.interface icon-theme 2>/dev/null", "r");
     if (p) {
         char buf[256];
@@ -46,6 +47,7 @@ std::string detect_icon_theme() {
         }
         pclose(p);
     }
+#endif
     g_icon_theme = "Adwaita";
     return g_icon_theme;
 }
@@ -184,7 +186,33 @@ Element build(Ui& ui, const TitlebarProps& props) {
     constexpr const char* kCloseSvg =
         R"(<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor" stroke-width="1.2"/></svg>)";
 
+// Caption symbols copied 1:1 from Chromium's Windows11IconPainter
+    // (chrome/browser/ui/views/frame/windows_icon_painter.cc, the same
+    // painter Electron uses): 10px symbol rect, 1px stroke kept inside
+    // the rect (inset by half stroke), maximize/restore corners rounded
+    // at 1.5px, restore separation 2px with the Win11 clip. This is
+    // what makes them read as the OS glyphs instead of generic shapes.
+    constexpr const char* kWinMinSvg =
+        R"(<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10"><path d="M0 5h10" stroke="currentColor" fill="none"/></svg>)";
+    constexpr const char* kWinMaxSvg =
+        R"(<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10"><rect x="0.5" y="0.5" width="9" height="9" rx="1.5" fill="none" stroke="currentColor"/></svg>)";
+    constexpr const char* kWinRestoreSvg =
+        R"(<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10"><path d="M2.5 9.5h5a1.5 1.5 0 0 0 1.5-1.5V3" fill="none" stroke="currentColor"/><path d="M9 9V3.5A1.5 1.5 0 0 0 7.5 2H2.5" fill="none" stroke="currentColor"/><path d="M2 5.5V2h3.5" fill="none" stroke="currentColor"/></svg>)";
+    constexpr const char* kWinCloseSvg =
+        R"(<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor" fill="none"/></svg>)";
     auto make_icon = [&](const std::string& base, float sz) -> Element {
+#if defined(_WIN32)
+        const char* os_svg = nullptr;
+        if (base == "window-minimize") os_svg = kWinMinSvg;
+        else if (base == "window-maximize") os_svg = kWinMaxSvg;
+        else if (base == "window-restore") os_svg = kWinRestoreSvg;
+        else if (base == "window-close") os_svg = kWinCloseSvg;
+        if (os_svg) {
+            Element e = icon::set(os_svg).size(sz);
+            e.icon_tint(fg);
+            return e;
+        }
+#endif
         std::string path = find_system_icon(base);
         if (!path.empty()) {
             // Read and normalize the SVG: replace hardcoded fills/strokes with
@@ -228,14 +256,38 @@ Element build(Ui& ui, const TitlebarProps& props) {
 
     auto window_btn = [&](const std::string& base, std::function<void()> cb, bool danger = false) {
         Element btn = div().flex().items_center().justify_center().w(px(46.0f)).h(pct(100.0f));
+#if defined(_WIN32)
+        // Chromium/Electron caption glyphs are a 10px symbol (1px stroke)
+        // centred in the button; nanosvg scales the stroke with the symbol.
+        btn.child(make_icon(base, 10.0f));
+#else
         btn.child(make_icon(base, 16.0f));
+#endif
         Style hs = btn.style();
-        hs.bg = danger ? t.danger : bar_bg;
+        // Electron's WinCaptionButton paints the hover as the symbol colour
+        // at 10% alpha (pressed: 20%; BamboUI has no pressed style yet) and
+        // the close hover as solid #E81123.
+        if (danger) {
+#if defined(_WIN32)
+            hs.bg = rgb(0xE81123);
+#else
+            hs.bg = t.danger;
+#endif
+        } else {
+            hs.bg = with_alpha(fg, 26.0f / 255.0f);
+        }
         btn.hover_style(hs);
         if (cb) btn.on_click(std::move(cb));
         return btn;
     };
 
+    // Caption buttons are drawn by the app on every platform. The window
+    // is frameless (GLFW_DECORATED=false when native_titlebar is off), so
+    // Windows paints no caption of its own: reserving the rect and drawing
+    // nothing left an invisible, unclickable hole — the exact failure the
+    // WCO subclass also had in the VM. Electron's titleBarOverlay does the
+    // same thing done here: paint the glyphs with Chromium's painter
+    // geometry (make_icon) and take the clicks as client-area input.
     if (props.show_minimize) right.child(window_btn("window-minimize", [&ui]() { ui.window_minimize(); }));
     if (props.show_maximize) {
         const bool maximized = ui.window_is_maximized();

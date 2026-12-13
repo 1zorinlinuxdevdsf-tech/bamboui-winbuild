@@ -24,8 +24,9 @@ struct Instance {
     shadow2: vec4<f32>,       // dx, dy, intensity, opacity
     shadow_color: vec4<f32>,  // premultiplied
     clip: vec4<f32>,          // x, y, w, h; w/h <= 0 means no clip
-    shape: vec4<f32>,         // kind (0 rect, 1 line, 2 polygon, 3 ellipse),
-                              // half line width, angle (rad), polygon sides
+    shape: vec4<f32>,         // kind (0 rect, 1 line, 2 polygon, 3 ellipse,
+                              // 5 underline), half line width, angle (rad),
+                              // polygon sides / underline pattern
     grad_from: vec4<f32>,     // premultiplied gradient start
     grad_to: vec4<f32>,       // premultiplied gradient end
 };
@@ -211,8 +212,37 @@ fn sd_ellipse(p: vec2<f32>, half: vec2<f32>) -> f32 {
     return (length(q) - 1.0) * r;
 }
 
+// Diagnostic underlines: one analytic stroke driven by the box width, so a
+// span over a 100k-px line still costs a single SDF instance. `style` is the
+// public UnderlineStyle (0 wavy, 1 straight, 2 dotted, 3 double).
+fn sd_underline(style: f32, p: vec2<f32>, half: vec2<f32>, thickness: f32) -> f32 {
+    let t = max(thickness, 0.6);
+    // Double: two hairlines one pixel apart.
+    if (style > 2.5) {
+        let off = max(t * 1.2, 1.0);
+        return min(abs(p.y - off), abs(p.y + off)) - t * 0.5;
+    }
+    // Dotted: exact distance to the nearest dot centre along x.
+    if (style > 1.5) {
+        let period = max(t * 3.0, 3.0);
+        let dx = p.x - round(p.x / period) * period;
+        return length(vec2<f32>(dx, p.y)) - max(t * 0.9, 0.7);
+    }
+    // Straight: a single hairline through the box centre.
+    if (style > 0.5) {
+        return abs(p.y) - t * 0.5;
+    }
+    // Wavy: sine with a 4-px period at t = 1, amplitude sized to the box.
+    let amp = clamp(half.y - t * 0.6, 0.8, 2.2);
+    let wave = sin(p.x * 1.5707963 / max(t, 0.6)) * amp;
+    return abs(p.y - wave) - t * 0.5;
+}
+
 fn shape_distance(kind: f32, shapev: vec4<f32>, radius: vec4<f32>,
                   p: vec2<f32>, half: vec2<f32>) -> f32 {
+    if (kind > 4.5) {
+        return sd_underline(shapev.w, p, half, shapev.y);
+    }
     if (kind > 2.5) {
         return sd_ellipse(p, half);
     }

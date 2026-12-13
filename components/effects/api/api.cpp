@@ -12,4 +12,41 @@ Element& blur(Element& element, float sigma, float mask_top, float mask_bottom) 
     return element;
 }
 
+Element& liquid_glass(Element& element, const LiquidGlass& params, float mask_top,
+                      float mask_bottom) {
+    Effect effect;
+    effect.kind = EffectKind::LiquidGlass;
+    effect.blur = params.blur;
+    effect.mask_top = mask_top;
+    effect.mask_bottom = mask_bottom;
+    effect.glass = params;
+    element.effect(effect);
+    return element;
+}
+
+Element& grain(Element& element, const Grain& params) {
+    Effect effect;
+    effect.kind = EffectKind::Grain;
+    effect.grain = params;
+    element.effect(effect);
+    return element;
+}
+
+Element& border_beam(Element& element, const BorderBeam& params) {
+    Effect effect;
+    effect.kind = EffectKind::BorderBeam;
+    effect.border_beam = params;
+    element.effect(effect);
+    return element;
+}
+
+Element& vibrancy(Element& element, float sigma, const Vibrancy& params) {
+    Effect effect;
+    effect.kind = EffectKind::Vibrancy;
+    effect.blur = sigma;
+    effect.vibrancy = params;
+    element.effect(effect);
+    return element;
+}
+
 } // namespace bamboo::effects

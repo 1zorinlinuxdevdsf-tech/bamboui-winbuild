@@ -4,6 +4,7 @@
 #include "../selection/selection.hpp"
 #include "../syntax_client/syntax_engine.hpp"
 
+#include <bamboo/components/code_editor/CodeEditorTypes.hpp>
 #include <bamboo/ui/color.hpp>
 #include <bamboo/ui/text_run.hpp>
 #include <bamboo/ui/theme.hpp>
@@ -23,6 +24,8 @@ struct DecorationContext {
     const SyntaxEngine& syntax;
     const Theme& theme;
     const Selection& selection;
+    // Spaces/tabs marker mode for this paint (props + per-editor override).
+    WhitespaceMode whitespace = WhitespaceMode::Selection;
     float font_size = 14.0f;
     std::string font_family;
     // Width of a string in the editor font (viewport-supplied measure).
@@ -42,6 +45,25 @@ struct LineDecor {
         Color color{};
     };
     std::vector<VLine> vlines;
+    // Glyphs made of geometry, placed over the line's own advance: a dot per
+    // space, an arrow across a tab. Emitted by WhitespaceDecoration; the line
+    // painter only turns them into small rounded rects / triangles.
+    struct Marker {
+        float x = 0.0f;
+        float w = 0.0f;
+        Color color{};
+        bool tab = false;
+    };
+    std::vector<Marker> markers;
+    // Diagnostic/search underlines, in line-local pixels. Styles match the
+    // public UnderlineStyle: wavy (errors/warnings), dotted (hints), double.
+    struct Underline {
+        float x = 0.0f;
+        float w = 0.0f;
+        Color color{};
+        UnderlineStyle style = UnderlineStyle::Wavy;
+    };
+    std::vector<Underline> underlines;
     std::string gutter_suffix; // e.g. fold chevron after the line number
 };
 

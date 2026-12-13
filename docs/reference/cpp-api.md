@@ -33,11 +33,12 @@ necesitas su API tipada o su lógica, como hace el ejemplo con
 
 | Cabecera | Contenido |
 | --- | --- |
-| `app.hpp` | `WindowOptions`, la interfaz `Ui` (tema, registro, escala, tamaño, repaint, foco de editables y de superficies (`request_focus`/`surface_focused`/`focus_edit`), portapapeles completo (`can_*`/`get_clipboard_text`/`set_clipboard_text`), diálogo de fichero (`pick_file`), temporizadores, overlay de ventana, controles de ventana, estado, splits, scroll (`scroll_offset`/`scroll_offset_x`/`set_scroll_offset`) y anim) y `App::run` (dos sobrecargas). |
+| `app.hpp` | `WindowOptions`, la interfaz `Ui` (tema, registro, escala, tamaño, repaint, foco de editables y de superficies (`request_focus`/`surface_focused`/`focus_edit`), hooks globales de teclado (`add_global_key_handler`/`remove_global_key_handler`, `focused_surface_key`, `text_input_focused`, `caret_visible`), portapapeles completo (`can_*`/`get_clipboard_text`/`set_clipboard_text`), diálogo de fichero (`pick_file`), temporizadores, overlay de ventana, controles de ventana, estado, splits, scroll (`scroll_offset`/`scroll_offset_x`/`set_scroll_offset`) y anim) y `App::run` (dos sobrecargas). |
 | `embedded.hpp` | `Embedded`: modos attach/overlay/offscreen, tick/render y reenvío de input del host. |
 | `embedded_c.h` | (en la raíz de bamboo) ABI C: handles opacos y helpers de construcción de vistas sin C++. |
-| `frame.hpp` | `Frame` y `Node`: la arena por frame, rects, selección de texto, regiones de enlace y callbacks por nodo. Lo consumes vía `Element`, rara vez directo. |
+| `frame.hpp` | `Frame` y `Node`: la arena por frame, rects, selección de texto, regiones de enlace y callbacks por nodo. `Frame::pointer()` da la posición del puntero que vio el host, para efectos de paint que la usan (luz de cursor del cristal). Lo consumes vía `Element`, rara vez directo. |
 | `events.hpp` | `PointerEvent` / `KeyEvent` para hosts que conducen su propio input. |
+| `keyboard.hpp` | `KeyMod`, `KeyAction`, `GlobalKeyEvent`, `KeyResult`, `GlobalKeyHandler`: el contrato del hook de teclado global que se registra en `Ui`. |
 | `state.hpp` | `State`: el almacén del host (float/int/bool/string por clave, con hook de cambio). |
 | `dragdrop.hpp` | `DropEvent`, `DragSession` y las consultas dragdrop:: de solo lectura del gesto en curso. |
 | `shortcuts.hpp` | `Shortcut` (SelectAll/Copy/Cut/Paste) y la política global en `shortcuts::`. |
@@ -51,6 +52,7 @@ necesitas su API tipada o su lógica, como hace el ejemplo con
 | Cabecera | Contenido |
 | --- | --- |
 | `element.hpp` | `Element` fluido y las primitivas `div/row/col/text/spacer`. La referencia de mutadores está en [Element](element-api.md). |
+| `cursor.hpp` | `Cursor` (formas del puntero, `Auto` y `Hidden`) y `CursorSet` (conjunto de formas para prohibir). Se usan con `Element::cursor` y `Element::disable_cursor(s)`. |
 | `style.hpp` | `Style` (el bloque POD por nodo) y los enums de layout/pintura: FlexDirection, Align, Justify, Display, GridTemplate y tracks, TextWrap, Gradient, Effect. |
 | `theme.hpp` | `Theme` con los presets dark/light y el acceso global current()/set(). |
 | `color.hpp` | `Color`, rgb/rgba/oklch/with_alpha/mix y colors::transparent/white/black. |
@@ -58,7 +60,7 @@ necesitas su API tipada o su lógica, como hace el ejemplo con
 | `units.hpp` | `Length` (px/pct/auto), `Edges`, `Radius4` y kAuto. |
 | `shadow.hpp` | `ShadowLayer/Stack`, constantes de cota y geometría de sombra compartida con el renderer. |
 | `scroll.hpp` | `ScrollOptions` y los enums de barra/eje/reveal, más el default global de reveal. |
-| `text_run.hpp` | `TextRun`: un tramo de texto con estilo (peso, cursiva, código, enlace, chip). |
+| `text_run.hpp` | `TextRun`: un tramo de texto con estilo (peso, cursiva, código, enlace, chip) y `background` rectangular para celdas/resaltados. |
 
 ## Sistema de componentes — `include/bamboo/component/`
 
@@ -81,6 +83,7 @@ no siempre coinciden con el id — tres casos a tatuarse:
 | switch | `bamboo::toggle` | switch es palabra clave en C++ |
 | input | `bamboo::field` | Nombre histórico del campo de texto |
 | contextmenu | `bamboo::menu` | El panel y sus filas viven en menu:: |
+| markdown | `bamboo::markdown` | `MarkdownApi.hpp` (view/outline/parse/Stream), `MarkdownTypes.hpp` (ViewProps, Parts, eventos) y `MarkdownDocument.hpp` (modelo). Ver [su página](../components/markdown.md). |
 
 `code_editor` es el caso especial: además de Types y CodeSyntax trae
 `CodeEditorApi.hpp` (build tipado `code_editor::build(ui, props)`, buffer,
@@ -91,14 +94,19 @@ sobrecarga por familia+peso) y carga de fuentes (`set_default_font`,
 `load_font_file`, `scan_system_fonts`, `set_default_family`,
 `load_google_fonts`).
 
-El índice completo, id a id, está en
+`TextRun` incorpora `font_family` desde la llegada de markdown: cualquier run
+puede pedir la familia monoespaciada (código inline, kbd) sin cambiar la del
+nodo. También incorpora `background` + `background_radius`: un fondo
+rectangular por run (radio 0 = cuadrado) que usan las celdas de terminal y
+cualquier resaltado rectangular; el `chip` existente sigue siendo el fondo
+redondeado de menciones. El índice completo, id a id, está en
 [Índice de componentes](../components/README.md).
 
 ## Animación — `include/bamboo/anim/`
 
 | Cabecera | Contenido |
 | --- | --- |
-| `anim.hpp` | `Anim` (step/play/hold/motion/mix, poll_assets, active) y `AnimStep`: lo que un componente consume durante el build. |
+| `anim.hpp` | `Anim` (step/play/hold/motion/mix/snap, poll_assets, active) y `AnimStep`: lo que un componente consume durante el build. |
 | `AnimClip.hpp` | `anim::Clip/Channel` y parse_clip: la forma en runtime de un clip JSON. |
 | `Lift.hpp` | `lift(ui, element, opciones)`, LiftTrigger y LiftHandle. |
 

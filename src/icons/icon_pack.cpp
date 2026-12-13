@@ -2,6 +2,12 @@
 
 #include <bamboo/core/log.hpp>
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
@@ -53,7 +59,17 @@ std::string read_asset(std::string_view path) {
     const fs::path candidate(path);
     if (candidate.is_absolute()) return source;
 
-#if defined(__unix__) || defined(__APPLE__)
+#if defined(_WIN32)
+    char exe_buf[MAX_PATH];
+    const DWORD exe_len = GetModuleFileNameA(nullptr, exe_buf, MAX_PATH);
+    if (exe_len == 0) return source;
+    fs::path dir = fs::path(std::string(exe_buf, exe_len)).parent_path();
+    for (int up = 0; up < 4 && !dir.empty(); ++up) {
+        source = read_file(dir / candidate);
+        if (!source.empty()) return source;
+        dir = dir.parent_path();
+    }
+#elif defined(__unix__) || defined(__APPLE__)
     std::error_code ec;
     const fs::path self = fs::read_symlink("/proc/self/exe", ec);
     if (ec) return source;

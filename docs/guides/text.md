@@ -39,13 +39,13 @@ Props del manifiesto (la tabla completa y exacta está en la página del compone
 Con `markdown: true` (default), `value` se parsea con `txt::markdown::parse` (`include/bamboo/components/text/TextMarkdown.hpp`). Lo soportado, tal cual lo declara la cabecera:
 
 - strong con dobles asteriscos, emphasis con asterisco simple y ambos con triple
-- tachado y código: ~~así~~ y `codigo`
+- tachado y código: ~~así~~ y `codigo` (el código usa la familia `monospace` vía `TextRun::font_family`)
 - enlaces con destino entre paréntesis, imágenes con signo de exclamación, enlaces de referencia, autolinks entre llaves angulares y URLs desnudas
 - escapes con barra invertida, entidades HTML y saltos duros
 
 Los tramos de enlace son clicables y abren su href por la vía del sistema. Con `markdown: false` el string se pinta literal, útil para rutas, código o texto de usuario que no debe interpretarse.
 
-Es markdown inline a propósito: un nodo de texto es un párrafo. Los bloques (títulos, listas, fences) son nodos separados, como hace el ejemplo al componer subtítulos con saltos de línea explícitos.
+Es markdown inline a propósito: un nodo de texto es un párrafo. Los bloques (títulos, listas, tablas, fences, callouts, footnotes) viven en el componente [`markdown`](../components/markdown.md), que construye un nodo por bloque y añade selección, anclas, outline y streaming. También puedes seguir componiendo subtítulos con saltos de línea explícitos, como hace el ejemplo.
 
 ## Wrap, ellipsis y line_clamp
 
@@ -91,6 +91,19 @@ familia y peso concretos existe además la sobrecarga de `measure` con
 ## Runs de texto a mano
 
 Cuando el texto lo produce tu código (un resaltador, un diff, un editor), no necesitas markdown: construye runs (`include/bamboo/ui/text_run.hpp`) y pásalos con `text_runs()`. Cada run lleva peso, cursiva, subrayado, tachado, código, enlace (con href) o imagen, y opcionalmente un chip con fondo redondeado (menciones, píldoras de canal). El editor de código hace justo esto: su proveedor de sintaxis devuelve runs (ver la página de `code_editor`).
+
+## Modo celdas (terminal)
+
+`cell_grid(w)` (o `Style::cell_width`) cambia el layout de párrafo por uno
+de **columnas fijas**: cada cluster de grafemas cae en `columna * w`, los
+caracteres anchos (CJK, emoji) ocupan dos columnas y su celda de continuación
+no aporta glifo, y se apagan las ligaduras/kerning. Sigue siendo el mismo
+`txt::Layout` y el mismo glyph atlas: no hay un renderer de terminal aparte.
+La usan el componente `terminal` y cualquier superficie de grilla.
+
+Para fondos rectangulares por run (celdas, resaltados, diffs) está
+`TextRun::background` + `background_radius`; el `chip` sigue siendo el
+fondo redondeado de menciones.
 
 ## Selección
 
