@@ -66,7 +66,7 @@ build_linux() {
     echo "== BamboUI / Linux ($dir)"
     cmake -S "$ROOT" -B "$dir" -DCMAKE_BUILD_TYPE=Release \
         ${BAMBOO_CMAKE_ARGS:+$BAMBOO_CMAKE_ARGS}
-    local targets=(bamboo)
+    local targets=(bamboo bamboo_treesitter)
     if ((RUN_TESTS)); then
         targets+=(bamboo_tests bamboo_code_editor_tests bamboo_terminal_tests)
     fi
@@ -77,7 +77,7 @@ build_linux() {
         "$dir/bamboo_code_editor_tests"
         "$dir/bamboo_terminal_tests"
     fi
-    echo "artifact: $dir/libbamboo.so"
+    echo "artifacts: $dir/libbamboo.so, $dir/libbamboo_treesitter.a"
 }
 
 build_windows() {
@@ -103,7 +103,7 @@ build_windows() {
         -DBAMBOO_DAWN_MODE=local \
         -DPKG_CONFIG_EXECUTABLE=/usr/bin/pkg-config \
         ${BAMBOO_CMAKE_ARGS:+$BAMBOO_CMAKE_ARGS}
-    local targets=(bamboo)
+    local targets=(bamboo bamboo_treesitter)
     if ((RUN_TESTS)); then targets+=(bamboo_tests); fi
     cmake --build "$dir" -j "$JOBS" --target "${targets[@]}"
     if ((RUN_TESTS)); then
