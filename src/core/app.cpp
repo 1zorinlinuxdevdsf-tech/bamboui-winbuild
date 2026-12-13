@@ -3636,6 +3636,7 @@ int App::run(const WindowOptions& options, const Theme& theme,
                         // current pointer before giving up on WM-owned
                         // dragging: only the WM gives snapping, tiling and
                         // movement past the screen edges.
+#if defined(__linux__)
                         if (state.m_drag_wm_retries < 2) {
                             ++state.m_drag_wm_retries;
                             state.m_drag_wm_active = state.send_wm_moveresize(
@@ -3657,6 +3658,7 @@ int App::run(const WindowOptions& options, const Theme& theme,
                         } else if (std::getenv("BAMBOO_DRAG_TRACE")) {
                             std::fprintf(stderr, "[drag] wm moveresize ignored -> manual fallback\n");
                         }
+#endif
                     }
                 }
                 if (!wm_handling) {
