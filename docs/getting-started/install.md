@@ -29,6 +29,18 @@ Opcionales, detectados en silencio si existen (ver `cmake/Dependencies.cmake`):
 
 ## Compilar
 
+El driver del repo elige la plataforma y evita repetir los flags de CMake:
+
+```bash
+./build.sh --linux          # libbamboo.so nativo      -> build/
+./build.sh --windows        # bamboo.dll cross-MSVC    -> build-win-msvc/
+./build.sh --both           # las dos
+./build.sh --linux --test   # compila y corre las suites headless
+./build.sh --windows --test # compila y corre bamboo_tests.exe en Wine
+```
+
+El modo manual sigue disponible:
+
 ```bash
 cmake -S . -B build -G Ninja
 cmake --build build -j8
@@ -46,6 +58,20 @@ Con esto quedan en `build/`, entre otros:
 | `libbamboo.so` | La librería. |
 
 Cada ejemplo copia `assets/` junto a su ejecutable en un paso `POST_BUILD`, porque las imágenes de ejemplo se referencian por ruta relativa. Tu app puede no necesitar assets en disco: la fuente y el atlas van embebidos en la librería.
+
+### Windows desde Linux
+
+`--windows` usa el toolchain MSVC cross (`clang --target=x86_64-windows-msvc`
++ xwin SDK). Requiere:
+
+- `.win-deps/toolchain/LLVM-23.1.7-Linux-X64/bin/clang` y `clang++`, más el
+  SDK xwin en `.win-deps/` (dependencias de máquina, no versionadas).
+- Dawn estático para Windows en `third_party/dawn-win/`.
+- FreeType/zlib/ICU MSVC en `.win-deps/deps-msvc/`.
+
+Los artefactos quedan en `build-win-msvc/bamboo.dll`, `bamboo.lib` y
+`bamboo_treesitter.lib`. El script falla con un mensaje explícito si falta el
+toolchain o Dawn para Windows.
 
 ## Dawn: de dónde sale WebGPU
 

@@ -49,6 +49,19 @@ per frame, no MSAA (analytic AA only), no retained diffing yet.
 Requirements: CMake ≥ 3.22, Ninja, a C++20 compiler, GLFW 3, HarfBuzz,
 FreeType, and Dawn (downloaded automatically on first configure).
 
+The repository ships a platform driver so the same tree builds either host:
+
+```bash
+./build.sh --linux        # libbamboo.so  -> build/
+./build.sh --windows      # bamboo.dll    -> build-win-msvc/
+./build.sh --both --test  # both + headless test suites
+```
+
+`--windows` cross-compiles from Linux with clang in MSVC mode and needs the
+toolchain in `.win-deps/` plus `third_party/dawn-win/` (instructions in
+[docs/getting-started/install.md](docs/getting-started/install.md)). Manual
+CMake invocations still work:
+
 ```bash
 cmake -S . -B build -G Ninja
 cmake --build build
