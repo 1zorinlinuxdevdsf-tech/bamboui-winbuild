@@ -173,47 +173,61 @@ NodeId right_clickable_recursive(const Frame& frame, NodeId id, float x, float y
     return effective_layer(frame, id) == layer ? id : kInvalidNode;
 }
 
-NodeId draggable_recursive(const Frame& frame, NodeId id, float x, float y, int layer) {
+struct DragHit {
+    NodeId id = kInvalidNode;
+    // A node marked ignore_drag sits under the pointer: stop looking for a
+    // drag source entirely, including on ancestors.
+    bool blocked = false;
+    bool operator==(const DragHit& other) const {
+        return id == other.id && blocked == other.blocked;
+    }
+};
+
+DragHit draggable_recursive(const Frame& frame, NodeId id, float x, float y, int layer) {
     bounds_index().ensure(frame);
     const Node& node = frame.node(id);
-    if (node.inspector_chrome) return kInvalidNode;
+    if (node.inspector_chrome) return {};
     const bool contains = id == frame.root() || node.rect.contains(x, y);
-
-    if (const NodeId hit = find_first<NodeId>(
-            frame, node, kInvalidNode,
-            [&](NodeId child) {
-                if (!reachable(frame, child, contains)) return kInvalidNode;
-                if (!bounds_index().contains(child, x, y)) return kInvalidNode;
-                return draggable_recursive(frame, child, x, y, layer);
-            });
-        hit != kInvalidNode) {
-        return hit;
+    if (contains && node.ignore_drag && !node.pointer_events_none &&
+        effective_layer(frame, id) == layer) {
+        return {kInvalidNode, true};
     }
+
+    const DragHit hit = find_first<DragHit>(
+        frame, node, DragHit{},
+        [&](NodeId child) {
+            if (!reachable(frame, child, contains)) return DragHit{};
+            if (!bounds_index().contains(child, x, y)) return DragHit{};
+            return draggable_recursive(frame, child, x, y, layer);
+        });
+    if (hit.blocked || hit.id != kInvalidNode) return hit;
     if (!contains || node.pointer_events_none ||
         !(node.on_drag || node.on_drag_xy)) {
-        return kInvalidNode;
+        return {};
     }
-    return effective_layer(frame, id) == layer ? id : kInvalidNode;
+    return {effective_layer(frame, id) == layer ? id : kInvalidNode, false};
 }
 
-NodeId drag_source_recursive(const Frame& frame, NodeId id, float x, float y, int layer) {
+DragHit drag_source_recursive(const Frame& frame, NodeId id, float x, float y, int layer) {
     bounds_index().ensure(frame);
     const Node& node = frame.node(id);
-    if (node.inspector_chrome) return kInvalidNode;
+    if (node.inspector_chrome) return {};
     const bool contains = id == frame.root() || node.rect.contains(x, y);
-
-    if (const NodeId hit = find_first<NodeId>(
-            frame, node, kInvalidNode,
-            [&](NodeId child) {
-                if (!reachable(frame, child, contains)) return kInvalidNode;
-                if (!bounds_index().contains(child, x, y)) return kInvalidNode;
-                return drag_source_recursive(frame, child, x, y, layer);
-            });
-        hit != kInvalidNode) {
-        return hit;
+    if (contains && node.ignore_drag && !node.pointer_events_none &&
+        effective_layer(frame, id) == layer) {
+        return {kInvalidNode, true};
     }
-    if (!contains || node.pointer_events_none || !node.drag_item) return kInvalidNode;
-    return effective_layer(frame, id) == layer ? id : kInvalidNode;
+
+    const DragHit hit = find_first<DragHit>(
+        frame, node, DragHit{},
+        [&](NodeId child) {
+            if (!reachable(frame, child, contains)) return DragHit{};
+            if (!bounds_index().contains(child, x, y)) return DragHit{};
+            return drag_source_recursive(frame, child, x, y, layer);
+        });
+    if (hit.blocked || hit.id != kInvalidNode) return hit;
+    if (!contains || node.pointer_events_none || !node.drag_item) return {};
+    return {effective_layer(frame, id) == layer ? id : kInvalidNode, false};
 }
 
 NodeId drop_target_recursive(const Frame& frame, NodeId id, float x, float y, int layer,
@@ -533,10 +547,9 @@ NodeId text_at(const Frame& frame, float x, float y) {
 NodeId draggable_at(const Frame& frame, float x, float y) {
     if (frame.root() == kInvalidNode) return kInvalidNode;
     for (const int layer : layers_desc(frame)) {
-        if (const NodeId hit = draggable_recursive(frame, frame.root(), x, y, layer);
-            hit != kInvalidNode) {
-            return hit;
-        }
+        const DragHit hit = draggable_recursive(frame, frame.root(), x, y, layer);
+        if (hit.blocked) return kInvalidNode;
+        if (hit.id != kInvalidNode) return hit.id;
         if (layer != 0 && layer_contains_point(frame, layer, x, y)) {
             return kInvalidNode;
         }
@@ -547,10 +560,9 @@ NodeId draggable_at(const Frame& frame, float x, float y) {
 NodeId drag_source_at(const Frame& frame, float x, float y) {
     if (frame.root() == kInvalidNode) return kInvalidNode;
     for (const int layer : layers_desc(frame)) {
-        if (const NodeId hit = drag_source_recursive(frame, frame.root(), x, y, layer);
-            hit != kInvalidNode) {
-            return hit;
-        }
+        const DragHit hit = drag_source_recursive(frame, frame.root(), x, y, layer);
+        if (hit.blocked) return kInvalidNode;
+        if (hit.id != kInvalidNode) return hit.id;
         if (layer != 0 && layer_contains_point(frame, layer, x, y)) {
             return kInvalidNode;
         }

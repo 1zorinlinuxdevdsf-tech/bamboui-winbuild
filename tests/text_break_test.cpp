@@ -1318,6 +1318,37 @@ int main() {
     }
     bamboo::detail::set_frame(nullptr);
 
+    // A control inside a draggable surface opts out of the ancestor drag: the
+    // titlebar uses this so its buttons/selectors keep their own gestures.
+    bamboo::Frame drag_frame;
+    drag_frame.begin(200.0f, 60.0f, 8);
+    bamboo::detail::set_frame(&drag_frame);
+    bamboo::Element strip = bamboo::div().flex().items_center()
+                                .w(bamboo::px(200.0f)).h(bamboo::px(40.0f));
+    strip.drag_item("window");
+    bamboo::Element drag_control = bamboo::div().w(bamboo::px(40.0f)).h(bamboo::px(30.0f));
+    drag_control.ignore_drag();
+    bamboo::Element drag_child = bamboo::div().w(bamboo::px(20.0f)).h(bamboo::px(20.0f));
+    drag_control.child(drag_child);
+    strip.child(drag_control);
+    bamboo::Element drag_empty = bamboo::div().grow(1.0f).h(bamboo::px(30.0f));
+    strip.child(drag_empty);
+    drag_frame.append(drag_frame.root(), strip.id());
+    bamboo::layout::compute(drag_frame, drag_frame.root(), 200.0f, 60.0f, 1.0f);
+    const bamboo::Rect control_rect = drag_control.rect();
+    const bamboo::Rect child_rect = drag_child.rect();
+    const bamboo::Rect empty_rect = drag_empty.rect();
+    check(bamboo::input::drag_source_at(drag_frame, control_rect.x + 5.0f,
+                                        control_rect.y + 5.0f) == bamboo::kInvalidNode,
+          "ignore_drag excludes the control itself from the ancestor drag");
+    check(bamboo::input::drag_source_at(drag_frame, child_rect.x + 2.0f,
+                                        child_rect.y + 2.0f) == bamboo::kInvalidNode,
+          "ignore_drag excludes the whole subtree from the ancestor drag");
+    check(bamboo::input::drag_source_at(drag_frame, empty_rect.x + 5.0f,
+                                        empty_rect.y + 5.0f) == strip.id(),
+          "empty draggable space still starts the drag");
+    bamboo::detail::set_frame(nullptr);
+
     const bamboo::scroll::ScrollProps custom_scroll = bamboo::scroll::from_props(
         bamboo::Props{}
             .set("scroll", false)

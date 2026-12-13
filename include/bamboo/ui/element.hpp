@@ -485,6 +485,14 @@ public:
         detail::frame().node(m_id).pointer_events_none = value;
         return *this;
     }
+    // Drag-source opt-out for this node and its subtree. A press that lands
+    // here never starts an ancestor's drag_item/drag surface, which is how a
+    // button or selector placed inside the draggable titlebar keeps its own
+    // click and text/pointer gestures.
+    Element& ignore_drag(bool value = true) {
+        detail::frame().node(m_id).ignore_drag = value;
+        return *this;
+    }
     // Texto en una sola linea: lo que no entra se corta con "..." en vez de
     // bajar a la linea siguiente. Es el modo que quieren las filas, los titulos
     // y cualquier texto que no puede cambiar de alto.

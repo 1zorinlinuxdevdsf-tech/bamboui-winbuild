@@ -156,6 +156,11 @@ struct Node {
     // The nearest ancestor with this flag is the box a one-axis drag is
     // clamped to, so the pill never leaves its strip lane.
     bool drag_bounds = false;
+    // Pointer hit testing ignores this node and its subtree when looking for
+    // a drag source/draggable surface: controls inside a draggable surface
+    // (titlebar buttons, selectors) keep working instead of starting the
+    // ancestor's drag. Normal clicks/hover are untouched.
+    bool ignore_drag = false;
     // The node accepts items dropped on it. `drop_accept` is "*" for anything
     // or a comma separated list of item keys and group names; `key` names the
     // target inside DropEvent::target.

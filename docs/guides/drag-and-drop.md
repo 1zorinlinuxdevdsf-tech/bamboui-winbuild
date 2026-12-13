@@ -23,6 +23,18 @@ lane.drop_target("*", [](const DropEvent& e) { });
 lane.drop_target("lote,diseno", handler);
 ```
 
+Los controles que viven dentro de una superficie arrastrable (el botón de
+menú o el selector de proyecto de la titlebar, por ejemplo) se excluyen del
+hit test de drag con `ignore_drag()`. El nodo y su subárbol siguen recibiendo
+clics, hover y foco con normalidad; simplemente no inician el arrastre del
+ancestro:
+
+```cpp
+Element menu = button("menu");
+menu.ignore_drag();          // el press no se convierte en window drag
+menu.child(icon("menu"));    // el icono tampoco, hereda la exclusión
+```
+
 El componente `dragdrop` pone el mismo comportamiento (más una caja transparente) con props: `mode` (drag, drop o both), `key`, `group` y `accepts`. Sobre un nodo que ya existe, la API tipada es la vía limpia, como hace la card de lanes del ejemplo:
 
 ```cpp

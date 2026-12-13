@@ -106,6 +106,10 @@ tras cada layout; el terminal deriva su grilla de ahí).
 Drag-and-drop de items: `drag_item(key, group)`, `drag_axis(axis)`,
 `drag_bounds(bool)`, `drop_target(accepts, on_drop)`, `on_drop(fn)`,
 `on_drag_start(fn)` — detalle en [Arrastrar y soltar](../guides/drag-and-drop.md).
+`ignore_drag(bool)` saca a un nodo (y todo su subárbol) del hit test que busca
+un drag source: un botón o selector dentro de una superficie arrastrable
+(titlebar, cabecera de panel) conserva su clic y no inicia el arrastre del
+ancestro.
 
 ## Enlaces
 
