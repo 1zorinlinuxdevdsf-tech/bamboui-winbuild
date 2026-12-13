@@ -308,7 +308,10 @@ if(CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
     # No BAMBOO_API annotations exist: export the whole surface (the
     # .so does the same on Linux). Fine for this port stage; a curated
     # .def can replace it before any public Windows release.
-    target_link_options(bamboo PRIVATE "-Wl,/def:bamboo_exports_msvc.def")
+    # Tracked export list, regenerated from the objects' T symbols whenever
+    # the public surface changes.
+    target_link_options(bamboo PRIVATE
+        "-Wl,/def:${CMAKE_CURRENT_SOURCE_DIR}/cmake/bamboo_exports_msvc.def")
 endif()
 if(CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
     target_link_libraries(bamboo PRIVATE ICU::uc ICU::i18n)
