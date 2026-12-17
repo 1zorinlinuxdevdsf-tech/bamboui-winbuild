@@ -36,6 +36,10 @@ public:
 
     wgpu::TextureView begin_frame();
     void end_frame();
+    // Texture backing the current frame (same drawable as begin_frame's view).
+    // Effects copy small backdrop regions from it instead of rendering the
+    // whole frame into an offscreen scene target and blitting it back.
+    [[nodiscard]] wgpu::Texture current_texture() const { return m_current_texture; }
 
     [[nodiscard]] bool valid() const { return bool(device); }
 
@@ -46,6 +50,9 @@ public:
     wgpu::Surface surface;
     wgpu::TextureFormat format = wgpu::TextureFormat::BGRA8Unorm;
     wgpu::PresentMode present_mode = wgpu::PresentMode::Fifo;
+    // What the swapchain image actually supports (configured conditionally).
+    wgpu::TextureUsage surface_usage =
+        wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::CopySrc;
 
     int width = 0;
     int height = 0;
@@ -56,6 +63,7 @@ private:
     // calls refresh_metrics() while the worker is creating one.
     bool m_initialized = false;
     wgpu::TextureView m_view;
+    wgpu::Texture m_current_texture;
 };
 
 } // namespace bamboo::gpu

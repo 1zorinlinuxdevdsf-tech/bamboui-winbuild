@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "id": "global/state/thinking",
+  "scope": "global",
+  "target": "*",
+  "role": "state",
+  "description": "Paint-only Thinking label pulse: 1.8s ease-in-out opacity 0.55 -> 1 -> 0.55, matching Boreal's label-pulse animation.",
+  "tick_rate": 120,
+  "loop": true,
+  "keys": [
+    {
+      "at": 0,
+      "values": {
+        "t": 0,
+        "opacity": 0.55
+      }
+    },
+    {
+      "at": 900,
+      "values": {
+        "t": 1,
+        "opacity": 0.775
+      },
+      "ease": "in_out_sine"
+    },
+    {
+      "at": 1800,
+      "values": {
+        "t": 0,
+        "opacity": 1.0
+      },
+      "ease": "in_out_sine"
+    }
+  ]
+}

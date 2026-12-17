@@ -31,8 +31,10 @@ public:
     // `subpixel_x` is the fractional pen offset inside the device pixel (0..1).
     // Glyphs are cached per quantized subpixel variant so each one is
     // rasterized crisp at its real position (GPUI: 4 variants on X).
+    // `weight` is a precise CSS numeric weight (1..1000, e.g. 425, 550);
+    // quantized to 1/4 units in the cache key.
     const Entry* ensure(txt::FontId font, uint32_t glyph, float px, float scale,
-                       FontWeight weight = FontWeight::Regular, bool italic = false,
+                       float weight = 400.0f, bool italic = false,
                        float subpixel_x = 0.0f);
 
     // Uploads every glyph written since the last flush in one WriteTexture.
@@ -61,13 +63,13 @@ private:
         uint32_t font;
         uint32_t glyph;
         uint32_t size_q;
-        uint16_t weight;
+        uint16_t weight_q; // CSS weight quantized to 1/4 units
         uint8_t italic;
         uint8_t subpixel; // quantized horizontal subpixel variant (0..3)
 
         bool operator==(const Key& other) const {
             return font == other.font && glyph == other.glyph && size_q == other.size_q &&
-                   weight == other.weight && italic == other.italic &&
+                   weight_q == other.weight_q && italic == other.italic &&
                    subpixel == other.subpixel;
         }
     };
@@ -77,7 +79,7 @@ private:
             uint64_t h = uint64_t(k.font) * 0x9E3779B185EBCA87ull;
             h ^= uint64_t(k.glyph) * 0xC2B2AE3D27D4EB4Full;
             h ^= uint64_t(k.size_q) * 0x165667B19E3779F9ull;
-            h ^= uint64_t(k.weight) * 0x27D4EB2F165667C5ull;
+            h ^= uint64_t(k.weight_q) * 0x27D4EB2F165667C5ull;
             h ^= uint64_t(k.italic) * 0x9E3779B97F4A7C15ull;
             h ^= uint64_t(k.subpixel) * 0x165667B19E3779F9ull;
             return size_t(h ^ (h >> 32));

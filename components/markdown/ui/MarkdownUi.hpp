@@ -62,6 +62,7 @@ struct Ctx {
 // One inline style inherited down the tree while runs are collected.
 struct Inherit {
     FontWeight weight = FontWeight::Regular;
+    float weight_num = 0.0f;
     bool italic = false;
     bool underline = false;
     bool strikethrough = false;
@@ -86,7 +87,8 @@ Element details_box(Ctx& ctx, const Block& b);
 Element properties_box(Ctx& ctx);
 Element footnotes_section(Ctx& ctx);
 Element paragraph_text(Ctx& ctx, const std::vector<Inline>& inlines, float size, FontWeight weight,
-                       Color color, bool selectable = true, bool caret = false);
+                       Color color, bool selectable = true, bool caret = false,
+                       float weight_num = 0.0f);
 Element image_block(Ctx& ctx, const Inline& n);
 Element embed_block(Ctx& ctx, const Inline& n);
 Element block_editor(Ctx& ctx, const Block& b);

@@ -1,5 +1,6 @@
 #pragma once
 #include <bamboo/components/text/TextTypes.hpp>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -11,6 +12,15 @@ namespace bamboo::txt {
 
 using FontId = uint32_t;
 inline constexpr FontId kInvalidFont = 0xFFFFFFFFu;
+
+// Fine-weight cache key: CSS weight 1..1000 quantized to 1/4 units.
+inline uint16_t weight_quantized(float weight) {
+    if (!(weight > 0.0f)) weight = 400.0f;
+    if (weight < 1.0f) weight = 1.0f;
+    else if (weight > 1000.0f) weight = 1000.0f;
+    return uint16_t(int(weight * 4.0f + 0.5f));
+}
+inline float weight_dequantized(uint16_t q) { return float(q) * 0.25f; }
 
 struct FontMetrics {
     float ascent = 0.0f;
@@ -100,21 +110,27 @@ FontId font_for_family_or_default(std::string_view family, int weight, bool ital
 // Monotonic counter bumped whenever a face is registered (load/scan/fetch).
 uint64_t font_generation();
 bool load_google_fonts(std::string_view css_url);
+bool resolve_google_font_files(std::string_view css_url, bool allow_network,
+                               std::vector<std::string>& out_paths);
 bool load_font_file(std::string_view path);
 void scan_system_fonts();
+bool scan_system_fonts_step(std::size_t max_files);
 bool set_default_family(std::string_view family);
 FontId default_family_font(int weight, bool italic);
 
 FontMetrics font_metrics(FontId id, float px);
-ShapedRun shape(FontId id, float px, std::string_view utf8);
+ShapedRun shape(FontId id, float px, std::string_view utf8, float weight = 0.0f);
 // Cell-mode shaping: ligatures and contextual alternates disabled so every
 // grapheme cluster produces its own glyph, positioned by the cell layout.
-ShapedRun shape_cells(FontId id, float px, std::string_view utf8);
+ShapedRun shape_cells(FontId id, float px, std::string_view utf8, float weight = 0.0f);
 // Rasterizes one glyph. `subpixel_x` is the fractional pen position inside
 // the device pixel (0..1) used for subpixel positioning; the bitmap is
 // rendered as if the pen were at that offset so it stays crisp.
+// `weight` is a precise CSS numeric weight (1..1000): variable fonts set
+// their wght axis, static families blend adjacent faces, and single static
+// faces use calibrated synthetic emboldening.
 bool rasterize(FontId id, uint32_t glyph, float px, GlyphBitmap& out,
-               FontWeight weight = FontWeight::Regular, bool italic = false,
+               float weight = 400.0f, bool italic = false,
                float subpixel_x = 0.0f);
 
 // Returns a reference into the content cache (valid until that entry is

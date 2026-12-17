@@ -10,6 +10,10 @@ struct PyrParams {
     w: f32,        // coarse share for the up crossfade
     off: vec2f,    // uv offset of this pass source (scene-direct first down)
     scale: vec2f,  // uv scale of this pass source
+    // Source texel step in pre-scale uv space. For a copied region this
+    // equals 1/textureDimensions(src); for the scene-direct first down it is
+    // 1/region_size so the 13 taps land on the extracted region's texels.
+    texel: vec2f,
 };
 @group(0) @binding(3) var<uniform> u: PyrParams;
 
@@ -36,7 +40,7 @@ fn s(uv: vec2f) -> vec4f { return textureSampleLevel(src, smp, uv * u.scale + u.
 
 @fragment
 fn fs_down(in: V) -> @location(0) vec4f {
-    let t = 1.0 / vec2f(textureDimensions(src, 0));
+    let t = u.texel;
     let uv = in.uv;
     let a = s(uv + t * vec2f(-2.0, -2.0));
     let b = s(uv + t * vec2f(0.0, -2.0));
@@ -58,7 +62,7 @@ fn fs_down(in: V) -> @location(0) vec4f {
 @fragment
 fn fs_up(in: V) -> @location(0) vec4f {
     // Tent (3x3) of the coarser level, at that level's texel spacing.
-    let t = 1.0 / vec2f(textureDimensions(src, 0));
+    let t = u.texel;
     let uv = in.uv;
     var c = s(uv) * 4.0;
     c += (s(uv + vec2f(t.x, 0.0)) + s(uv - vec2f(t.x, 0.0)) + s(uv + vec2f(0.0, t.y)) + s(uv - vec2f(0.0, t.y))) * 2.0;

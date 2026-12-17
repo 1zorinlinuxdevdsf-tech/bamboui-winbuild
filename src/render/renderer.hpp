@@ -27,7 +27,7 @@ public:
     bool init(wgpu::Device device, wgpu::Queue queue, wgpu::TextureFormat format,
               wgpu::Instance instance = nullptr);
     void render(const Frame& frame, const Theme& theme, const wgpu::TextureView& view,
-                float scale, double now_seconds);
+                const wgpu::Texture& target_texture, float scale, double now_seconds);
 
     // Kicks off background decodes for every raster image in `frame`. Safe to
     // call before init(): only the GPU upload performed by render() needs it.
@@ -68,6 +68,9 @@ private:
         // the axis angle in radians and params[2] is 1 while the ramp is on.
         float grad_from[4];
         float grad_to[4];
+        // Cached axis directions: xy = fill gradient axis, zw = border
+        // gradient axis. Avoids cos/sin per fragment for every gradient.
+        float grad_axis[4];
     };
 
     struct GlyphInstance {
@@ -113,6 +116,9 @@ private:
         float beam_time = 0.0f;
         Vibrancy vibrancy{};
         size_t rects = 0, glyphs = 0, images = 0, rasters = 0, tris = 0;
+        // Node that owns this barrier; lets backdrop caching key only on the
+        // nodes painted before it that actually intersect its capture region.
+        NodeId node_id = kInvalidNode;
     };
 
     // One z-ordered paint layer. Index 0 is the base tree; every distinct
@@ -223,8 +229,8 @@ private:
 
     void pyr_pass(wgpu::CommandEncoder& encoder, const wgpu::RenderPipeline& pipe,
                   const wgpu::TextureView& src_v, const wgpu::TextureView& fine_v,
-                  const wgpu::TextureView& dst_v, float weight, float off_u = 0.0f,
-                  float off_v = 0.0f, float scale_u = 1.0f, float scale_v = 1.0f);
+                  const wgpu::TextureView& dst_v, float weight, float off_u, float off_v,
+                  float scale_u, float scale_v, float texel_u, float texel_v);
     void ensure_pyr_levels(BlurTarget& target, uint32_t sw, uint32_t sh);
 
     wgpu::Instance m_instance;
@@ -263,6 +269,18 @@ private:
     uint64_t m_rect_capacity = 0;
     uint64_t m_glyph_capacity = 0;
     uint64_t m_image_capacity = 0;
+    // Persistent bind groups for the four base pipelines. Rebuilding these
+    // every frame was pure Dawn validation/refcount overhead; they only need
+    // to be recreated when a backing buffer grows or an atlas is released.
+    wgpu::BindGroup m_rect_bind_group;
+    wgpu::BindGroup m_text_bind_group;
+    wgpu::BindGroup m_image_bind_group;
+    wgpu::BindGroup m_tri_bind_group;
+    uint64_t m_rect_bg_capacity = 0;
+    uint64_t m_text_bg_capacity = 0;
+    uint64_t m_image_bg_capacity = 0;
+    bool m_image_bg_ready = false;
+    void invalidate_frame_bind_groups();
 
     GlyphAtlas m_atlas;
     IconAtlas m_icon_atlas;
@@ -299,15 +317,26 @@ private:
     wgpu::RenderPipeline m_glass_pipeline;
     bool m_glass_ready = false;
     // Backdrop service (mipmapped copy shared by every effect that reads it).
-    wgpu::Texture m_backdrop_tex;
-    wgpu::TextureView m_backdrop_view;
-    std::vector<wgpu::TextureView> m_backdrop_level_views;
+    // Two lazily created sizes: 1024 for the common small glass regions (smaller
+    // footprint and tighter row stride in the texture cache) and 2048 for
+    // very large lenses.
+    struct BackdropTarget {
+        uint32_t size = 0;
+        wgpu::Texture tex;
+        wgpu::TextureView view;
+        std::vector<wgpu::TextureView> level_views;
+        std::vector<wgpu::BindGroup> mip_bind_groups;
+        uint32_t levels = 0;
+    };
+    BackdropTarget m_backdrop_targets[2];
+    void ensure_backdrop_target(uint32_t side);
     wgpu::Sampler m_backdrop_sampler;
     wgpu::ShaderModule m_mip_shader;
     wgpu::BindGroupLayout m_mip_layout;
     wgpu::PipelineLayout m_mip_pipeline_layout;
     wgpu::RenderPipeline m_mip_pipeline;
     bool m_backdrop_ready = false;
+    bool m_allow_undefined_load = false;
     // Paint-walk state: the colour of the nearest painted ancestor, and the
     // pointer as the frame reports it.
     Color m_paint_surface = colors::black;
@@ -339,6 +368,19 @@ private:
     wgpu::Buffer m_effect_params;
     uint64_t m_effect_params_capacity = 0;
     uint32_t m_effect_param_slots = 0;
+    // Target the current frame draws into. Backdrop effects render to the
+    // scene texture; capture-free post effects such as BorderBeam can draw
+    // straight to the swapchain/retained target without forcing a scene
+    // texture and a fullscreen blit.
+    wgpu::TextureView m_effect_target;
+    // Backdrop copy source for the current frame: the swapchain drawable or
+    // retained texture being rendered, not a separate full-frame scene target.
+    wgpu::Texture m_capture_source;
+    wgpu::TextureView m_capture_view;
+    uint32_t m_capture_w = 0;
+    uint32_t m_capture_h = 0;
+    uint32_t m_target_w = 0;
+    uint32_t m_target_h = 0;
     wgpu::Texture m_scene;
     wgpu::TextureView m_scene_view;
     uint32_t m_scene_w = 0;
@@ -362,6 +404,10 @@ private:
     // (keyed by structural path, not recycled index) are repainted.
     struct PrevEntry {
         Rect rect{};
+        // Bounds of this node and its subtree including visual overflow
+        // (shadow blur/dispersion, border-beam glow). Partial damage must
+        // repaint and clear the full painted area, not only the layout box.
+        Rect sub_rect{};
         uint64_t hash = 0;
         // Generation in which this prev entry was matched by the current
         // frame's walk; unmatched entries are deletions (no second find).
@@ -391,6 +437,16 @@ private:
     // buffers behind the views never move while a snapshot references them).
     std::unordered_map<std::string_view, PrevEntry> m_prev_snapshot;
     std::deque<std::string> m_prev_arena;
+    // Reused working snapshot/arena buffers (swapped with prev each frame) so
+    // steady-state scroll frames do not allocate a path map/arena per frame.
+    std::unordered_map<std::string_view, PrevEntry> m_work_snapshot;
+    // Current snapshot entries in paint order (and indexed by node id), used
+    // to build precise per-effect backdrop fingerprints during encoding.
+    std::vector<const PrevEntry*> m_current_entries_dfs;
+    std::vector<const PrevEntry*> m_current_entry_by_node;
+    bool m_snapshot_active = false;
+    std::deque<std::string> m_work_arena;
+    std::string m_snapshot_scratch;
     uint64_t m_prev_global_hash = 0;
     uint32_t m_snapshot_gen = 1;
     bool m_prev_had_blur = false;
@@ -404,7 +460,9 @@ private:
     bool m_partial = false;
     bool m_damage_full = false;
     bool m_damage_cleared = false;
-    std::unordered_set<NodeId> m_skip_ids;
+    // Unchanged subtrees that can be skipped when they miss the damage
+    // rects: maps node id -> subtree visual bounds (with shadow overflow).
+    std::unordered_map<NodeId, Rect> m_skip_ids;
     // Scroll-translation reuse for the current frame (see render()): copy
     // the retained region shifted via the scene texture, repaint strips.
     bool m_translate_active = false;

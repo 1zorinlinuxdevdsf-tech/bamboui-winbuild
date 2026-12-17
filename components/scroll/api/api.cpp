@@ -92,25 +92,58 @@ ScrollAxis axis_from(std::string_view value, ScrollAxis fallback) {
     return fallback;
 }
 
+void parse_optional_color(const Props& props, const char* key, Color& slot,
+                          bool& touched) {
+    std::string text = props.string(key, "");
+    if (text.empty()) return;
+    slot = parse_color(text, slot);
+    touched = true;
+}
+
+void parse_gradient(const Props& props, const std::string& prefix, Gradient& out,
+                    bool& touched) {
+    std::string from = props.string(prefix + "_from", "");
+    std::string to = props.string(prefix + "_to", "");
+    if (from.empty() && to.empty()) return;
+    if (!from.empty()) out.from = parse_color(from, out.from);
+    if (!to.empty()) out.to = parse_color(to, out.to);
+    out.angle = static_cast<float>(props.number(prefix + "_angle", out.angle));
+    out.enabled = true;
+    touched = true;
+}
+
+void parse_glass(const Props& props, const std::string& bool_key,
+                 const std::string& base, LiquidGlass& g, bool& enabled) {
+    enabled = props.boolean(bool_key, enabled);
+    auto number = [&](const char* name, float fallback) {
+        return static_cast<float>(props.number(base + name, fallback));
+    };
+    g.refraction = number("refraction", g.refraction);
+    g.magnify = number("magnify", g.magnify);
+    g.dispersion = number("dispersion", g.dispersion);
+    g.bend_curve = number("bend_curve", g.bend_curve);
+    g.bevel = number("bevel", g.bevel);
+    g.blur = number("blur", g.blur);
+    g.tint = number("tint", g.tint);
+    {
+        const std::string tint = props.string(base + "tint_color", "");
+        if (!tint.empty()) g.tint_color = parse_color(tint, g.tint_color);
+    }
+    g.saturation = number("saturation", g.saturation);
+    g.rim = number("rim", g.rim);
+    g.fresnel = number("fresnel", g.fresnel);
+    g.light = number("light", g.light);
+    g.light_angle = number("light_angle", g.light_angle);
+    g.cursor_light = props.boolean(base + "cursor_light", g.cursor_light);
+    g.mirror = number("mirror", g.mirror);
+    g.shadow = number("shadow", g.shadow);
+    g.opacity = number("opacity", g.opacity);
+}
+
 } // namespace
 
 void apply(Element& el, const ScrollProps& props) {
-    ScrollOptions options;
-    options.enabled = props.enabled;
-    options.mode = props.mode;
-    options.side = props.side;
-    options.axis = props.axis;
-    options.width = std::max(1.0f, props.width);
-    options.hover_width = std::max(options.width, props.hover_width);
-    options.inset = std::max(0.0f, props.inset);
-    options.radius = props.radius;
-    options.min_thumb = std::max(1.0f, props.min_thumb);
-    options.reserve_space = props.reserve_space;
-    options.auto_bottom = props.auto_bottom;
-    options.thumb_color = props.thumb_color;
-    options.track_color = props.track_color;
-
-    el.scroll_options(options);
+    el.scroll_options(to_options(props));
     if (!props.key.empty()) el.scroll_key(props.key);
 
     if (props.viewport_width > 0.0f) el.w(px(props.viewport_width));
@@ -153,10 +186,61 @@ ScrollProps from_props(const Props& props, ScrollProps fallback) {
         static_cast<float>(props.number("scrollbar_min_thumb", out.min_thumb));
     out.reserve_space = props.boolean("scrollbar_reserve", out.reserve_space);
     out.auto_bottom = props.boolean("scroll_auto_bottom", out.auto_bottom);
-    out.thumb_color =
-        parse_color(props.string("scrollbar_color", ""), out.thumb_color);
-    out.track_color =
-        parse_color(props.string("scrollbar_track_color", ""), out.track_color);
+    {
+        std::string reveal = props.string("scrollbar_reveal", "");
+        for (char& c : reveal) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (reveal == "visible" || reveal == "always") {
+            out.reveal = ScrollbarReveal::Visible;
+        } else if (reveal == "hover" || reveal == "container_hover" || reveal == "on_hover") {
+            out.reveal = ScrollbarReveal::OnContainerHover;
+        } else if (reveal == "inherit" || reveal.empty()) {
+            out.reveal = ScrollbarReveal::Inherit;
+        }
+    }
+    // ── Scrollbar appearance ─────────────────────────────────────────────
+    // Thumb: solid color, opacity, gradient, hover overrides and liquid glass.
+    {
+        bool color_set = false;
+        parse_optional_color(props, "scrollbar_color", out.thumb.color, color_set);
+        if (color_set) out.thumb_color = out.thumb.color;
+        if (props.has("scrollbar_opacity")) {
+            out.thumb.opacity = static_cast<float>(props.number("scrollbar_opacity",
+                                                                out.thumb.opacity));
+        }
+        if (props.has("scrollbar_hover_opacity")) {
+            out.thumb.hover_opacity = static_cast<float>(
+                props.number("scrollbar_hover_opacity", out.thumb.hover_opacity));
+        }
+        bool hover_color_set = false;
+        parse_optional_color(props, "scrollbar_hover_color",
+                             out.thumb.hover_color, hover_color_set);
+        bool grad_touched = false;
+        parse_gradient(props, "scrollbar_gradient", out.thumb.gradient, grad_touched);
+        bool hover_grad_touched = false;
+        parse_gradient(props, "scrollbar_hover_gradient", out.thumb.hover_gradient,
+                       hover_grad_touched);
+        parse_glass(props, "scrollbar_liquid_glass", "scrollbar_glass_",
+                    out.thumb.glass, out.thumb.liquid_glass);
+        if (props.has("scrollbar_hover_liquid_glass")) {
+            out.thumb.hover_liquid_glass =
+                props.boolean("scrollbar_hover_liquid_glass", out.thumb.hover_liquid_glass);
+        }
+        if (out.thumb.hover_liquid_glass) out.thumb.hover_glass = out.thumb.glass;
+    }
+    // Track: color, opacity, gradient and liquid glass.
+    {
+        bool color_set = false;
+        parse_optional_color(props, "scrollbar_track_color", out.track.color, color_set);
+        if (color_set) out.track_color = out.track.color;
+        if (props.has("scrollbar_track_opacity")) {
+            out.track.opacity = static_cast<float>(
+                props.number("scrollbar_track_opacity", out.track.opacity));
+        }
+        bool grad_touched = false;
+        parse_gradient(props, "scrollbar_track_gradient", out.track.gradient, grad_touched);
+        parse_glass(props, "scrollbar_track_liquid_glass", "scrollbar_track_glass_",
+                    out.track.glass, out.track.liquid_glass);
+    }
     out.key = props.string("scroll_key", out.key);
 
     out.viewport_width =

@@ -28,6 +28,7 @@ struct EffectProps {
     bool cursor_light = true;
     float mirror = 1.0f;
     float shadow = 1.0f;
+    float opacity = 1.0f;
     // Grain / dithering (kind == "grain").
     float intensity = 0.06f;
     float grain_scale = 1.0f;

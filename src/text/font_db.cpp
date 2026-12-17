@@ -16,6 +16,11 @@
 #include FT_FREETYPE_H
 #include FT_SYNTHESIS_H
 #include FT_LCD_FILTER_H
+#include FT_OUTLINE_H
+#include FT_TRUETYPE_TABLES_H
+#include FT_TRUETYPE_IDS_H
+#include FT_SFNT_NAMES_H
+#include FT_MULTIPLE_MASTERS_H
 
 #include <hb-ft.h>
 #include <hb-ot.h>
@@ -253,6 +258,20 @@ struct FaceEntry {
     std::string source_path;
     std::string file_bytes; // whole font file, only for CBDT faces
     FT_Long lazy_index = -1; // >=0: face not opened yet (path in source_path)
+    // Variable-font wght axis (OpenType variations). Static faces leave
+    // has_wght false and use family blending / synthetic interpolation.
+    // Fingerprint of the face's glyph order/cmap. Faces that share a family
+    // name can come from different files/versions with different glyph IDs;
+    // weight interpolation may only mix faces with the same signature.
+    uint64_t glyph_sig = 0;
+    bool has_wght = false;
+    uint32_t wght_axis = 0;
+    float wght_min = 100.0f;
+    float wght_default = 400.0f;
+    float wght_max = 900.0f;
+    std::vector<FT_Fixed> var_coords; // design coords (16.16) for every axis
+    float var_ft_weight = -1.0f;      // last weight applied to the FT face
+    float var_hb_weight = -1.0f;      // last weight applied to the hb font
 };
 
 struct FontDb {
@@ -304,6 +323,81 @@ struct FontDb {
         return bold_flag ? 700 : 400;
     }
 
+    static std::string decode_utf16be_name(const FT_Byte* bytes, FT_UInt len) {
+        std::string out;
+        out.reserve(len / 2);
+        for (FT_UInt i = 0; i + 1 < len; i += 2) {
+            uint32_t cp = (uint32_t(bytes[i]) << 8) | uint32_t(bytes[i + 1]);
+            if (cp >= 0xD800 && cp <= 0xDBFF && i + 3 < len) {
+                const uint32_t lo = (uint32_t(bytes[i + 2]) << 8) | uint32_t(bytes[i + 3]);
+                if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                    cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                    i += 2;
+                }
+            }
+            if (cp < 0x80) {
+                out.push_back(char(cp));
+            } else if (cp < 0x800) {
+                out.push_back(char(0xC0 | (cp >> 6)));
+                out.push_back(char(0x80 | (cp & 0x3F)));
+            } else if (cp < 0x10000) {
+                out.push_back(char(0xE0 | (cp >> 12)));
+                out.push_back(char(0x80 | ((cp >> 6) & 0x3F)));
+                out.push_back(char(0x80 | (cp & 0x3F)));
+            } else {
+                out.push_back(char(0xF0 | (cp >> 18)));
+                out.push_back(char(0x80 | ((cp >> 12) & 0x3F)));
+                out.push_back(char(0x80 | ((cp >> 6) & 0x3F)));
+                out.push_back(char(0x80 | (cp & 0x3F)));
+            }
+        }
+        return out;
+    }
+
+    static std::string read_sfnt_name(FT_Face face, FT_UShort name_id) {
+        const FT_UInt count = FT_Get_Sfnt_Name_Count(face);
+        std::string fallback;
+        for (FT_UInt i = 0; i < count; ++i) {
+            FT_SfntName name{};
+            if (FT_Get_Sfnt_Name(face, i, &name) != 0 || name.name_id != name_id) continue;
+            std::string value;
+            if (name.platform_id == TT_PLATFORM_MICROSOFT ||
+                name.platform_id == TT_PLATFORM_APPLE_UNICODE) {
+                value = decode_utf16be_name(name.string, name.string_len);
+            } else if (name.platform_id == TT_PLATFORM_MACINTOSH) {
+                value.assign(reinterpret_cast<const char*>(name.string), name.string_len);
+            }
+            if (value.empty()) continue;
+            if (name.platform_id == TT_PLATFORM_MICROSOFT && name.language_id == 0x0409) {
+                return value;
+            }
+            if (fallback.empty()) fallback = std::move(value);
+        }
+        return fallback;
+    }
+
+    void detect_wght_axis(FaceEntry& entry, FT_Face face) {
+        entry.has_wght = false;
+        entry.var_coords.clear();
+        if (!FT_HAS_MULTIPLE_MASTERS(face)) return;
+        FT_MM_Var* mm = nullptr;
+        if (FT_Get_MM_Var(face, &mm) != 0 || !mm) return;
+        entry.var_coords.resize(mm->num_axis);
+        for (FT_UInt i = 0; i < mm->num_axis; ++i) {
+            entry.var_coords[i] = mm->axis[i].def;
+            if (mm->axis[i].tag == FT_MAKE_TAG('w', 'g', 'h', 't')) {
+                entry.has_wght = true;
+                entry.wght_axis = i;
+                entry.wght_min = float(mm->axis[i].minimum) / 65536.0f;
+                entry.wght_default = float(mm->axis[i].def) / 65536.0f;
+                entry.wght_max = float(mm->axis[i].maximum) / 65536.0f;
+                entry.weight = int(std::lround(entry.wght_default));
+            }
+        }
+        if (library) FT_Done_MM_Var(library, mm);
+        else FT_Done_MM_Var(face->glyph->library, mm);
+    }
+
     static bool probe_color_capable(FT_Face face) {
         const FT_UInt glyph_index = FT_Get_Char_Index(face, 0x1F600);
         if (glyph_index == 0) return false;
@@ -327,15 +421,44 @@ struct FontDb {
         return false;
     }
 
+    static uint64_t glyph_signature(FT_Face face) {
+        uint64_t h = 1469598103934665603ull;
+        auto mix = [&h](uint64_t v) {
+            h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+        };
+        mix(uint64_t(face->units_per_EM));
+        mix(uint64_t(face->num_glyphs));
+        for (FT_ULong cp = 32; cp <= 126; ++cp) mix(uint64_t(FT_Get_Char_Index(face, cp)));
+        for (FT_ULong cp = 160; cp <= 255; ++cp) mix(uint64_t(FT_Get_Char_Index(face, cp)));
+        return h;
+    }
+
     void fill_metadata(FaceEntry& entry, FT_Face face) {
-        entry.family = face->family_name ? face->family_name : "";
+        // Prefer the typographic family (name ID 16) and OS/2 weight class:
+        // Google Fonts static files (e.g. Inter Medium) carry "Inter Medium"
+        // as legacy family ID 1 but typographic family "Inter", and weight
+        // 500/600 in OS/2 with a "Regular" style name.
+        const std::string legacy_family = face->family_name ? face->family_name : "";
+        const std::string typo_family = read_sfnt_name(face, TT_NAME_ID_TYPOGRAPHIC_FAMILY);
+        entry.family = !typo_family.empty() ? typo_family : legacy_family;
+        const std::string style_name = face->style_name ? face->style_name : "";
+        const std::string typo_sub = read_sfnt_name(face, TT_NAME_ID_TYPOGRAPHIC_SUBFAMILY);
+        const std::string style_text = style_name + " " + typo_sub;
+        const std::string style_lower = lower_ascii(style_text);
         const bool bold = (face->style_flags & FT_STYLE_FLAG_BOLD) != 0;
-        entry.weight = weight_from_style(face->style_name ? face->style_name : "", bold);
+        int os2_weight = 0;
+        if (const TT_OS2* os2 = static_cast<const TT_OS2*>(
+                FT_Get_Sfnt_Table(face, ft_sfnt_os2))) {
+            if (os2->version != 0xFFFF && os2->usWeightClass > 0) {
+                os2_weight = std::clamp<int>(os2->usWeightClass, 1, 1000);
+            }
+        }
+        entry.weight = os2_weight > 0 ? os2_weight : weight_from_style(style_text, bold);
         entry.italic = (face->style_flags & FT_STYLE_FLAG_ITALIC) != 0 ||
-                       lower_ascii(face->style_name ? face->style_name : "").find("italic") !=
-                           std::string::npos ||
-                       lower_ascii(face->style_name ? face->style_name : "").find("oblique") !=
-                           std::string::npos;
+                       style_lower.find("italic") != std::string::npos ||
+                       style_lower.find("oblique") != std::string::npos;
+        detect_wght_axis(entry, face);
+        entry.glyph_sig = glyph_signature(face);
         entry.color_capable = probe_color_capable(face);
     }
 
@@ -368,6 +491,8 @@ struct FontDb {
         entry.ft = face;
         entry.upem = upem;
         entry.hb = hb;
+        entry.var_ft_weight = -1.0f;
+        entry.var_hb_weight = -1.0f;
     }
 
     FontId adopt(FT_Face face) {
@@ -556,11 +681,42 @@ std::string find_default_font() {
     return {};
 }
 
+void set_face_size(FaceEntry& entry, float px) {
+    if (!entry.ft) return;
+    if (px <= 0.0f) px = 15.0f;
+    FT_Set_Char_Size(entry.ft, 0, FT_F26Dot6(px * 64.0f + 0.5f), 72, 72);
+}
+
 void set_size(FontId id, float px) {
     FaceEntry* entry = db().get(id);
     if (!entry) return;
-    if (px <= 0.0f) px = 15.0f;
-    FT_Set_Char_Size(entry->ft, 0, FT_F26Dot6(px * 64.0f + 0.5f), 72, 72);
+    set_face_size(*entry, px);
+}
+
+void apply_ft_weight(FaceEntry& entry, float weight) {
+    if (!entry.has_wght || !entry.ft) return;
+    const float w = std::clamp(weight, entry.wght_min, entry.wght_max);
+    if (entry.var_ft_weight == w) return;
+    if (entry.var_coords.empty() || entry.wght_axis >= entry.var_coords.size()) return;
+    entry.var_coords[entry.wght_axis] = static_cast<FT_Fixed>(w * 65536.0 + 0.5);
+    if (FT_Set_Var_Design_Coordinates(entry.ft, FT_UInt(entry.var_coords.size()),
+                                      entry.var_coords.data()) == 0) {
+        entry.var_ft_weight = w;
+    }
+}
+
+void apply_hb_weight(FaceEntry& entry, float weight) {
+    if (!entry.has_wght || !entry.hb) return;
+    const float w = std::clamp(weight, entry.wght_min, entry.wght_max);
+    if (entry.var_hb_weight == w) return;
+    if (entry.var_coords.empty() || entry.wght_axis >= entry.var_coords.size()) return;
+    std::vector<float> coords(entry.var_coords.size());
+    for (size_t i = 0; i < entry.var_coords.size(); ++i) {
+        coords[i] = float(double(entry.var_coords[i]) / 65536.0);
+    }
+    coords[entry.wght_axis] = w;
+    hb_font_set_var_coords_design(entry.hb, coords.data(), unsigned(coords.size()));
+    entry.var_hb_weight = w;
 }
 
 // Bounded shaped-run cache (the GPUI `LineLayoutCache` idea, C++ edition).
@@ -575,10 +731,12 @@ struct ShapeKey {
     // Cell-mode shaping: ligatures/contextual alternates off, so one glyph per
     // cluster and a fixed column map. A separate cache entry per text.
     bool cell_mode = false;
+    // Non-zero only for variable faces: advances depend on the wght axis.
+    uint16_t weight_q = 0;
 
     bool operator==(const ShapeKey& other) const {
         return font == other.font && px == other.px && hash == other.hash &&
-               cell_mode == other.cell_mode;
+               cell_mode == other.cell_mode && weight_q == other.weight_q;
     }
 };
 
@@ -588,6 +746,7 @@ struct ShapeKeyHash {
         h ^= uint64_t(k.px) * 0xC2B2AE3D27D4EB4Full;
         h ^= k.hash;
         h ^= k.cell_mode ? 0x9E3779B97F4A7C15ull : 0ull;
+        h ^= uint64_t(k.weight_q) * 0x165667B19E3779F9ull;
         return size_t(h ^ (h >> 32));
     }
 };
@@ -646,8 +805,9 @@ ShapeCache& shape_cache() {
 }
 
 bool shape_cache_lookup(FontId id, float px, std::string_view utf8, bool cell_mode,
-                        ShapedRun& out) {
-    const ShapeKey key{id, std::bit_cast<uint32_t>(px), ShapeCache::fnv1a(utf8), cell_mode};
+                        uint16_t weight_q, ShapedRun& out) {
+    const ShapeKey key{id, std::bit_cast<uint32_t>(px), ShapeCache::fnv1a(utf8), cell_mode,
+                       weight_q};
     const auto hit = shape_cache().map.find(key);
     if (hit != shape_cache().map.end() && hit->second.text == utf8) {
         out = hit->second.run;
@@ -657,10 +817,11 @@ bool shape_cache_lookup(FontId id, float px, std::string_view utf8, bool cell_mo
 }
 
 void shape_cache_insert(FontId id, float px, std::string_view utf8, bool cell_mode,
-                        const ShapedRun& run) {
+                        uint16_t weight_q, const ShapedRun& run) {
     shape_cache().insert(
-        ShapeKey{id, std::bit_cast<uint32_t>(px), ShapeCache::fnv1a(utf8), cell_mode}, utf8,
-        run);
+        ShapeKey{id, std::bit_cast<uint32_t>(px), ShapeCache::fnv1a(utf8), cell_mode,
+                 weight_q},
+        utf8, run);
 }
 
 } // namespace
@@ -796,7 +957,10 @@ FontId font_for_family_or_default(std::string_view family, int weight, bool ital
     return kInvalidFont;
 }
 
-void scan_system_fonts() {
+namespace {
+
+std::vector<std::string> collect_system_font_paths() {
+    std::vector<std::string> out;
     std::vector<std::string> roots;
     if (const char* home = std::getenv("HOME")) {
         roots.push_back(std::string(home) + "/.local/share/fonts");
@@ -815,10 +979,50 @@ void scan_system_fonts() {
                            [](unsigned char c) { return char(std::tolower(c)); });
             if (ext == ".ttf" || ext == ".otf" || ext == ".ttc" || ext == ".woff" ||
                 ext == ".woff2") {
-                db().load_lazy(path);
+                out.push_back(std::move(path));
             }
         }
     }
+    return out;
+}
+
+std::vector<std::string> g_system_font_queue;
+std::size_t g_system_font_cursor = 0;
+bool g_system_font_enumerated = false;
+
+void ensure_system_font_queue() {
+    if (g_system_font_enumerated) return;
+    g_system_font_queue = collect_system_font_paths();
+    g_system_font_cursor = 0;
+    g_system_font_enumerated = true;
+}
+
+} // namespace
+
+void scan_system_fonts() {
+    ensure_system_font_queue();
+    while (g_system_font_cursor < g_system_font_queue.size()) {
+        db().load_lazy(g_system_font_queue[g_system_font_cursor++]);
+    }
+    g_system_font_queue.clear();
+    g_system_font_cursor = 0;
+    g_system_font_enumerated = false;
+}
+
+bool scan_system_fonts_step(std::size_t max_files) {
+    ensure_system_font_queue();
+    std::size_t done = 0;
+    while (g_system_font_cursor < g_system_font_queue.size() && done < max_files) {
+        db().load_lazy(g_system_font_queue[g_system_font_cursor++]);
+        ++done;
+    }
+    if (g_system_font_cursor >= g_system_font_queue.size()) {
+        g_system_font_queue.clear();
+        g_system_font_cursor = 0;
+        g_system_font_enumerated = false;
+        return false;
+    }
+    return true;
 }
 
 bool set_default_family(std::string_view family) {
@@ -856,16 +1060,22 @@ FontMetrics font_metrics(FontId id, float px) {
     return m;
 }
 
-ShapedRun shape_impl(FontId id, float px, std::string_view utf8, bool cell_mode) {
+ShapedRun shape_impl(FontId id, float px, std::string_view utf8, bool cell_mode,
+                       float weight) {
     ShapedRun out;
     FaceEntry* entry = db().get(id);
     if (!entry || utf8.empty()) return out;
 
+    const float target_weight =
+        weight > 0.0f ? weight : (entry->has_wght ? entry->wght_default : float(entry->weight));
+    const uint16_t weight_q = entry->has_wght ? weight_quantized(target_weight) : 0;
+
     // Cache hit: skip FreeType/HarfBuzz work entirely.
     ShapedRun cached;
-    if (shape_cache_lookup(id, px, utf8, cell_mode, cached)) return cached;
+    if (shape_cache_lookup(id, px, utf8, cell_mode, weight_q, cached)) return cached;
 
-    set_size(id, px);
+    if (entry->has_wght) apply_ft_weight(*entry, target_weight);
+    set_face_size(*entry, px);
 
     // One reused buffer instead of create/destroy per call: HarfBuzz keeps its
     // internal allocations alive across resets, which keeps the heap flat.
@@ -912,6 +1122,9 @@ ShapedRun shape_impl(FontId id, float px, std::string_view utf8, bool cell_mode)
         if (std::getenv("BAMBOO_FONT_DEBUG") && utf8.size() > 40) {
         }
         if (!face_entry) continue;
+        if (face_entry->has_wght) {
+            apply_hb_weight(*face_entry, weight_dequantized(weight_quantized(target_weight)));
+        }
         hb_buffer_clear_contents(buffer);
         hb_buffer_add_utf8(buffer, data + segment, index - segment, 0, -1);
         hb_buffer_guess_segment_properties(buffer);
@@ -944,26 +1157,29 @@ ShapedRun shape_impl(FontId id, float px, std::string_view utf8, bool cell_mode)
     }
     out.width = pen;
 
-    shape_cache_insert(id, px, utf8, cell_mode, out);
+    shape_cache_insert(id, px, utf8, cell_mode, weight_q, out);
     return out;
 }
 
-ShapedRun shape(FontId id, float px, std::string_view utf8) {
-    return shape_impl(id, px, utf8, false);
+ShapedRun shape(FontId id, float px, std::string_view utf8, float weight) {
+    return shape_impl(id, px, utf8, false, weight);
 }
 
-ShapedRun shape_cells(FontId id, float px, std::string_view utf8) {
-    return shape_impl(id, px, utf8, true);
+ShapedRun shape_cells(FontId id, float px, std::string_view utf8, float weight) {
+    return shape_impl(id, px, utf8, true, weight);
 }
 
-bool rasterize(FontId id, uint32_t glyph, float px, GlyphBitmap& out, FontWeight weight,
-               bool italic, float subpixel_x) {
-    FaceEntry* entry = db().get(id);
-    if (!entry) return false;
-    (void)weight;
-    (void)italic;
-    (void)subpixel_x;
-    if (!entry->file_bytes.empty() && decode_cbdt_glyph(entry->file_bytes, glyph, px, out)) {
+namespace {
+
+// Renders one face without weight adjustment. The caller has already set the
+// face size (and variation coordinates when applicable) for outline faces.
+// `synthetic_delta` is the CSS weight delta above the face's own weight;
+// positive values expand the outline by a calibrated amount.
+bool rasterize_face(FaceEntry& entry, uint32_t glyph, float px, GlyphBitmap& out,
+                    float synthetic_delta, bool italic, float subpixel_x) {
+    out = GlyphBitmap{};
+    if (!entry.ft) return false;
+    if (!entry.file_bytes.empty() && decode_cbdt_glyph(entry.file_bytes, glyph, px, out)) {
         out.scale_factor = px > 0.0f && out.height > 0 ? float(out.height) / px : 1.0f;
         out.advance = float(out.width) / out.scale_factor;
         return true;
@@ -973,14 +1189,14 @@ bool rasterize(FontId id, uint32_t glyph, float px, GlyphBitmap& out, FontWeight
     // when available, else the closest strike and report the ratio so the
     // atlas can scale the quad back to logical size.
     float strike_scale = 1.0f;
-    if (entry->color_capable) {
+    if (entry.color_capable) {
         float applied = 0.0f;
-        if (entry->ft->num_fixed_sizes > 0) {
+        if (entry.ft->num_fixed_sizes > 0) {
             int best_index = -1;
             long best_diff = 0;
-            for (int i = 0; i < entry->ft->num_fixed_sizes; ++i) {
-                long h = entry->ft->available_sizes[i].y_ppem;
-                if (h <= 0 || h > 2048) h = entry->ft->available_sizes[i].height;
+            for (int i = 0; i < entry.ft->num_fixed_sizes; ++i) {
+                long h = entry.ft->available_sizes[i].y_ppem;
+                if (h <= 0 || h > 2048) h = entry.ft->available_sizes[i].height;
                 const long diff = std::labs(h - std::lround(px));
                 if (best_index < 0 || diff < best_diff) {
                     best_index = i;
@@ -988,14 +1204,14 @@ bool rasterize(FontId id, uint32_t glyph, float px, GlyphBitmap& out, FontWeight
                     applied = float(h);
                 }
             }
-            if (best_index >= 0) FT_Select_Size(entry->ft, best_index);
+            if (best_index >= 0) FT_Select_Size(entry.ft, best_index);
         }
         if (applied <= 0.0f) {
             applied = px;
-            if (FT_Set_Char_Size(entry->ft, 0, FT_F26Dot6(px * 64.0f + 0.5f), 72, 72) != 0) {
+            if (FT_Set_Char_Size(entry.ft, 0, FT_F26Dot6(px * 64.0f + 0.5f), 72, 72) != 0) {
                 applied = 0;
                 for (int size : {128, 96, 64, 48, 32, 16}) {
-                    if (FT_Set_Char_Size(entry->ft, 0, FT_F26Dot6(size * 64), 72, 72) == 0) {
+                    if (FT_Set_Char_Size(entry.ft, 0, FT_F26Dot6(size * 64), 72, 72) == 0) {
                         applied = float(size);
                         break;
                     }
@@ -1003,8 +1219,6 @@ bool rasterize(FontId id, uint32_t glyph, float px, GlyphBitmap& out, FontWeight
             }
         }
         if (applied > 0.0f && px > 0.0f) strike_scale = applied / px;
-    } else {
-        set_size(id, px);
     }
 
     // Subpixel positioning: shift the outline by the fractional pen offset
@@ -1014,31 +1228,31 @@ bool rasterize(FontId id, uint32_t glyph, float px, GlyphBitmap& out, FontWeight
     // (GPUI: 4 horizontal subpixel variants, 1 vertical).
     FT_Vector delta{FT_Pos(std::lround(subpixel_x * 64.0f)), 0};
     FT_Matrix identity{0x10000, 0, 0, 0x10000};
-    FT_Set_Transform(entry->ft, &identity, &delta);
+    FT_Set_Transform(entry.ft, &identity, &delta);
 
     // No hinting: hinted stems snap to the pixel grid, which distorts shapes at
     // fractional sizes and fights subpixel placement. Chromium/GPUI rasterize
     // unhinted and let antialiasing + subpixel positioning carry the crispness.
     FT_Int32 load_flags =
         FT_LOAD_NO_HINTING | FT_LOAD_NO_AUTOHINT | FT_LOAD_TARGET_NORMAL | FT_LOAD_NO_BITMAP;
-    if (entry->color_capable) load_flags = FT_LOAD_NO_HINTING | FT_LOAD_NO_AUTOHINT | FT_LOAD_COLOR;
-    if (FT_Load_Glyph(entry->ft, glyph, load_flags) != 0) {
-        FT_Set_Transform(entry->ft, nullptr, nullptr);
+    if (entry.color_capable) load_flags = FT_LOAD_NO_HINTING | FT_LOAD_NO_AUTOHINT | FT_LOAD_COLOR;
+    if (FT_Load_Glyph(entry.ft, glyph, load_flags) != 0) {
+        FT_Set_Transform(entry.ft, nullptr, nullptr);
         return false;
     }
     // Color glyphs (CBDT/COLR): premultiplied BGRA straight from the strike.
-    if (entry->color_capable) FT_Render_Glyph(entry->ft->glyph, FT_RENDER_MODE_NORMAL);
-    if (entry->color_capable &&
-        entry->ft->glyph->bitmap.pixel_mode == FT_PIXEL_MODE_BGRA) {
-        FT_Set_Transform(entry->ft, nullptr, nullptr);
-        const FT_Bitmap& bitmap = entry->ft->glyph->bitmap;
+    if (entry.color_capable) FT_Render_Glyph(entry.ft->glyph, FT_RENDER_MODE_NORMAL);
+    if (entry.color_capable &&
+        entry.ft->glyph->bitmap.pixel_mode == FT_PIXEL_MODE_BGRA) {
+        FT_Set_Transform(entry.ft, nullptr, nullptr);
+        const FT_Bitmap& bitmap = entry.ft->glyph->bitmap;
         out.channels = 4;
         out.color = true;
         out.width = int(bitmap.width);
         out.height = int(bitmap.rows);
-        out.bearing_x = entry->ft->glyph->bitmap_left;
-        out.bearing_y = entry->ft->glyph->bitmap_top;
-        out.advance = float(entry->ft->glyph->advance.x) / 64.0f / strike_scale;
+        out.bearing_x = entry.ft->glyph->bitmap_left;
+        out.bearing_y = entry.ft->glyph->bitmap_top;
+        out.advance = float(entry.ft->glyph->advance.x) / 64.0f / strike_scale;
         out.scale_factor = strike_scale;
         if (out.width == 0 || out.height == 0) {
             out.pixels.clear();
@@ -1057,28 +1271,46 @@ bool rasterize(FontId id, uint32_t glyph, float px, GlyphBitmap& out, FontWeight
         }
         return true;
     }
-    // Only Inter-Regular ships with the project. SemiBold/Bold use FreeType's
-    // synthetic emboldening on the outline so the weight is visible instead of
-    // silently rendering as regular.
-    if (weight == FontWeight::SemiBold || weight == FontWeight::Bold) {
-        FT_GlyphSlot_Embolden(entry->ft->glyph);
+    // Synthetic weight for single static faces (or faces beyond the family's
+    // heaviest cut). Calibrated against Inter: the stem width grows ~0.0001875
+    // em per CSS weight unit, matching Regular->Medium/SemiBold/Bold exactly.
+    if (synthetic_delta > 0.0f && !entry.color_capable &&
+        entry.ft->glyph->format == FT_GLYPH_FORMAT_OUTLINE) {
+        const float ppem =
+            entry.ft->size && entry.ft->size->metrics.x_ppem > 0
+                ? float(entry.ft->size->metrics.x_ppem)
+                : px;
+        constexpr double kSyntheticEmPerWeight = 0.0001875;
+        const FT_Pos strength = FT_Pos(std::llround(
+            double(ppem) * 64.0 * kSyntheticEmPerWeight * double(synthetic_delta)));
+        if (strength > 0 &&
+            FT_Outline_EmboldenXY(&entry.ft->glyph->outline, strength, strength) == 0) {
+            FT_GlyphSlot slot = entry.ft->glyph;
+            if (slot->advance.x) slot->advance.x += strength;
+            if (slot->advance.y) slot->advance.y += strength;
+            slot->metrics.width += strength;
+            slot->metrics.height += strength;
+            slot->metrics.horiAdvance += strength;
+            slot->metrics.vertAdvance += strength;
+            slot->metrics.horiBearingY += strength;
+        }
     }
     if (italic) {
-        FT_GlyphSlot_Oblique(entry->ft->glyph);
+        FT_GlyphSlot_Oblique(entry.ft->glyph);
     }
-    if (FT_Render_Glyph(entry->ft->glyph, FT_RENDER_MODE_NORMAL) != 0) {
-        FT_Set_Transform(entry->ft, nullptr, nullptr);
+    if (FT_Render_Glyph(entry.ft->glyph, FT_RENDER_MODE_NORMAL) != 0) {
+        FT_Set_Transform(entry.ft, nullptr, nullptr);
         return false;
     }
-    FT_Set_Transform(entry->ft, nullptr, nullptr);
+    FT_Set_Transform(entry.ft, nullptr, nullptr);
 
-    const FT_Bitmap& bitmap = entry->ft->glyph->bitmap;
+    const FT_Bitmap& bitmap = entry.ft->glyph->bitmap;
     out.channels = 1;
     out.width = int(bitmap.width);
     out.height = int(bitmap.rows);
-    out.bearing_x = entry->ft->glyph->bitmap_left;
-    out.bearing_y = entry->ft->glyph->bitmap_top;
-    out.advance = float(entry->ft->glyph->advance.x) / 64.0f;
+    out.bearing_x = entry.ft->glyph->bitmap_left;
+    out.bearing_y = entry.ft->glyph->bitmap_top;
+    out.advance = float(entry.ft->glyph->advance.x) / 64.0f;
 
     if (out.width == 0 || out.height == 0) {
         out.pixels.clear();
@@ -1104,6 +1336,182 @@ bool rasterize(FontId id, uint32_t glyph, float px, GlyphBitmap& out, FontWeight
         }
     }
     return true;
+}
+
+// Blends two grayscale coverage bitmaps aligned on the baseline. Used to
+// interpolate continuous weights between adjacent static faces of a family
+// (e.g. Inter 400+500 at 425 -> 25% Medium coverage). No variable font needed.
+bool blend_gray_glyphs(const GlyphBitmap& a, const GlyphBitmap& b, float t, GlyphBitmap& out) {
+    if (a.color || b.color) return false;
+    out = GlyphBitmap{};
+    out.channels = 1;
+    out.advance = a.advance * (1.0f - t) + b.advance * t;
+    const bool has_a = a.width > 0 && a.height > 0 && !a.pixels.empty();
+    const bool has_b = b.width > 0 && b.height > 0 && !b.pixels.empty();
+    if (!has_a && !has_b) return true;
+
+    int left = 1000000, right = -1000000, top = -1000000, bottom = 1000000;
+    auto include = [&](const GlyphBitmap& g) {
+        left = std::min(left, g.bearing_x);
+        right = std::max(right, g.bearing_x + g.width);
+        top = std::max(top, g.bearing_y);
+        bottom = std::min(bottom, g.bearing_y - g.height);
+    };
+    if (has_a) include(a);
+    if (has_b) include(b);
+    const int w = right - left;
+    const int h = top - bottom;
+    out.width = w;
+    out.height = h;
+    out.bearing_x = left;
+    out.bearing_y = top;
+    if (w <= 0 || h <= 0) return true;
+
+    std::vector<float> coverage(size_t(w) * size_t(h), 0.0f);
+    auto add = [&](const GlyphBitmap& g, float k, bool present) {
+        if (!present || k <= 0.0f) return;
+        const int ox = g.bearing_x - left;
+        const int oy = top - g.bearing_y;
+        for (int y = 0; y < g.height; ++y) {
+            const uint8_t* src = g.pixels.data() + size_t(y) * size_t(g.width) * 4u;
+            float* dst = coverage.data() + size_t(oy + y) * size_t(w) + size_t(ox);
+            for (int x = 0; x < g.width; ++x) {
+                dst[x] += float(src[size_t(x) * 4u]) * k;
+            }
+        }
+    };
+    add(a, 1.0f - t, has_a);
+    add(b, t, has_b);
+
+    out.pixels.resize(size_t(w) * size_t(h) * 4u);
+    for (size_t i = 0; i < coverage.size(); ++i) {
+        const float v = std::clamp(coverage[i], 0.0f, 255.0f);
+        const uint8_t c = uint8_t(v + 0.5f);
+        out.pixels[i * 4u + 0] = c;
+        out.pixels[i * 4u + 1] = c;
+        out.pixels[i * 4u + 2] = c;
+        out.pixels[i * 4u + 3] = 255;
+    }
+    return true;
+}
+
+struct WeightPlan {
+    FontId low = kInvalidFont;
+    FontId high = kInvalidFont;
+    float mix = 0.0f;
+    float target = 400.0f;
+    bool variable = false;
+};
+
+WeightPlan plan_weight(FontId id, const FaceEntry& base, float requested) {
+    WeightPlan plan;
+    plan.low = id;
+    plan.target = std::clamp(requested > 0.0f ? requested : float(base.weight), 1.0f, 1000.0f);
+    if (base.has_wght) {
+        plan.variable = true;
+        return plan;
+    }
+    if (base.color_capable || base.family.empty()) return plan;
+
+    FontDb& d = db();
+    const std::string family = FontDb::lower_ascii(base.family);
+    FontId lower = kInvalidFont;
+    FontId upper = kInvalidFont;
+    float lower_w = -1.0f;
+    float upper_w = 1e9f;
+    const uint64_t base_sig = base.glyph_sig;
+    auto consider = [&](FontId candidate) {
+        if (candidate == kInvalidFont || candidate >= d.faces.size()) return;
+        const FaceEntry& face = d.faces[candidate];
+        if (face.has_wght || face.color_capable || face.italic != base.italic) return;
+        // Same family name is not enough: different font files/versions can
+        // reorder glyph IDs, so blending their glyphs corrupts shapes.
+        if (face.glyph_sig != base_sig) return;
+        if (FontDb::lower_ascii(face.family) != family) return;
+        const float w = float(face.weight);
+        if (w <= plan.target && w > lower_w) {
+            lower_w = w;
+            lower = candidate;
+        }
+        if (w >= plan.target && w < upper_w) {
+            upper_w = w;
+            upper = candidate;
+        }
+    };
+    for (auto it = d.families.lower_bound({family, {0, false}});
+         it != d.families.end() && it->first.first == family; ++it) {
+        consider(it->second);
+    }
+    consider(id);
+
+    if (lower != kInvalidFont && upper != kInvalidFont && lower != upper &&
+        lower_w < plan.target && plan.target < upper_w) {
+        plan.low = lower;
+        plan.high = upper;
+        plan.mix = (plan.target - lower_w) / (upper_w - lower_w);
+    } else if (lower != kInvalidFont) {
+        plan.low = lower;
+    } else if (upper != kInvalidFont) {
+        plan.low = upper;
+    }
+    return plan;
+}
+
+} // namespace
+
+bool rasterize(FontId id, uint32_t glyph, float px, GlyphBitmap& out, float weight,
+               bool italic, float subpixel_x) {
+    out = GlyphBitmap{};
+    FontDb& d = db();
+    FaceEntry* base = d.get(id);
+    if (!base) return false;
+    const float requested = weight > 0.0f ? weight : float(base->weight);
+    const WeightPlan plan = plan_weight(id, *base, requested);
+
+    if (plan.variable) {
+        FaceEntry* face = d.get(plan.low);
+        if (!face) return false;
+        apply_ft_weight(*face, plan.target);
+        set_face_size(*face, px);
+        return rasterize_face(*face, glyph, px, out, 0.0f, italic, subpixel_x);
+    }
+
+    if (plan.high != kInvalidFont && plan.high != plan.low) {
+        FaceEntry* low = d.get(plan.low);
+        FaceEntry* high = d.get(plan.high);
+        if (low && high && low->ft && high->ft &&
+            glyph < FT_UInt(low->ft->num_glyphs) && glyph < FT_UInt(high->ft->num_glyphs)) {
+            set_face_size(*low, px);
+            set_face_size(*high, px);
+            GlyphBitmap a;
+            GlyphBitmap b;
+            const bool ok_a = rasterize_face(*low, glyph, px, a, 0.0f, italic, subpixel_x);
+            const bool ok_b = rasterize_face(*high, glyph, px, b, 0.0f, italic, subpixel_x);
+            if (ok_a && ok_b && blend_gray_glyphs(a, b, plan.mix, out)) return true;
+            if (ok_a) {
+                out = std::move(a);
+                return true;
+            }
+            if (ok_b) {
+                out = std::move(b);
+                return true;
+            }
+        }
+    }
+
+    FaceEntry* face = d.get(plan.low != kInvalidFont ? plan.low : id);
+    if (!face) return false;
+    if (face->has_wght) {
+        apply_ft_weight(*face, plan.target);
+        set_face_size(*face, px);
+    } else if (!face->color_capable) {
+        set_face_size(*face, px);
+    }
+    float synthetic_delta = 0.0f;
+    if (!face->has_wght && !face->color_capable && plan.target > float(face->weight)) {
+        synthetic_delta = plan.target - float(face->weight);
+    }
+    return rasterize_face(*face, glyph, px, out, synthetic_delta, italic, subpixel_x);
 }
 
 } // namespace bamboo::txt

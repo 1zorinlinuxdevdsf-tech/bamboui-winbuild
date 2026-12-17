@@ -18,8 +18,11 @@ tiempo de build). Ambas listas salen de buscar los nombres en el árbol.
 
 | Variable | Dónde | Qué hace |
 | --- | --- | --- |
-| `BAMBOO_CLICK_TRACE` | `src/core/app.cpp`, `src/input/input.cpp` | Forense de clicks: cada press/release se loguea. |
-| `BAMBOO_SCROLL_TRACE` | `src/core/app.cpp`, `src/gpu/dawn/context.cpp` | Traza de gestos de scroll. |
+| `BAMBOO_CLICK_TRACE` | `src/core/app.cpp`, `src/input/input.cpp` | Forense de clicks: cada press/release se loguea con la rama de despacho. |
+| `BAMBOO_FRAME_LOG` | `src/core/app.cpp` | Línea `[frame] t/dt/cpu/nodes/gen` por frame y `[render] wall/cpu` por render; útil para pacing de scroll y rebuilds. |
+| `BAMBOO_FPS_LOG` | `src/core/app.cpp` | Cada ~60 frames presentados imprime `[fps]`: fps sostenido, ms medio y promedios de text/paint/blur/present/snap/draws/textcalls. |
+| `BAMBOO_REBUILD_TRACE` | `src/core/app.cpp` | Línea `[rebuild] gen/nodes/build/layout/scroll` por reconstrucción del árbol. |
+| `BAMBOO_SCROLL_TRACE` | `src/core/app.cpp`, `src/gpu/dawn/context.cpp` | Traza de wheel, pasos suaves y resumen de frame de scroll (draw/paint/blur/draws). |
 | `BAMBOO_SCROLL_DEBUG` | `src/core/embedded.cpp` | Dump de scroll en modo embebido. |
 | `BAMBOO_LAYOUT_DEBUG` | `src/layout/layout.cpp` | Avisa cuando el espacio libre es negativo en un contenedor. |
 | `BAMBOO_INSPECT` | `src/core/embedded.cpp` | Dump del árbol colocado en modo embebido. |
@@ -39,6 +42,12 @@ tiempo de build). Ambas listas salen de buscar los nombres en el árbol.
 | --- | --- | --- |
 | `BAMBOO_DEVTOOLS` | `src/devtools/devtools.cpp` | «1» abre el inspector al arrancar la app (lo lee App::run). |
 | `BAMBOO_DEVTOOLS_BIN` | `src/devtools/devtools.cpp` | Ruta explícita del binario bamboo_devtools (si no, junto al ejecutable de la app). |
+
+### Ejemplos / apps
+
+Leídas en `examples/effects_lab/main.cpp`: `BAMBOO_VSYNC` (`0`/otro valor
+desactiva o activa vsync; la app lo activa por defecto), `BAMBOO_LAB_W` y
+`BAMBOO_LAB_H` (ancho/alto lógico de la ventana, default 1600×1000).
 
 ### Iconos
 

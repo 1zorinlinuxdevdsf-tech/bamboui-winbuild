@@ -11,6 +11,8 @@ struct TextProps {
     std::string value{};
     float size = 15.0f;
     FontWeight weight = FontWeight::Regular;
+    // Precise numeric weight (CSS 1..1000); 0 = use weight.
+    float weight_num = 0.0f;
     std::string font_family; // empty = default font
     float line_height = 1.35f;
     float letter_spacing = 0.0f;

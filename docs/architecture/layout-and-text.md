@@ -35,7 +35,9 @@ eje auto desde el definido.
 El scroll **no** pasa por aquí en régimen: la rueda anima un objetivo y
 `step_scroll` desplaza los rects ya colocados de cada viewport en
 movimiento, devolviendo true mientras dure el gesto. Solo el modo
-virtualizado reconstruye al rodar, porque debe pintar otra ventana de filas.
+virtualizado reconstruye cuando el offset actual sale del span de filas
+construido, para pintar otra ventana; ese rebuild se hace dentro del
+intervalo del frame de scroll y no añade un present extra.
 
 ## Texto: FreeType + HarfBuzz + ICU
 
@@ -51,6 +53,16 @@ virtualizado reconstruye al rodar, porque debe pintar otra ventana de filas.
   (css2 → TTFs cacheados en `~/.cache/bamboo/fonts`, vía `font_fetcher.cpp`).
   Un codepoint sin cubrir cae a `fallback_font()`, que carga perezosamente
   caras Noto (p. ej. hebreo/árabe) la primera vez que falta un glifo.
+
+  **Firmas de glifos entre caras.** Dos caras con el mismo nombre de familia
+  pueden venir de orígenes distintos (Inter embebida, Google Fonts, sistema) y
+  asignar **glyph IDs distintos** a los mismos caracteres. Por eso cada
+  `FaceEntry` guarda un `glyph_sig` de compatibilidad y `plan_weight()`
+  solo mezcla caras de la misma familia cuando comparten firma; el shaping y
+  el rasterizado de un texto usan siempre la misma tabla de glifos. Esto evita
+  que cambiar a un tema sin `uiFontFamily` propio (que caía a la Inter del
+  sistema tras cargar Google/system fonts) corrompa los glifos con IDs
+  mezclados.
 - `text_layout.cpp` — shaping con HarfBuzz (clusters por glifo), quiebre
   de línea con las oportunidades de ICU (incluye bidi y grafemas), y
   colocación de runs con enlaces clicables (regiones en coordenadas de

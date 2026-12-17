@@ -1,5 +1,6 @@
 #pragma once
 #include <bamboo/ui/color.hpp>
+#include <bamboo/ui/paint.hpp>
 #include <bamboo/ui/scroll.hpp>
 #include <bamboo/ui/shadow.hpp>
 #include <bamboo/ui/units.hpp>
@@ -20,7 +21,30 @@ enum class Overlap : uint8_t { Avoid, Allow };
 enum class DragAxis : uint8_t { Free, Horizontal, Vertical };
 enum class TextAlign : uint8_t { Start, Center, End };
 enum class TextWrap : uint8_t { NoWrap, Wrap, Ellipsis, Balance };
-enum class FontWeight : uint16_t { Regular = 400, Medium = 500, SemiBold = 600, Bold = 700 };
+enum class FontWeight : uint16_t {
+    Thin = 100,
+    ExtraLight = 200,
+    Light = 300,
+    Regular = 400,
+    Medium = 500,
+    SemiBold = 600,
+    Bold = 700,
+    ExtraBold = 800,
+    Black = 900
+};
+
+// Numeric weight helpers (CSS range 1..1000). A precise weight > 0 overrides
+// the enum value; 0 means "use the enum". Fine weights such as 425 or 550
+// interpolate between available faces, or use calibrated synthetic weight.
+inline constexpr float font_weight_value(FontWeight w, float precise = 0.0f) {
+    return precise > 0.0f ? precise : static_cast<float>(static_cast<uint16_t>(w));
+}
+inline constexpr FontWeight font_weight_from(float w) {
+    if (!(w > 0.0f)) w = 400.0f;
+    if (w < 1.0f) w = 1.0f;
+    else if (w > 1000.0f) w = 1000.0f;
+    return static_cast<FontWeight>(static_cast<uint16_t>(w + 0.5f));
+}
 
 // Backdrop effects (components/effects). The renderer blurs what is already
 // painted behind the node and blends it back with an optional vertical mask.
@@ -64,55 +88,6 @@ inline GridTemplate equal_tracks(int n) {
 
 enum class EffectKind : uint8_t { None, Blur, LiquidGlass, Grain, BorderBeam, Vibrancy };
 
-// Liquid-glass optics: the single-lens path of bilalgursen/liquid-glass (MIT).
-// Like the reference, every glass is 120 design units tall whatever its size,
-// so a button and a panel bend, shade and light in proportion. The backdrop
-// already painted behind the node is magnified, bent inwards at the rim and
-// split into colours there, covered by the tint, shaded inside the rim, lit
-// along it, and the rim mirrors what surrounds the glass.
-struct LiquidGlass {
-    // x the reference's rim bend (44 design units). 0 disables the bend.
-    float refraction = 1.0f;
-    // Magnification of the middle (0 = none).
-    float magnify = 0.0f;
-    // Colour split at the rim.
-    float dispersion = 0.12f;
-    // How sharply the bend falls off from the rim inwards.
-    float bend_curve = 1.6f;
-    // Bevel width in logical px; 0 = the reference's (0.42 x the height,
-    // kept within a square corner).
-    float bevel = 0.0f;
-    // Frost: gaussian blur in logical px, like CSS blur() (0 = sharp glass).
-    float blur = 0.0f;
-    // How much the tint covers what shows through (0 = invisible, 1 = solid).
-    float tint = 0.6f;
-    // Tint colour. Transparent = the reference's: white on a light page,
-    // black on a dark one.
-    Color tint_color = colors::transparent;
-    // Saturation of what shows through (1 = unchanged).
-    float saturation = 1.0f;
-    // x the rim light (and what the rim mirrors), x the fresnel glow.
-    float rim = 1.0f;
-    float fresnel = 1.0f;
-    // Light on the glass, all of it.
-    float light = 1.0f;
-    // Direction the rim light leans to, in degrees (270 = up, the reference's
-    // light without a cursor).
-    float light_angle = 270.0f;
-    // The rim light leans towards the pointer while it is near (the
-    // reference's cursorLight). Needs repaints on pointer motion, which the
-    // host schedules only while such glass is on screen.
-    bool cursor_light = true;
-    // x what the rim mirrors of the surroundings (0 = nothing).
-    float mirror = 1.0f;
-    // x the drop shadow under the glass (0 = none, as a card whose shadow is
-    // its own Style::shadow).
-    float shadow = 1.0f;
-};
-
-// Mix of two glasses, field by field: what a hover transition paints.
-LiquidGlass mix(const LiquidGlass& a, const LiquidGlass& b, float t);
-
 // Film grain + ordered dithering over the element's already painted content.
 // Unlike blur/glass (which replace the backdrop *behind* the node), grain is a
 // post-content pass: the node's background, children and text are captured
@@ -136,6 +111,7 @@ struct Grain {
 
 // Field-by-field mix, for hover transitions.
 Grain mix(const Grain& a, const Grain& b, float t);
+BorderGradient mix(const BorderGradient& a, const BorderGradient& b, float t);
 
 // Animated border: a conic gradient along the node's outline, with an
 // optional bright arc travelling around it and a soft outer glow. Like grain
@@ -220,17 +196,6 @@ Effect mix(const Effect& a, const Effect& b, float t);
 // is just the highest index the engine reserves for hosts.
 inline constexpr int kOverlayIndex = 1000;
 
-// Linear background gradient, measured in the node's own box. `from` paints at
-// the start of the axis and `to` at the end; the angle is in degrees, 0 being
-// left to right and 90 top to bottom. Each stop carries its own alpha, so a
-// fade-out is the same path as a ramp between two hues.
-struct Gradient {
-    Color from = colors::transparent;
-    Color to = colors::transparent;
-    float angle = 0.0f;
-    bool enabled = false;
-};
-
 // POD style block. ~300 bytes, lives inside Element and is copied into the
 // frame arena by every mutator (write-through), so chains never allocate.
 struct Style {
@@ -301,6 +266,9 @@ struct Style {
     float superellipse = 0.0f;
     float border_width = 0.0f;
     Color border_color = colors::transparent;
+    // Optional progressive border paint. When enabled it replaces border_color
+    // with an RGBA gradient along the border ring (hue + opacity/transparency).
+    BorderGradient border_gradient{};
     ShadowStack shadows{};
     // Paint-only animation transform: the renderer offsets this node and its
     // whole subtree and scales the node's own paint. Layout and hit-testing
@@ -322,6 +290,9 @@ struct Style {
     // text
     float font_size = 0.0f;
     FontWeight font_weight = FontWeight::Regular;
+    // Precise numeric weight (CSS 1..1000, e.g. 425, 500, 550, 600).
+    // 0 = use font_weight. Set with Element::font_weight_num()/font_weight(float).
+    float font_weight_num = 0.0f;
     // Named font family (empty = host default). Resolved against the font
     // registry by (family, font_weight, italic runs) at shaping time.
     std::string font_family;

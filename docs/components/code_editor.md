@@ -2,7 +2,7 @@
 title: "CodeEditor (code_editor)"
 group: components
 order: 40
-summary: "Editor completo como superficie enfocable: buffer piece-table, selección propia, gutter, scroll virtualizado, decoraciones tree-sitter modulares vía SyntaxProvider del host y marcadores de espacios/tabs como decorations con API."
+summary: "Editor completo como superficie enfocable: buffer piece-table, selección propia, gutter, scroll virtualizado, decoraciones tree-sitter modulares vía SyntaxProvider del host, modo solo lectura y visor diff integrado con API de estado, resumen y selección de texto."
 ---
 
 # CodeEditor — `code_editor`
@@ -473,6 +473,140 @@ En Scrakk Studio la implementación vive tras su sistema de extensiones
 `queries/*.scm`): el editor pide, la app responde. QUÉ lenguajes existen es
 decisión del host; CÓMO se piden es contrato del componente.
 
+## Solo lectura
+
+Además de `CodeEditorProps::read_only`, una instancia existente se puede
+bloquear o desbloquear en caliente:
+
+```cpp
+bamboo::code_editor::set_editor_read_only(ui, "mi_editor", true);
+bool ro = bamboo::code_editor::editor_read_only("mi_editor"); // true
+bamboo::code_editor::clear_editor_read_only(ui, "mi_editor"); // vuelve a props.read_only
+```
+
+En solo lectura el buffer no acepta teclado, pegado, corte, undo/redo ni
+`set_editor_text` / `insert_editor_text` / `replace_editor_range`; el caret,
+scroll, copia y selección siguen disponibles. El modo diff fuerza
+`read_only` siempre, por encima de cualquier override del host.
+
+## Visor diff
+
+El componente `code_editor` puede presentar un documento diff en lugar del
+buffer editable. No hay contenido hardcodeado: todo llega por tipos de datos
+y APIs en `CodeEditorApi.hpp`.
+
+### Datos y construcción del diff
+
+`CodeDiff` contiene `files` (`CodeDiffFile`). Cada
+archivo lleva ruta, ruta vieja para renombres, `status` (Modified / Added /
+Deleted / Renamed / Copied), `binary`, `hunks` y los textos completos
+`old_text`/`new_text` cuando el diff es source-backed (permite desplegar
+contexto sin cambios). Cada `CodeDiffHunk` tiene cabecera unificada
+(`old_start`, `old_count`, `new_start`, `new_count`, `section`) y líneas
+`CodeDiffLine` con `kind` (Context / Added / Removed), números de línea
+opcionales, texto, rangos de cambio intra-línea y marca `no_newline`.
+
+Dos constructores cubren los casos habituales:
+
+```cpp
+#include <bamboo/components/code_editor/CodeEditorApi.hpp>
+
+// 1. Dos textos completos -> un archivo con hunks, emparejamiento y
+//    resaltado de palabras intra-línea.
+auto file = bamboo::code_editor::diff_file_from_texts(
+    "src/net/backoff.rs", old_text, new_text, /*context_lines=*/3);
+
+// 2. Un parche unificado / git diff -> lista de archivos.
+std::vector<bamboo::code_editor::CodeDiffFile> files =
+    bamboo::code_editor::parse_diff_patch(patch_text);
+
+bamboo::code_editor::CodeDiff doc;
+doc.files.push_back(std::move(file));
+```
+
+### API de estado
+
+```cpp
+bamboo::code_editor::set_editor_diff(ui, "diff_editor", std::move(doc));
+bool active = bamboo::code_editor::editor_has_diff("diff_editor");
+
+bamboo::code_editor::set_editor_diff_mode(
+    ui, "diff_editor", bamboo::code_editor::DiffViewMode::Split);
+auto mode = bamboo::code_editor::editor_diff_mode("diff_editor");
+
+bamboo::code_editor::clear_editor_diff(ui, "diff_editor");
+```
+
+`set_editor_diff` cambia la instancia a modo revisión y la deja read-only.
+`clear_editor_diff` vuelve al editor normal conservando el override de
+read-only o `props.read_only`.
+
+### Modo de vista sin chrome propio
+
+El visor no pinta barra superior, título ni botones de modo: ocupa todo el
+alto disponible. El layout Unified/Split se controla desde el chrome del
+host con `set_editor_diff_mode` / `editor_diff_mode`, por ejemplo como
+opciones del menú contextual de la tab que aloja el diff (en Scrakk la tab
+de diff usa el `context_menu` global con las opciones Unificado / Dividido y
+un check en la activa). El modo por defecto es **Unified** (botón
+`Unificado` en el menú).
+
+### Resumen para cualquier componente
+
+La API expone los totales calculados (sin números hardcodeados) para que
+tabs, badges, status bars u otro chrome de la app los pinten como quieran:
+
+```cpp
+bamboo::code_editor::DiffSummary total =
+    bamboo::code_editor::diff_summary(doc);          // antes de set_editor_diff
+bamboo::code_editor::DiffSummary live =
+    bamboo::code_editor::editor_diff_summary("diff_editor"); // estado vivo
+std::vector<bamboo::code_editor::DiffFileSummary> per_file =
+    bamboo::code_editor::editor_diff_files("diff_editor");
+// total.files, total.additions, total.deletions
+```
+
+En Scrakk la tab de archivo usa `editor_diff_summary` para mostrar
+`+N` en verde y `−M` en rojo junto al nombre, y el resto de componentes
+puede consultar `diff_summary` / `editor_diff_summary` sin depender del
+visor.
+
+### Comportamiento del visor
+
+- **Sin barra superior:** el visor no pinta contenedor de título ("Changes"),
+  totales ni botones; las filas del diff empiezan en el borde superior.
+- **Unified / Split:** `set_editor_diff_mode` cambia el layout por filas; los
+  archivos añadidos o borrados usan una sola columna a ancho completo en
+  Split. El cambio conserva los datos del documento y reconstruye las filas.
+- **Cabecera de archivo:** en documentos con varios archivos hay cabecera por
+  archivo con ruta, estado y `+N / −M`; no es colapsable. En un documento de
+  un solo archivo no se pinta cabecera repetida: el nombre vive en la tab,
+  evitando duplicar el nombre dentro del diff.
+- **Resaltado:** sintaxis por `SyntaxProvider` (capturas cacheadas por lado
+  old/new, spans multilínea incluidos) y cambios intra-línea emparejando
+  líneas borradas/agregadas con diff de tokens; fondos de línea, gutter,
+  barra lateral de 3 px y números de línea coloreados derivados del
+  `Theme` activo (rojo/verde con los roles del tema).
+- **Contexto plegado:** los rangos sin cambios entre hunks se pliegan con
+  `N unmodified lines`; los botones de gutter despliegan 20 líneas
+  (arriba/abajo o ambos extremos) o todo el rango, y el texto también
+  despliega. Sin textos completos (parche patch-only) el rango se muestra
+  pero no se puede desplegar.
+- **Selección y copia:** arrastrar sobre el texto del código selecciona texto
+  real entre líneas y `Ctrl+C` copia esa selección (o la línea seleccionada
+  por número con click en el gutter). `↑`/`↓` mueven la selección de
+  línea y `Esc` la limpia. La selección de texto usa el modelo nativo de
+  BamboUI: los nodos de código son `text_selectable(true)` y el texto se
+  extrae con los runs de sintaxis incluidos.
+- **Virtualización:** las filas se construyen en una ventana alrededor del
+  offset de scroll con overscan de 24 filas; el viewport se marca
+  `virtualized(virtual_row_height = línea)` para reconstruir la ventana
+  cuando el scroll sale del span. El scroll horizontal recorre las líneas
+  largas con barra propia.
+- **Solo lectura:** en modo diff no se adjuntan los handlers de teclado/
+  puntero del editor editable; `set_editor_text`, undo/redo, cut/paste y
+  cualquier API de edición devuelven falso.
+
 ## Anatomía interna (componente-app)
 
 ```text
@@ -482,6 +616,8 @@ logic/selection/     selección propia (anchor/focus, multi-cursor futuro)
 logic/movement/      motions: palabra/línea/página con goal column
 logic/history/       undo/redo con coalescing de tecleo y borrado
 logic/syntax_client/ tree-sitter incremental (ts_tree_edit + reparse)
+logic/diff/          modelo de datos, motor LCS/tokens, parser de parches,
+                     estado de filas/piegues y resaltado por lado
 logic/decorations/   contrato común + registry + una carpeta por decoración
   highlight/         highlights.scm -> runs por línea (captura -> token de tema)
   indent_guides/     modelo whitespace (estilo Innerta): columna visual del
@@ -493,6 +629,8 @@ logic/decorations/   contrato común + registry + una carpeta por decoración
   bracket_match/     pareja de brackets del config alrededor del caret
   word_highlight/    ocurrencias de la palabra bajo el caret en la ventana
 ui/viewport/         líneas visibles + gutter + spacers (virtualización)
+ui/diff/             visor diff: filas virtualizadas, gutter, cabeceras,
+                     pliegues y selección
 ui/input/            teclado/char/puntero → comandos del buffer
 ```
 

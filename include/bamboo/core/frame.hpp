@@ -92,6 +92,15 @@ struct ShapePaint {
     float corner_radius = 0.0f;
 };
 
+// One lightweight colored rectangle painted by a node. Coordinates are local
+// to the node's own box, so moving/animating the node moves its whole batch.
+// A batched node costs one element/layout/snapshot entry and one compact rect
+// loop in the renderer (used by dense data visualizations like the minimap).
+struct RectPaint {
+    Rect rect{};
+    Color color{};
+};
+
 struct Node {
     NodeKind kind = NodeKind::Container;
     Style style{};
@@ -106,6 +115,8 @@ struct Node {
     // Analytic shape painted inside this node's box. Both colors invisible
     // means "no shape", so ordinary containers pay nothing for it.
     ShapePaint shape_paint{};
+    // Lightweight colored rectangles painted in this node's local box.
+    std::vector<RectPaint> paint_rects{};
     // Raster image source. Empty for normal nodes; image components use this.
     std::string image_path{};
     ImageFit image_fit = ImageFit::Stretch;
@@ -225,6 +236,14 @@ struct Node {
     // how an open menu or popover dismisses itself. The press is not consumed:
     // it still reaches whatever sits under the pointer.
     std::function<void()> on_click_outside{};
+    // Scroll offset changed in place (smooth wheel glide, scrollbar thumb
+    // drag) after the viewport updated its offset/scrollbar rects. Receives
+    // y, x, max_y, max_x offsets. Components that follow a viewport (an
+    // minimap) update their existing nodes in place instead of forcing a
+    // full tree rebuild during scrolling. Invoked in place (no std::function
+    // copy): handlers must only adjust existing nodes/state, never rebuild
+    // the frame or create nodes.
+    std::function<void(float, float, float, float)> on_scroll{};
     // Local normalized x, or y for drag_vertical nodes, while the pointer is
     // dragged over this node. Sliders use it; other controls can ignore it.
     std::function<void(float)> on_drag{};
@@ -260,6 +279,7 @@ struct Node {
     std::function<void(float, float)> on_pointer_up{};
     std::function<void()> on_hover_enter{};
     std::function<void()> on_hover_leave{};
+    std::function<void(float, float)> on_hover_move{};
     // Bitmask of core::Shortcut values disabled for this node. Global policy is
     // handled by bamboo::shortcuts.
     uint32_t disabled_shortcuts = 0;
@@ -334,6 +354,13 @@ struct Node {
     float intrinsic_w = 0.0f;
     float intrinsic_h = 0.0f;
     int text_lines = 0;
+    // Local geometry of the last wrapped text line (relative to the text
+    // node box) so overlays like the streaming caret sit after the last glyph
+    // without participating in text layout or wrapping.
+    float text_last_line_x = 0.0f;
+    float text_last_line_y = 0.0f;
+    float text_last_line_w = 0.0f;
+    float text_last_line_h = 0.0f;
     // Text layout memo for the arrange pass: a reflow (scroll, sibling
     // resize) at the same width and generation reuses it and only shifts the
     // link boxes, instead of re-breaking and re-placing every line.

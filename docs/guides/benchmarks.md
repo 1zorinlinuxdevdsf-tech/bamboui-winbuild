@@ -103,6 +103,28 @@ valiendo como método:
 
 Re-mide en tu máquina antes de citar un número en un informe.
 
+## Stress de efectos: effects_lab
+
+`examples/effects_lab` es la app de estrés del renderer: usa todas las
+familias de componentes y mantiene activos liquid glass, blur, vibrancy,
+grain, border beam, sombras, animaciones y controles interactivos. No es un
+benchmark de warm start (no usa `BAMBOO_BENCH`): su métrica es el ritmo
+sostenido con `BAMBOO_FPS_LOG=1`:
+
+```bash
+BAMBOO_FPS_LOG=1 ./build/bamboo_effects_lab_example
+# BAMBOO_VSYNC=0/1 y BAMBOO_LAB_W / BAMBOO_LAB_H para tamaño de ventana
+```
+
+En la máquina de referencia (Intel HD Graphics 2500, Vulkan Mesa, 1600×1000
+lógicos) el pase de 15 muestras consecutivas de `[fps]` quedó en **60.0 fps
+/ 16.67 ms** sin caídas, con blur y glass activos y la animación de fondo
+actualizándose a 30 Hz mediante clips paint-only `paint_hz: 30`
+(`animations/global/lab_drift*.json`) sin reconstruir el árbol por tick.
+Los toggles de la UI permiten apagar efectos o la animación para comparar;
+el objetivo de referencia es no sacrificar resolución ni kernels para
+llegar a 60 fps.
+
 ## Siguientes pasos
 
 - [Devtools](devtools.md) — inspeccionar el árbol que el benchmark midió.

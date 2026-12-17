@@ -2,11 +2,129 @@
 #include <bamboo/core/app.hpp>
 #include <bamboo/component/entry.hpp>
 #include <bamboo/components/code_editor/CodeEditorApi.hpp>
+#include <bamboo/components/scroll/ScrollApi.hpp>
 #include "../logic/editor_state.hpp"
 #include "../ui/viewport/viewport.hpp"
 #include "../ui/CodeEditorUi.hpp"
 
 namespace bamboo::code_editor {
+
+namespace {
+
+std::string_view trim_minimap_text(std::string_view text) {
+    while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) {
+        text.remove_prefix(1);
+    }
+    while (!text.empty() && (text.back() == ' ' || text.back() == '\t')) {
+        text.remove_suffix(1);
+    }
+    return text;
+}
+
+int minimap_hex_digit(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+bool minimap_parse_hex(std::string_view text, Color& out) {
+    if (text.size() < 2 || text.front() != '#') return false;
+    text.remove_prefix(1);
+    if (text.size() != 3 && text.size() != 6 && text.size() != 8) return false;
+    for (char c : text) {
+        if (minimap_hex_digit(c) < 0) return false;
+    }
+    if (text.size() == 3) {
+        out = Color{uint8_t(minimap_hex_digit(text[0]) * 17),
+                    uint8_t(minimap_hex_digit(text[1]) * 17),
+                    uint8_t(minimap_hex_digit(text[2]) * 17), 255};
+        return true;
+    }
+    const auto byte = [&](size_t i) {
+        return uint8_t(minimap_hex_digit(text[i]) * 16 +
+                       minimap_hex_digit(text[i + 1]));
+    };
+    out = Color{byte(0), byte(2), byte(4),
+                text.size() == 8 ? byte(6) : uint8_t(255)};
+    return true;
+}
+
+Color minimap_parse_color(std::string_view text, Color fallback) {
+    text = trim_minimap_text(text);
+    if (text.empty()) return fallback;
+    if (text == "none" || text == "transparent") return colors::transparent;
+    const Theme& theme = Theme::current();
+    if (text == "bg") return theme.bg;
+    if (text == "surface") return theme.surface;
+    if (text == "surface_alt") return theme.surface_alt;
+    if (text == "fg") return theme.fg;
+    if (text == "fg_muted") return theme.fg_muted;
+    if (text == "border") return theme.border;
+    if (text == "primary") return theme.primary;
+    if (text == "primary_fg") return theme.primary_fg;
+    if (text == "danger") return theme.danger;
+    if (text == "success") return theme.success;
+    Color parsed;
+    if (minimap_parse_hex(text, parsed)) return parsed;
+    return fallback;
+}
+
+void parse_minimap_props(const Props& props, MinimapOptions& out) {
+    out.enabled = props.boolean("minimap", out.enabled);
+    out.interactive = props.boolean("minimap_interactive", out.interactive);
+    out.show_viewport = props.boolean("minimap_show_viewport", out.show_viewport);
+    out.width = static_cast<float>(props.number("minimap_width", out.width));
+    out.width_fraction =
+        static_cast<float>(props.number("minimap_width_fraction", out.width_fraction));
+    out.min_width_columns = static_cast<float>(
+        props.number("minimap_min_width_columns", out.min_width_columns));
+    out.max_width_columns = static_cast<float>(
+        props.number("minimap_max_width_columns", out.max_width_columns));
+    out.column_width =
+        static_cast<float>(props.number("minimap_column_width", out.column_width));
+    out.line_height =
+        static_cast<float>(props.number("minimap_line_height", out.line_height));
+    out.line_fill =
+        static_cast<float>(props.number("minimap_line_fill", out.line_fill));
+    out.min_segment_width = static_cast<float>(
+        props.number("minimap_min_segment_width", out.min_segment_width));
+    out.min_line_thickness = static_cast<float>(
+        props.number("minimap_min_line_thickness", out.min_line_thickness));
+    out.max_segments_per_line = static_cast<int>(
+        props.number("minimap_max_segments_per_line", out.max_segments_per_line));
+    out.tab_columns =
+        static_cast<int>(props.number("minimap_tab_columns", out.tab_columns));
+    out.merge_gap_columns = static_cast<int>(
+        props.number("minimap_merge_gap_columns", out.merge_gap_columns));
+    out.padding = static_cast<float>(props.number("minimap_padding", out.padding));
+    out.opacity = static_cast<float>(props.number("minimap_opacity", out.opacity));
+    out.viewport_min_height = static_cast<float>(
+        props.number("minimap_viewport_min_height", out.viewport_min_height));
+    out.viewport_border_width = static_cast<float>(
+        props.number("minimap_viewport_border_width", out.viewport_border_width));
+    out.wheel_lines =
+        static_cast<float>(props.number("minimap_wheel_lines", out.wheel_lines));
+
+    auto read_color = [&](const char* key, Color& slot) {
+        const std::string text = props.string(key, "");
+        if (!text.empty()) slot = minimap_parse_color(text, slot);
+    };
+    read_color("minimap_background", out.background);
+    read_color("minimap_viewport", out.viewport_fill);
+    read_color("minimap_viewport_hover", out.viewport_hover_fill);
+    read_color("minimap_viewport_active", out.viewport_active_fill);
+    read_color("minimap_viewport_border", out.viewport_border);
+    read_color("minimap_text_color", out.text_color);
+    read_color("minimap_keyword_color", out.keyword_color);
+    read_color("minimap_string_color", out.string_color);
+    read_color("minimap_comment_color", out.comment_color);
+    read_color("minimap_number_color", out.number_color);
+    read_color("minimap_type_color", out.type_color);
+    read_color("minimap_punctuation_color", out.punctuation_color);
+}
+
+} // namespace
 
 Element build(Ui& ui, const CodeEditorProps& props) { return ui::build(ui, props); }
 
@@ -79,6 +197,68 @@ bool editor_replace_selection(Ui& ui, std::string_view name,
 
 } // namespace
 
+bool set_editor_text(Ui& ui, std::string_view name, std::string text) {
+    logic::EditorState& state = logic::editor_state_for(name);
+    if (state.read_only) return false;
+    if (state.buffer.text() == text) return false;
+    state.buffer.set_text(std::move(text));
+    state.undo.clear();
+    state.selection.collapse(std::min(state.selection.focus, state.buffer.size()));
+    state.motion.goal_valid = false;
+    notify_editor_state(ui, name, state, true);
+    return true;
+}
+
+bool insert_editor_text(Ui& ui, std::string_view editor_name, std::string_view text) {
+    logic::EditorState& state = logic::editor_state_for(editor_name);
+    if (state.read_only || text.empty()) return false;
+    return editor_replace_selection(ui, editor_name, state, text);
+}
+
+bool replace_editor_range(Ui& ui, std::string_view editor_name, uint32_t start,
+                          uint32_t end, std::string_view text) {
+    logic::EditorState& state = logic::editor_state_for(editor_name);
+    if (state.read_only) return false;
+    start = std::min(start, state.buffer.size());
+    end = std::clamp(end, start, state.buffer.size());
+    const std::string inserted(text);
+    if (start == end && inserted.empty()) return false;
+    const logic::EditRecord record = state.buffer.replace(start, end - start, inserted);
+    state.undo.push(record);
+    state.selection.collapse(start + uint32_t(inserted.size()));
+    state.motion.goal_valid = false;
+    notify_editor_state(ui, editor_name, state, true);
+    return true;
+}
+
+std::optional<CaretScreenRect> caret_screen_rect(Ui& ui, std::string_view editor_name) {
+    logic::EditorState& state = logic::editor_state_for(editor_name);
+    if (!state.editor_rect_valid || state.buffer.empty()) return std::nullopt;
+    const uint32_t offset = std::min(state.selection.focus, state.buffer.size());
+    const uint32_t line = state.buffer.line_of_offset(offset);
+    const uint32_t column = state.buffer.column_of_offset(offset);
+    const std::string line_text = state.buffer.line_text(line);
+    const float line_height = ui::viewport::line_height_for(state.last_font_size);
+    const float scroll_y = ui.scroll_offset(std::string(editor_name) + "::scroll");
+    const float scroll_x = ui.scroll_offset_x(std::string(editor_name) + "::scroll");
+    const float x = state.editor_x + state.gutter_width + state.pad_x +
+                    ui::viewport::measure_prefix(line_text, column, state.last_font_size,
+                                                 state.effective_font_family) -
+                    scroll_x;
+    const float y = state.editor_y + ui::viewport::kTopPad + float(line) * line_height - scroll_y;
+    if (y + line_height < state.editor_y || y > state.editor_y + state.editor_h) {
+        return std::nullopt;
+    }
+    if (x < state.editor_x || x > state.editor_x + state.editor_w) return std::nullopt;
+    return CaretScreenRect{x, y, line_height};
+}
+
+std::optional<EditorScreenRect> editor_screen_rect(std::string_view editor_name) {
+    const logic::EditorState& state = logic::editor_state_for(editor_name);
+    if (!state.editor_rect_valid) return std::nullopt;
+    return EditorScreenRect{state.editor_x, state.editor_y, state.editor_w, state.editor_h};
+}
+
 bool editor_undo(Ui& ui, std::string_view editor_name) {
     logic::EditorState& state = logic::editor_state_for(editor_name);
     if (state.read_only || !state.undo.undo(state.buffer)) return false;
@@ -145,6 +325,114 @@ bool editor_can_redo(std::string_view editor_name) {
 
 bool editor_read_only(std::string_view editor_name) {
     return logic::editor_state_for(editor_name).read_only;
+}
+
+void set_editor_read_only(Ui& ui, std::string_view editor_name, bool read_only) {
+    logic::EditorState& state = logic::editor_state_for(editor_name);
+    state.read_only_override = read_only;
+    state.read_only = read_only || state.diff != nullptr;
+    ui.request_repaint();
+}
+
+void clear_editor_read_only(Ui& ui, std::string_view editor_name) {
+    logic::EditorState& state = logic::editor_state_for(editor_name);
+    if (!state.read_only_override.has_value()) return;
+    state.read_only_override.reset();
+    state.read_only = state.props_read_only || state.diff != nullptr;
+    ui.request_repaint();
+}
+
+CodeDiffFile diff_file_from_texts(const std::string& path, std::string_view before,
+                                  std::string_view after, uint32_t context_lines) {
+    return logic::diff::build_file_from_texts(path, before, after, context_lines);
+}
+
+std::vector<CodeDiffFile> parse_diff_patch(std::string_view patch) {
+    return logic::diff::parse_patch(patch);
+}
+
+void set_editor_diff(Ui& ui, std::string_view editor_name, CodeDiff diff) {
+    logic::EditorState& state = logic::editor_state_for(editor_name);
+    state.diff = std::make_unique<logic::DiffState>();
+    state.diff->set_document(std::move(diff));
+    state.read_only = true;
+    ui.request_repaint();
+}
+
+void clear_editor_diff(Ui& ui, std::string_view editor_name) {
+    logic::EditorState& state = logic::editor_state_for(editor_name);
+    if (!state.diff) return;
+    state.diff.reset();
+    state.read_only = state.read_only_override.value_or(state.props_read_only);
+    ui.request_repaint();
+}
+
+bool editor_has_diff(std::string_view editor_name) {
+    return logic::editor_state_for(editor_name).diff != nullptr;
+}
+
+void set_editor_diff_mode(Ui& ui, std::string_view editor_name, DiffViewMode mode) {
+    logic::EditorState& state = logic::editor_state_for(editor_name);
+    if (!state.diff || state.diff->mode == mode) return;
+    state.diff->set_mode(mode);
+    ui.request_repaint();
+}
+
+DiffViewMode editor_diff_mode(std::string_view editor_name) {
+    const logic::EditorState& state = logic::editor_state_for(editor_name);
+    return state.diff ? state.diff->mode : DiffViewMode::Unified;
+}
+
+DiffSummary diff_summary(const CodeDiff& diff) {
+    DiffSummary out;
+    out.files = uint32_t(diff.files.size());
+    for (const CodeDiffFile& file : diff.files) {
+        uint32_t adds = 0;
+        uint32_t dels = 0;
+        if (!file.hunks.empty()) {
+            for (const CodeDiffHunk& hunk : file.hunks) {
+                for (const CodeDiffLine& line : hunk.lines) {
+                    if (line.kind == DiffLineKind::Added) ++adds;
+                    else if (line.kind == DiffLineKind::Removed) ++dels;
+                }
+            }
+        } else {
+            adds = file.additions;
+            dels = file.deletions;
+        }
+        out.additions += adds;
+        out.deletions += dels;
+    }
+    return out;
+}
+
+DiffSummary editor_diff_summary(std::string_view editor_name) {
+    const logic::EditorState& state = logic::editor_state_for(editor_name);
+    DiffSummary out;
+    if (!state.diff) return out;
+    out.files = uint32_t(state.diff->files.size());
+    for (const logic::DiffState::FileState& file : state.diff->files) {
+        out.additions += file.additions;
+        out.deletions += file.deletions;
+    }
+    return out;
+}
+
+std::vector<DiffFileSummary> editor_diff_files(std::string_view editor_name) {
+    const logic::EditorState& state = logic::editor_state_for(editor_name);
+    std::vector<DiffFileSummary> out;
+    if (!state.diff) return out;
+    out.reserve(state.diff->files.size());
+    for (const logic::DiffState::FileState& file : state.diff->files) {
+        DiffFileSummary summary;
+        summary.path = file.file.path;
+        summary.old_path = file.file.old_path;
+        summary.status = file.file.status;
+        summary.additions = file.additions;
+        summary.deletions = file.deletions;
+        out.push_back(std::move(summary));
+    }
+    return out;
 }
 
 void close_editor(std::string_view name) { logic::erase_editor_state(name); }
@@ -233,6 +521,71 @@ void set_editor_caret_line_animation(Ui& ui, std::string_view editor_name,
                                      CaretLineAnimation type) {
     logic::editor_state_for(editor_name).caret_line_animation_override = type;
     ui.request_repaint();
+}
+
+void set_editor_scroll_options(Ui& ui, std::string_view editor_name,
+                               const ScrollOptions& options) {
+    logic::editor_state_for(editor_name).scroll_override = options;
+    ui.request_repaint();
+}
+
+void clear_editor_scroll_options(Ui& ui, std::string_view editor_name) {
+    logic::EditorState& state = logic::editor_state_for(editor_name);
+    if (!state.scroll_override) return;
+    state.scroll_override.reset();
+    ui.request_repaint();
+}
+
+ScrollOptions editor_scroll_options(std::string_view editor_name) {
+    return logic::editor_state_for(editor_name).effective_scroll_options;
+}
+
+bool editor_uses_default_scrollbar(std::string_view editor_name) {
+    return logic::editor_state_for(editor_name).using_default_scrollbar;
+}
+
+namespace {
+
+MinimapOptions resolve_editor_minimap_options(const logic::EditorState& state) {
+    MinimapOptions options = state.props_minimap_options;
+    if (state.minimap_override) options = *state.minimap_override;
+    if (state.minimap_enabled_override) options.enabled = *state.minimap_enabled_override;
+    return options;
+}
+
+} // namespace
+
+void set_editor_minimap_enabled(Ui& ui, std::string_view editor_name, bool enabled) {
+    logic::EditorState& state = logic::editor_state_for(editor_name);
+    state.minimap_enabled_override = enabled;
+    state.effective_minimap_options = resolve_editor_minimap_options(state);
+    ui.request_repaint();
+}
+
+bool editor_minimap_enabled(std::string_view editor_name) {
+    return logic::editor_state_for(editor_name).effective_minimap_options.enabled;
+}
+
+void set_editor_minimap_options(Ui& ui, std::string_view editor_name,
+                                const MinimapOptions& options) {
+    logic::EditorState& state = logic::editor_state_for(editor_name);
+    state.minimap_override = options;
+    state.minimap_enabled_override.reset();
+    state.effective_minimap_options = resolve_editor_minimap_options(state);
+    ui.request_repaint();
+}
+
+void clear_editor_minimap_options(Ui& ui, std::string_view editor_name) {
+    logic::EditorState& state = logic::editor_state_for(editor_name);
+    if (!state.minimap_override && !state.minimap_enabled_override) return;
+    state.minimap_override.reset();
+    state.minimap_enabled_override.reset();
+    state.effective_minimap_options = resolve_editor_minimap_options(state);
+    ui.request_repaint();
+}
+
+MinimapOptions editor_minimap_options(std::string_view editor_name) {
+    return logic::editor_state_for(editor_name).effective_minimap_options;
 }
 
 CaretLineAnimation editor_caret_line_animation(std::string_view editor_name) {
@@ -399,6 +752,12 @@ Element build_code_editor(Ui& ui, const Props& props) {
     out.radius_tr = static_cast<float>(props.number("radius_tr", out.radius_tr));
     out.radius_br = static_cast<float>(props.number("radius_br", out.radius_br));
     out.radius_bl = static_cast<float>(props.number("radius_bl", out.radius_bl));
+    if (!props.boolean("use_default_scrollbar", true)) {
+        out.scroll = bamboo::scroll::to_options(bamboo::scroll::from_props(props));
+    }
+    MinimapOptions minimap = default_editor_minimap_options();
+    parse_minimap_props(props, minimap);
+    out.minimap = minimap;
     return code_editor::ui::build(ui, out);
 }
 

@@ -114,8 +114,8 @@ sin copia y sin mips: es el efecto más barato de los tres de superficie.
 
 `src/render/effects/backdrop/` es infraestructura compartida por efectos:
 `capture_backdrop(encoder, x, y, w, h, max_lod, out)` copia una región de la
-escena (px de dispositivo) a una textura de 2048² con cadena de mips
-completa y construye **solo los niveles que el efecto va a leer**, cada uno
+escena (px de dispositivo) a un slot reutilizable (1024²/2048²) con cadena
+de mips completa y construye **solo los niveles que el efecto va a leer**, cada uno
 con un pase de downsample 2× (`mip_down.wgsl`) recortado por scissor a la
 región. El sampler es trilineal, así que un efecto lee el backdrop a
 cualquier nivel de blur con `textureSampleLevel`, igual que el `textureLod`
@@ -126,6 +126,43 @@ El blur conserva su propio camino (pirámide dual-filter, caja en compute y
 caché por barrera) porque está optimizado para blurs grandes con un solo
 nivel; el liquid glass usa el servicio porque lee muchos niveles distintos
 en el mismo píxel (borde, centro, mirror, frost).
+
+## Presupuesto de efectos y reutilización de recursos
+
+La optimización de efectos mantiene **la misma calidad y las mismas
+ecuaciones** que los kernels originales; lo que se recorta es trabajo de
+fontanería y estado redundante:
+
+- **Blur:** el blur por defecto sigue siendo la pirámide dual-filter de
+  `master` (13 taps en bajada, 9 en subida, `effects.wgsl`) con su caché por
+  barrera. No se sustituye por una aproximación ni se baja la resolución.
+- **Liquid glass:** se conserva la matemática exacta de 32 taps en ángulo
+  áureo con pesos gaussianos y el espejo de 3 anillos × 3 muestras (18
+  `around`); solo se precomputan constantes, se desenrollan los bucles y se
+  hoistean LOD y clamps fuera de los píxeles.
+- **Border beam:** salida temprana en el interior del rect (no calcula glow
+  donde no se ve) y wrap aritmético del ángulo en lugar de ramas; mismo SDF
+  de rect redondeado.
+- **Backdrop:** el servicio usa dos slots de scratch reutilizables (1024² y
+  2048²) y se evita recrear texturas por barrera; la pool de targets de blur
+  resetea su marca `in_use` cada frame para que las texturas vuelvan a la
+  pool en vez de acumularse (causa de `VK_ERROR_OUT_OF_DEVICE_MEMORY` en
+  escenas con muchos efectos).
+- **Swapchain y copies:** cuando el target de salida admite `CopyDst`, la
+  copia `retained → swapchain` va directa; si no, se cae al camino de copia
+  intermedia. El contexto de Dawn solicita `TextureBinding` / `CopyDst`
+  solo cuando la ruta de efectos los necesita.
+- **Clear y damage:** `LoadOp::Undefined` se usa cuando Dawn expone
+  `DawnAllowUndefinedLoadStoreOp` (con fallback a `Load` cuando la feature
+  no está); el clear parcial se salta si el daño ya queda cubierto por el
+  frame completo, y el damage se recorta por nodo/viewport antes del pase.
+- **Rect shader:** fast path de círculos en `shaders/rect.wgsl` para no
+  evaluar el SDF genérico de rect redondeado en formas circulares.
+- **Escena de estrés:** `examples/effects_lab` pone todo junto (liquid
+  glass, blur, vibrancy, grain, border beam, sombras, animaciones paint-only
+  y todas las familias de componentes) para medir que estas optimizaciones
+  sostienen 60 fps sin cambiar la calidad visual; ver
+  [Benchmarks](../guides/benchmarks.md) §«Stress de efectos».
 
 ## Efectos que leen el puntero
 

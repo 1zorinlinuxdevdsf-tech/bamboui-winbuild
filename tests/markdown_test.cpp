@@ -366,6 +366,70 @@ int main() {
         detail::set_frame(nullptr);
     }
 
+    // Streaming caret API: overlay (no layout shift / copy leak), disable,
+    // custom SVG, and open-mark repair for raw streamed sources.
+    {
+        struct StreamRender {
+            float para_h = 0.0f;
+            bool glyph = false;
+            bool svg = false;
+            bool clean_main = false;
+            std::string text;
+        };
+        auto render_stream = [](uint32_t gen, bool streaming, StreamingCaretMode mode,
+                                const std::string& svg, const std::string& source) {
+            TestUi sui;
+            Frame sframe;
+            sframe.begin(400.0f, 300.0f, gen);
+            detail::set_frame(&sframe);
+            ViewProps sp;
+            sp.source = source;
+            sp.key = "stream_caret";
+            sp.streaming = streaming;
+            sp.streaming_caret = mode;
+            sp.streaming_svg = svg;
+            Element r = view(sui, sp);
+            layout::compute(sframe, r.id(), 400.0f, 300.0f, 1.0f);
+            StreamRender out;
+            if (!sframe.node(r.id()).children.empty()) {
+                out.para_h = sframe.node(sframe.node(r.id()).children.front()).rect.h;
+            }
+            for (NodeId i = 0; i < NodeId(sframe.node_count()); ++i) {
+                const Node& n = sframe.node(i);
+                if (n.kind == NodeKind::Text && n.text == "\u258D") out.glyph = true;
+                if (n.kind == NodeKind::Text && n.text == "Hello streaming") out.clean_main = true;
+                if (!n.icon_svg.empty() && n.icon_svg == svg) out.svg = true;
+                if (n.kind == NodeKind::Text && !n.text_placeholder) {
+                    out.text += n.text;
+                    out.text += '\n';
+                }
+            }
+            detail::set_frame(nullptr);
+            return out;
+        };
+        const std::string custom_svg =
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\">"
+            "<rect width=\"8\" height=\"8\"/></svg>";
+        const auto base = render_stream(61, false, StreamingCaretMode::Block, "", "Hello **streaming**");
+        const auto block = render_stream(62, true, StreamingCaretMode::Block, "", "Hello **streaming**");
+        const auto none = render_stream(63, true, StreamingCaretMode::None, "", "Hello **streaming**");
+        const auto svg = render_stream(64, true, StreamingCaretMode::Svg, custom_svg,
+                                       "Hello **streaming**");
+        check(base.clean_main, "non-streaming paragraph keeps its plain text");
+        check(block.clean_main && block.glyph, "block caret is a separate overlay node");
+        check(none.clean_main && !none.glyph, "streaming caret can be disabled");
+        check(svg.clean_main && svg.svg && !svg.glyph,
+              "streaming caret can be replaced by a custom SVG");
+        check(std::abs(block.para_h - base.para_h) < 0.01f &&
+                  std::abs(none.para_h - base.para_h) < 0.01f &&
+                  std::abs(svg.para_h - base.para_h) < 0.01f,
+              "streaming indicators never change paragraph height");
+        const auto repaired = render_stream(65, true, StreamingCaretMode::None, "",
+                                            "hello **bold");
+        check(contains(repaired.text, "hello bold") && !contains(repaired.text, "**"),
+              "streaming view repairs open marks in raw sources");
+    }
+
     // Embeds: a note rendered inside the document, and the recursion limit.
     {
         TestUi embed_ui;
@@ -462,7 +526,10 @@ int main() {
             if (!contains(ef.node(i).text, "there")) continue;
             saw_text = true;
             for (const TextRun& run : ef.node(i).runs) {
-                if (run.text == "there" && run.weight == FontWeight::Bold) saw_bold = true;
+                if (run.text == "there" &&
+                    (run.weight >= FontWeight::SemiBold || run.weight_num >= 600.0f)) {
+                    saw_bold = true;
+                }
             }
         }
         check(saw_text && saw_bold, "the new emphasis is parsed and painted bold");
@@ -541,6 +608,31 @@ int main() {
         std::string text;
         gather_text(f3, built.id(), text);
         check(contains(text, "Hi"), "registry view renders the source");
+        const std::string svg =
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\">"
+            "<circle cx=\"4\" cy=\"4\" r=\"3\"/></svg>";
+        Props ps;
+        ps.set("source", "Hi **there");
+        ps.set("streaming", true);
+        ps.set("streaming_caret", "svg");
+        ps.set("streaming_svg", svg);
+        ps.set("streaming_color", "#ff8800");
+        Frame f4;
+        f4.begin(400.0f, 300.0f, 66);
+        detail::set_frame(&f4);
+        Element built_svg = registry.create("markdown", ui, ps);
+        bool found_svg = false;
+        bool found_tint = false;
+        for (NodeId i = 0; i < NodeId(f4.node_count()); ++i) {
+            const Node& n = f4.node(i);
+            if (n.icon_svg == svg) {
+                found_svg = true;
+                if (n.icon_tinted && n.icon_tint.r == 0xff && n.icon_tint.g == 0x88 &&
+                    n.icon_tint.b == 0x00) found_tint = true;
+            }
+        }
+        check(built_svg.valid() && found_svg && found_tint,
+              "registry props configure a custom streaming SVG with tint");
         detail::set_frame(nullptr);
     }
 

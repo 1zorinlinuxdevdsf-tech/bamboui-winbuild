@@ -100,10 +100,32 @@ Element feed = div().flex_col().scroll_enabled(true).scroll_key("feed")
 const float off = ui.scroll_offset("feed"); // px de contenido ya desplazados
 ```
 
-Con `virtualized` activo, la rueda reconstruye (para pintar la nueva
-ventana) en vez de limitarse a desplazar rects; `virtual_row_height` le
-dice al host cuándo la ventana debe cambiar de filas. Sin él — el caso normal —
-el scroll nunca paga un layout.
+Con `virtualized` activo la rueda tampoco reconstruye por evento: el gesto
+sigue desplazando rects y el host reconstruye la ventana solo cuando el
+offset **actual** del viewport sale del span de filas ya construido
+(`virtual_row_height * virtual_overscan_rows`). Los eventos de rueda no
+deben marcar el árbol sucio ni adelantar ese rebuild comparando contra el
+target lejano; la ventana se refresca cuando el offset real cruza el borde,
+no en cada notch. `virtual_overscan_rows` debe coincidir con las filas de
+overscan que la vista construye a cada lado: el editor usa 24, el explorer
+de Scrakk usa 12.
+
+Durante un glide el rebuild de esa ventana ocurre dentro del intervalo del
+frame: la rama de scroll hace el build/layout y deja que el mismo frame
+programado pinte la nueva ventana, sin presentar un frame extra entre dos
+pasos. El reloj del glide (`m_scroll_next_time`) avanza a cadencia de
+pantalla y no se reinicia por callbacks; solo un retraso real (>1.6
+intervalos) ajusta `dt`. Así se evitan los frames dobles de 2–8 ms y los
+saltos de pacing que aparecían cuando una ventana virtualizada se
+reconstruía entre pasos.
+
+Mientras un deslizamiento está activo, el host aplaza las reconstrucciones
+pendientes (por ejemplo repaints de streaming o animaciones) hasta que el
+scroll se asienta; solo una ventana virtualizada que sale de su rango fuerza
+un rebuild durante el glide. Así una app que pide repaint cada frame no
+puede dejar la rueda sin respuesta. Para diagnosticar esto están
+`BAMBOO_SCROLL_TRACE` (wheel/smooth/frame draw) y `BAMBOO_REBUILD_TRACE`
+(tiempos de build/layout y si el rebuild fue durante scroll).
 
 ## Límites
 

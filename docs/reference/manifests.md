@@ -60,6 +60,7 @@ Comportamientos verificados en el sistema:
 | `tick_rate` | number | Frames por segundo en la tabla almacenada (los clips del árbol usan 120). |
 | `duration_ms` | number | Duración explícita opcional. Positiva: reescala la línea temporal conservando forma y easings, también en clips densos. |
 | `loop` | boolean | Capacidad de repetir. Nunca repite solo: quien reproduce debe pedirlo también. |
+| `paint_hz` | number | Opcional, default 0. Cadencia de muestreo (Hz) para clips paint-only en loop (`Element::motion`); 0 = cada frame, p. ej. 30 para fondos. Debe ser >= 0. |
 | `channels` | objeto | Forma densa horneada: canal → { frames: [...] } uniformemente espaciados y ya eased. |
 | `keys` | array | Forma autoral dispersa: at (ms) → values por canal, con ease opcional por key. Se hornea a frames al cargar. |
 

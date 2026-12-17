@@ -37,10 +37,11 @@ std::string_view trim(std::string_view value) {
 }
 
 bool same_style(const TextRun& a, const TextRun& b) {
-    return a.weight == b.weight && a.italic == b.italic && a.underline == b.underline &&
-           a.strikethrough == b.strikethrough && a.code == b.code && a.link == b.link &&
-           a.image == b.image && a.color.r == b.color.r && a.color.g == b.color.g &&
-           a.color.b == b.color.b && a.color.a == b.color.a && a.href == b.href;
+    return a.weight == b.weight && a.weight_num == b.weight_num && a.italic == b.italic &&
+           a.underline == b.underline && a.strikethrough == b.strikethrough &&
+           a.code == b.code && a.link == b.link && a.image == b.image &&
+           a.color.r == b.color.r && a.color.g == b.color.g && a.color.b == b.color.b &&
+           a.color.a == b.color.a && a.href == b.href;
 }
 
 void append_run(Runs& out, std::string_view text, const TextRun& style) {
@@ -461,7 +462,10 @@ void parse_inline(std::string_view text, const TextRun& style, Context& context,
                     if (close == std::string_view::npos) continue;
 
                     TextRun inner_style = style;
-                    if (take >= 2) inner_style.weight = FontWeight::Bold;
+                    if (take >= 2) {
+                        inner_style.weight = FontWeight::Bold;
+                        inner_style.weight_num = 0.0f;
+                    }
                     if (take == 1 || take == 3) inner_style.italic = true;
 
                     flush();
@@ -551,12 +555,14 @@ std::string collect_references(std::string_view source, Context& context) {
 
 } // namespace
 
-std::vector<TextRun> parse(std::string_view value, FontWeight base_weight) {
+std::vector<TextRun> parse(std::string_view value, FontWeight base_weight,
+                           float base_weight_num) {
     Context context;
     const std::string cleaned = collect_references(value, context);
 
     TextRun base;
     base.weight = base_weight;
+    base.weight_num = base_weight_num;
 
     Runs out;
     parse_inline(cleaned, base, context, out);

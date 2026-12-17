@@ -39,8 +39,12 @@ void Renderer::execute_border_beam_op(const BlurOp& op, wgpu::CommandEncoder& en
     bg_desc.entries = &entry;
     const wgpu::BindGroup bg = m_device.CreateBindGroup(&bg_desc);
 
+    // BorderBeam is capture-free: draw directly into the frame target. When
+    // another backdrop effect already forced a scene texture, m_effect_target
+    // is that scene view, so barriers stay in the same order.
+    const wgpu::TextureView& beam_target = m_effect_target ? m_effect_target : m_scene_view;
     wgpu::RenderPassColorAttachment color{};
-    color.view = m_scene_view;
+    color.view = beam_target;
     color.loadOp = wgpu::LoadOp::Load;
     color.storeOp = wgpu::StoreOp::Store;
     wgpu::RenderPassDescriptor desc{};

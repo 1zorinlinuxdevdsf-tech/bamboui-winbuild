@@ -5,7 +5,9 @@
 #include "autopairing/autopairing.hpp"
 #include "buffer/buffer.hpp"
 #include "decorations/decoration.hpp"
+#include "diff/diff_state.hpp"
 #include "history/undo_stack.hpp"
+#include "minimap/minimap_cache.hpp"
 #include "movement/motions.hpp"
 #include "selection/selection.hpp"
 #include "syntax_client/syntax_engine.hpp"
@@ -17,6 +19,14 @@
 #include <vector>
 
 namespace bamboo::code_editor::logic {
+
+// One painted minimap segment, kept so smooth-scroll updates can move the
+// existing nodes in place instead of rebuilding the frame every glide step.
+struct MinimapRenderedSegment {
+    NodeId node = kInvalidNode;
+    uint32_t line = 0;
+    float y_in_row = 0.0f;
+};
 
 // Everything one editor instance owns across rebuilds: document, selection,
 // history. Keyed by component name in a process-wide registry (components are
@@ -37,6 +47,15 @@ struct EditorState {
     std::string lang_seen;
     uint32_t syntax_seen_revision = UINT32_MAX;
     float last_font_size = 14.0f;
+    // Final layout box of this editor (window-space), recorded by on_layout.
+    float editor_x = 0.0f;
+    float editor_y = 0.0f;
+    float editor_w = 0.0f;
+    float editor_h = 0.0f;
+    bool editor_rect_valid = false;
+    // Gutter/padding from the last viewport geometry (caret rect math).
+    float gutter_width = 0.0f;
+    float pad_x = 8.0f;
     // Per-editor font override (public set_editor_font_family). Empty = none.
     std::string font_family_override;
     // Family the last build actually resolved to (for the public getter).
@@ -52,6 +71,10 @@ struct EditorState {
     // (undo/redo/cut/paste) notify the host exactly like keyboard edits.
     std::function<void(const std::string&)> on_change;
     bool read_only = false;
+    bool props_read_only = false;
+    std::optional<bool> read_only_override;
+    // Non-null while the instance is presenting a diff instead of the buffer.
+    std::unique_ptr<DiffState> diff;
     // Selection highlight shape override (public set_editor_selection_bezier).
     // Nullopt = follow CodeEditorProps::selection_bezier (default true =
     // Monaco-style bezier polygon; false = plain squared bands).
@@ -69,6 +92,44 @@ struct EditorState {
     CaretAnimation effective_caret_animation = CaretAnimation::Off;
     std::optional<CaretLineAnimation> caret_line_animation_override;
     CaretLineAnimation effective_caret_line_animation = CaretLineAnimation::Off;
+    // Scrollbar override (public set_editor_scroll_options). Nullopt = follow
+    // CodeEditorProps::scroll, or the editor's own default scrollbar when the
+    // props don't provide one either.
+    std::optional<ScrollOptions> scroll_override;
+    ScrollOptions effective_scroll_options = default_editor_scroll_options();
+    bool using_default_scrollbar = true;
+    // Minimap configuration. props_minimap_options is the latest base from
+    // CodeEditorProps::minimap (or defaults); minimap_override replaces it,
+    // minimap_enabled_override is the runtime master switch on top. The
+    // resolved values are kept in effective_minimap_options so the getters
+    // and pointer handlers see changes before the next build.
+    MinimapOptions props_minimap_options = default_editor_minimap_options();
+    std::optional<MinimapOptions> minimap_override;
+    std::optional<bool> minimap_enabled_override;
+    MinimapOptions effective_minimap_options = default_editor_minimap_options();
+    bool minimap_active = false;
+    Rect minimap_rect{};
+    bool minimap_rect_valid = false;
+    bool minimap_dragging = false;
+    float minimap_drag_last_y = 0.0f;
+    float minimap_drag_progress = 0.0f;
+    bool minimap_hovering_thumb = false;
+    minimap::MinimapCache minimap_cache;
+    // Nodes of the last built minimap frame, used by on_viewport_scroll to
+    // shift the visible window and thumb in place during smooth scrolling.
+    NodeId minimap_lane_node = kInvalidNode;
+    NodeId minimap_batch_node = kInvalidNode;
+    NodeId minimap_thumb_node = kInvalidNode;
+    float minimap_lane_width = 0.0f;
+    float minimap_line_height = 0.0f;
+    float minimap_content_width = 0.0f;
+    float minimap_segment_height = 0.0f;
+    Theme minimap_theme{};
+    bool minimap_theme_valid = false;
+    uint32_t minimap_built_first = 0;
+    uint32_t minimap_built_last = 0;
+    size_t minimap_pool_used = 0;
+    std::vector<MinimapRenderedSegment> minimap_rendered_segments;
     // Last line where the caret players were sampled. A line change snaps the
     // column player unless the vertical player is also animating; the vertical
     // player itself retargets from the previous row. Valid=false (first draw,

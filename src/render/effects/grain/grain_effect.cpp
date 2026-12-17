@@ -10,8 +10,8 @@ void Renderer::execute_grain_op(const BlurOp& op, wgpu::CommandEncoder& encoder,
     if (!m_grain_pipeline) return;
     if (op.grain.intensity <= 0.0f && op.grain.dither <= 0.0f) return;
 
-    const int view_w = int(m_scene_w);
-    const int view_h = int(m_scene_h);
+    const int view_w = int(m_target_w);
+    const int view_h = int(m_target_h);
     int x0 = int(std::floor(op.rect[0] * scale));
     int y0 = int(std::floor(op.rect[1] * scale));
     int x1 = int(std::ceil((op.rect[0] + op.rect[2]) * scale));
@@ -70,7 +70,7 @@ void Renderer::execute_grain_op(const BlurOp& op, wgpu::CommandEncoder& encoder,
     const wgpu::BindGroup bg = m_device.CreateBindGroup(&bg_desc);
 
     wgpu::RenderPassColorAttachment color{};
-    color.view = m_scene_view;
+    color.view = m_effect_target ? m_effect_target : m_scene_view;
     color.loadOp = wgpu::LoadOp::Load;
     color.storeOp = wgpu::StoreOp::Store;
     wgpu::RenderPassDescriptor desc{};

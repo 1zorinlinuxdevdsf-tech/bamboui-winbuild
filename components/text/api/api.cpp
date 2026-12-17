@@ -51,6 +51,38 @@ Metrics measure(std::string_view value, float size, float max_width,
     return txt::measure(txt::default_font(), props, value, max_width);
 }
 
+Metrics measure(std::string_view value, float size, float max_width,
+                std::string_view font_family, float weight) {
+    TextProps props;
+    props.value.assign(value);
+    props.size = size * g_text_scale;
+    props.weight = font_weight_from(weight);
+    props.weight_num = weight;
+    props.font_family = std::string(font_family);
+    props.line_height = 1.3f;
+    props.runs = markdown::parse(value, props.weight, weight);
+    return txt::measure(txt::default_font(), props, value, max_width);
+}
+
+Metrics measure(std::string_view value, float size, float max_width,
+                std::string_view font_family, float weight, bool italic) {
+    TextProps props;
+    props.value.assign(value);
+    props.size = size * g_text_scale;
+    props.weight = font_weight_from(weight);
+    props.weight_num = weight;
+    props.font_family = std::string(font_family);
+    props.line_height = 1.3f;
+    props.markdown = false;
+    TextRun run;
+    run.text = std::string(value);
+    run.weight = props.weight;
+    run.weight_num = weight;
+    run.italic = italic;
+    props.runs = {run};
+    return txt::measure(txt::default_font(), props, value, max_width);
+}
+
 bool set_default_font(std::string_view path) {
     return txt::set_default_font(path);
 }
@@ -59,7 +91,16 @@ bool load_font_file(std::string_view path) { return txt::load_font_file(path); }
 
 void scan_system_fonts() { txt::scan_system_fonts(); }
 
+bool scan_system_fonts_step(std::size_t max_files) {
+    return txt::scan_system_fonts_step(max_files);
+}
+
 bool set_default_family(std::string_view family) { return txt::set_default_family(family); }
+
+bool resolve_google_font_files(std::string_view css_url, bool allow_network,
+                               std::vector<std::string>& out_paths) {
+    return txt::resolve_google_font_files(css_url, allow_network, out_paths);
+}
 
 bool load_google_fonts(std::string_view css_url) { return txt::load_google_fonts(css_url); }
 

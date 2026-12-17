@@ -11,6 +11,7 @@ void apply(Element& el, const TextProps& props) {
         .text_wrap(props.wrap)
         .line_clamp(props.line_clamp)
         .text_selectable(props.selectable);
+    if (props.weight_num > 0.0f) el.font_weight_num(props.weight_num);
 }
 
 } // namespace bamboo::txt::syntax

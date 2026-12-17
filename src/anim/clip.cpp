@@ -194,6 +194,7 @@ std::optional<Clip> parse_clip(std::string_view text, std::string* error) {
     clip.role = string_field(root, "role");
     clip.source = string_field(root, "source");
     clip.tick_rate = int(number_field(root, "tick_rate", 60.0));
+    clip.paint_hz = float(number_field(root, "paint_hz", 0.0));
     clip.loop = bool_field(root, "loop", false);
 
     const bool has_duration = root.get("duration_ms") != nullptr;
@@ -222,6 +223,8 @@ std::optional<Clip> parse_clip(std::string_view text, std::string* error) {
                                   "\" cannot target \"" + clip.target + "\"");
     }
     if (clip.tick_rate <= 0) return failure(error, "\"tick_rate\" must be positive");
+    if (clip.paint_hz < 0.0f)
+        return failure(error, "\"paint_hz\" must be zero or positive");
 
     // Dense tables first, so a clip can ship its channels and still add keys.
     if (const Value* channels = root.get("channels")) {

@@ -48,6 +48,8 @@ struct Typography {
     float block_gap = 0.0f;      // space between blocks; 0 = 0.85 x size
     std::array<float, 6> heading_scale{2.0f, 1.55f, 1.3f, 1.12f, 1.0f, 0.92f};
     FontWeight heading_weight = FontWeight::SemiBold;
+    // Precise numeric heading weight (CSS 1..1000); 0 = use heading_weight.
+    float heading_weight_num = 0.0f;
     std::string font_family{};          // empty = app default
     std::string code_family = "monospace";
     float code_scale = 0.9f;     // code size relative to body
@@ -129,6 +131,15 @@ struct Token {
     TokenKind kind = TokenKind::Plain;
 };
 
+// Streaming caret / indicator style. The indicator is painted as an overlay
+// anchored after the last wrapped line of the final text block, so it never
+// enters text layout, wrapping, selection or copy.
+enum class StreamingCaretMode : uint8_t {
+    Block, // default block glyph (▍) tinted with streaming_color/theme.primary
+    None,  // no visible indicator while streaming
+    Svg,   // custom SVG from streaming_svg
+};
+
 struct ViewProps {
     std::string source{};
     // Use an already parsed document instead of `source` (shared_ptr keeps a
@@ -143,7 +154,12 @@ struct ViewProps {
     std::string key = "md";
 
     bool selectable = true;     // text selection across blocks
-    bool streaming = false;     // repair unclosed marks at the end + show a caret
+    bool streaming = false;     // repair unclosed marks at the end + streaming state
+    StreamingCaretMode streaming_caret = StreamingCaretMode::Block;
+    std::string streaming_svg{};      // custom SVG when streaming_caret == Svg
+    float streaming_svg_width = 0.0f; // 0 = derive from height / size
+    float streaming_svg_height = 0.0f;// 0 = derive from width / size
+    Color streaming_color = colors::transparent; // transparent = theme.primary
     bool scroll = false;        // wrap the document in its own vertical scroll viewport
     bool copy_button = true;    // code blocks get a Copy button
     bool line_numbers = false;  // code block gutters

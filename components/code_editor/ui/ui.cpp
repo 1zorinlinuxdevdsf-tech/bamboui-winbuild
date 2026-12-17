@@ -2,7 +2,9 @@
 
 #include "../logic/decorations/registry.hpp"
 #include "../logic/editor_state.hpp"
+#include "diff/diff_ui.hpp"
 #include "input/commands.hpp"
+#include "minimap/minimap_ui.hpp"
 #include "viewport/viewport.hpp"
 
 #include <bamboo/components/scroll/ScrollApi.hpp>
@@ -10,6 +12,8 @@
 #include <bamboo/ui/theme.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <string_view>
 
 namespace bamboo::code_editor::ui {
 
@@ -17,22 +21,54 @@ namespace {
 
 using namespace logic;
 
-void sync_host_value(EditorState& state, const CodeEditorProps& props) {
+// Copies the editor props without the document text. `value` can be
+// megabytes on large files and is consumed once by sync_host_value(); every
+// callback stored in the frame would otherwise retain a full copy of it.
+CodeEditorProps copy_props_without_value(const CodeEditorProps& in) {
+    CodeEditorProps out;
+    out.name = in.name;
+    out.size = in.size;
+    out.syntax = in.syntax;
+    out.read_only = in.read_only;
+    out.font_family = in.font_family;
+    out.syntax_provider = in.syntax_provider;
+    out.on_change = in.on_change;
+    out.on_hover_move = in.on_hover_move;
+    out.on_hover_leave = in.on_hover_leave;
+    out.on_pointer_down = in.on_pointer_down;
+    out.on_context_menu = in.on_context_menu;
+    out.auto_pair = in.auto_pair;
+    out.selectable = in.selectable;
+    out.selection_bezier = in.selection_bezier;
+    out.radius = in.radius;
+    out.radius_tl = in.radius_tl;
+    out.radius_tr = in.radius_tr;
+    out.radius_br = in.radius_br;
+    out.radius_bl = in.radius_bl;
+    out.scroll = in.scroll;
+    out.minimap = in.minimap;
+    out.whitespace = in.whitespace;
+    out.caret_animation = in.caret_animation;
+    out.caret_line_animation = in.caret_line_animation;
+    return out;
+}
+
+void sync_host_value(EditorState& state, std::string_view host_value) {
     if (!state.has_synced) {
-        state.buffer.set_text(props.value);
+        state.buffer.set_text(std::string(host_value));
         state.selection.collapse(0);
-        state.synced_value = props.value;
+        state.synced_value.assign(host_value);
         state.has_synced = true;
         return;
     }
     // The host loaded new content only when the buffer is not carrying user
     // edits (buffer still equals the last accepted host value).
-    if (props.value != state.synced_value && state.buffer.text() == state.synced_value) {
-        state.buffer.set_text(props.value);
+    if (host_value != state.synced_value && state.buffer.text() == state.synced_value) {
+        state.buffer.set_text(std::string(host_value));
         state.selection.collapse(0);
         state.undo.clear();
         state.motion.goal_valid = false;
-        state.synced_value = props.value;
+        state.synced_value.assign(host_value);
         // Reloading a document is a jump, not a caret move: do not slide.
         state.caret_anim_valid = false;
     }
@@ -41,9 +77,10 @@ void sync_host_value(EditorState& state, const CodeEditorProps& props) {
 } // namespace
 
 Element build(Ui& ui, const CodeEditorProps& props_in) {
-    CodeEditorProps props = props_in;
+    CodeEditorProps props = copy_props_without_value(props_in);
     if (props.name.empty()) props.name = "code_editor";
     EditorState& state = editor_state_for(props.name);
+    sync_host_value(state, props_in.value);
     // Zoom scales the host's base size for everything built below (lines,
     // gutter, hit-testing, virtual row height); last_font_size tracks the
     // effective size so reveal/zoom math stays in built pixels.
@@ -54,6 +91,10 @@ Element build(Ui& ui, const CodeEditorProps& props_in) {
     // embedded Obel Mono chain unless the host changed it via the API).
     props.font_family = resolve_editor_font_family(props.font_family, state);
     state.effective_font_family = props.font_family;
+    state.props_read_only = props.read_only;
+    if (state.read_only_override) props.read_only = *state.read_only_override;
+    state.read_only = props.read_only || state.diff != nullptr;
+    if (state.diff) return ui::diff::build(ui, props, state);
     if (state.selection_bezier_override)
         props.selection_bezier = *state.selection_bezier_override;
     state.effective_selection_bezier = props.selection_bezier;
@@ -73,11 +114,9 @@ Element build(Ui& ui, const CodeEditorProps& props_in) {
     // Auto-pairing seeds from props.auto_pair until the host configures
     // rules through the public API (which marks the engine as touched).
     if (!state.autopair.user_touched()) state.autopair.set_enabled(props.auto_pair);
-    sync_host_value(state, props);
     // Public editor actions (context menu undo/redo/cut/paste) need the same
     // host notification path as keyboard edits and the read-only policy.
     state.on_change = props.on_change;
-    state.read_only = props.read_only;
 
     if (state.syntax.provider() != props.syntax_provider || state.lang_seen != props.syntax) {
         state.syntax.set_provider(props.syntax_provider, props.syntax);
@@ -117,12 +156,33 @@ Element build(Ui& ui, const CodeEditorProps& props_in) {
         el.rounded_tl(radius_tl).rounded_tr(radius_tr).rounded_br(radius_br).rounded_bl(radius_bl);
     };
 
-    Element root = div().flex_row().size_full().bg(theme.surface);
+    // Editor surface follows the SEF theme's editor background
+    // (activityBarBg -> surface), independent from panel chrome surface.
+    const Color editor_bg = theme.editor_bg.visible() ? theme.editor_bg : theme.surface;
+    Element root = div().flex_row().size_full().bg(editor_bg);
     round_editor(root);
     root.key(props.name);
+    root.on_layout([&state, &ui](Rect rect) {
+        const bool changed =
+            !state.editor_rect_valid ||
+            std::fabs(state.editor_x - rect.x) > 0.01f ||
+            std::fabs(state.editor_y - rect.y) > 0.01f ||
+            std::fabs(state.editor_w - rect.w) > 0.01f ||
+            std::fabs(state.editor_h - rect.h) > 0.01f;
+        state.editor_x = rect.x;
+        state.editor_y = rect.y;
+        state.editor_w = rect.w;
+        state.editor_h = rect.h;
+        state.editor_rect_valid = true;
+        if (changed) ui.request_repaint();
+    });
     root.focusable();
     root.clip();
     input::attach_pointer(root, state, ui, props);
+    root.on_hover_leave([&state, &ui, props]() {
+        minimap::hover_leave(ui, state);
+        if (props.on_hover_leave) props.on_hover_leave();
+    });
     root.on_key([&state, &ui, props](int key, int action, int mods) {
         const bool handled = input::handle_key(state, ui, props, key, action, mods);
         if (handled) input::reveal_caret(ui, props, state);
@@ -137,22 +197,64 @@ Element build(Ui& ui, const CodeEditorProps& props_in) {
     auto [gutter, lines] = viewport::build_columns(ui, props, state, theme);
     // The gutter lives inside the scroll content so rect-shifted scrolling
     // (no rebuild) keeps numbers glued to their lines.
-    Element content = div().flex_row();
+    // Pointer zones via BambooUI's cursor API: the code body is an I-beam,
+    // the gutter forces the arrow, and the scroll viewport (whose scrollbar
+    // lane is hit-tested as the viewport itself) forces the arrow too.
+    Element content = div().flex_row().cursor(Cursor::IBeam);
     content.child(gutter);
     content.child(lines);
 
+    // Resolve the scrollbar style: runtime override > CodeEditorProps::scroll
+    // > editor default (wider + rounded). Editor-required scrolling behavior
+    // (both axes, overlay bars, enabled) always stays on; everything visual
+    // is BambooUI's ScrollOptions.
+    ScrollOptions scroll_options =
+        props.scroll ? *props.scroll : default_editor_scroll_options();
+    if (state.scroll_override) scroll_options = *state.scroll_override;
+    scroll_options.enabled = true;
+    scroll_options.axis = ScrollAxis::Both;
+    scroll_options.reserve_space = false;
+    state.effective_scroll_options = scroll_options;
+    state.using_default_scrollbar = !state.scroll_override && !props.scroll.has_value();
+
+    // Minimap configuration: runtime override > props > defaults; the runtime
+    // enabled toggle is a master switch layered on top.
+    state.props_minimap_options =
+        props.minimap ? *props.minimap : default_editor_minimap_options();
+    MinimapOptions minimap_options = state.props_minimap_options;
+    if (state.minimap_override) minimap_options = *state.minimap_override;
+    if (state.minimap_enabled_override) {
+        minimap_options.enabled = *state.minimap_enabled_override;
+    }
+    state.effective_minimap_options = minimap_options;
+
     bamboo::scroll::ScrollProps scroll;
     scroll.key = props.name + "::scroll";
-    scroll.axis = ScrollAxis::Both;
-    scroll.reserve_space = false;
+    scroll.axis = scroll_options.axis;
+    scroll.reserve_space = scroll_options.reserve_space;
     Element viewport_el = bamboo::scroll::build(scroll);
-    viewport_el.grow(1.0f).full_width().bg(theme.surface);
+    viewport_el.scroll_options(scroll_options);
+    viewport_el.cursor(Cursor::Arrow)
+        .grow(1.0f).shrink(1.0f).min_w(px(0.0f)).full_width().bg(editor_bg);
     round_editor(viewport_el);
     viewport_el.virtualized(true)
         .virtual_row_height(viewport::line_height_for(props.size))
         .virtual_overscan_rows(float(viewport::kOverscanLines));
+    viewport_el.on_scroll([&state, &ui, props](float offset_y, float offset_x,
+                                               float max_y, float max_x) {
+        minimap::on_viewport_scroll(ui, props, state, offset_y, offset_x, max_y,
+                                    max_x);
+    });
     viewport_el.child(content);
     root.child(viewport_el);
+
+    // The minimap is a flex sibling on the right, so disabling it removes the
+    // lane and the code viewport grows back to the editor's full width.
+    const float layout_width = state.editor_w > 0.0f ? state.editor_w : ui.width();
+    const float layout_height = state.editor_h > 0.0f ? state.editor_h : ui.height();
+    Element minimap_el =
+        minimap::build(ui, props, state, theme, layout_width, layout_height);
+    if (minimap_el.valid()) root.child(minimap_el);
 
     return root;
 }

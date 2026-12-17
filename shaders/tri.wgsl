@@ -52,5 +52,9 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     let edge = min(f0, min(f1, f2));
     var c = in.color;
     c.a = c.a * edge;
+    // The tri pipeline is premultiplied (One, OneMinusSrcAlpha): RGB must
+    // shrink with the boundary coverage too, otherwise thin translucent
+    // polygons (like curved 1px borders) render brighter than their token.
+    c.rgb = c.rgb * edge;
     return c;
 }

@@ -540,6 +540,19 @@ add_custom_command(TARGET bamboo_font_test_example POST_BUILD
         "$<TARGET_FILE_DIR:bamboo_font_test_example>/assets"
     COMMENT "Copying BamboUI assets")
 
+# ── Effects Lab (heavy stress example, all components) ─────────────────────
+add_executable(bamboo_effects_lab_example
+    examples/effects_lab/main.cpp
+    examples/effects_lab/view.cpp)
+target_link_libraries(bamboo_effects_lab_example PRIVATE bamboo)
+target_include_directories(bamboo_effects_lab_example PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/examples/effects_lab")
+add_custom_command(TARGET bamboo_effects_lab_example POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets"
+        "$<TARGET_FILE_DIR:bamboo_effects_lab_example>/assets"
+    COMMENT "Copying BamboUI assets")
+
 # ── Tree-sitter runtime + C++ grammar (ported from InnertaEngine) ──────────
 set(INNERTA_DEPS /home/julian/Documentos/Proyectos/InnertaEngine/InnertaEngine-Linux/deps)
 add_library(bamboo_treesitter STATIC

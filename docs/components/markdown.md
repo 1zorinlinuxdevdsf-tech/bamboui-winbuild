@@ -81,7 +81,12 @@ defaults exactos de `components/markdown/data/component.json`:
 | `source` | string | `""` | `ViewProps::source` |
 | `key` | string | `"md"` | Namespace de estado, anclas y scroll |
 | `selectable` | boolean | `true` | Selección de texto |
-| `streaming` | boolean | `false` | Reparar marcas + caret |
+| `streaming` | boolean | `false` | Reparar marcas + streaming |
+| `streaming_caret` | string | `"block"` | Indicador: `block`, `none` o `svg` |
+| `streaming_svg` | string | `""` | SVG custom cuando `streaming_caret` es `svg` |
+| `streaming_svg_width` | number | `0` | Ancho del SVG (0 = automático) |
+| `streaming_svg_height` | number | `0` | Alto del SVG (0 = automático) |
+| `streaming_color` | string | `""` | Tinte del indicador (vacío = `theme.primary`) |
 | `scroll` | boolean | `false` | Viewport propio |
 | `copy_button` | boolean | `true` | Botón Copy |
 | `line_numbers` | boolean | `false` | Gutter del código |
@@ -199,7 +204,12 @@ p.typography.max_width = 720.0f; // medida de lectura; 0 = todo el ancho
 p.typography.code_family = "monospace";
 
 p.selectable = true;             // selección entre bloques (el chrome queda fuera)
-p.streaming = false;             // repara marcas abiertas y dibuja caret al final
+p.streaming = false;             // repara marcas abiertas y habilita el indicador
+p.streaming_caret = markdown::StreamingCaretMode::Block; // Block | None | Svg
+p.streaming_svg = "<svg ...>";   // indicador custom cuando streaming_caret = Svg
+p.streaming_svg_width = 18.0f;   // 0 = automático (1.2 × size)
+p.streaming_svg_height = 18.0f;  // 0 = automático (1.2 × size)
+p.streaming_color = colors::transparent; // transparente = theme.primary
 p.scroll = false;                // envuelve el documento en su propio viewport
 p.copy_button = true;            // botón Copy en los bloques de código
 p.line_numbers = false;
@@ -447,6 +457,16 @@ Dos niveles:
 ```cpp
 // 1 · La vista repara las marcas abiertas y dibuja el caret en el último bloque.
 p.streaming = true;
+
+// 1b · El caret es un overlay absoluto (no altera el wrap, alto ni selección).
+//      Se puede deshabilitar o reemplazar por un SVG custom.
+p.streaming_caret = markdown::StreamingCaretMode::None;          // sin indicador
+// o:
+p.streaming_caret = markdown::StreamingCaretMode::Svg;
+p.streaming_svg = "<svg xmlns=\"...\" viewBox=\"0 0 24 24\">...</svg>";
+p.streaming_svg_width = 18.0f;
+p.streaming_svg_height = 18.0f;
+p.streaming_color = colors::transparent; // usa theme.primary si está transparente
 
 // 2 · El documento incremental: solo reparsea el último bloque.
 markdown::Stream stream;

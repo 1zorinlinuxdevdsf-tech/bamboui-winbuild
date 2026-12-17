@@ -130,7 +130,11 @@ void IndentGuideDecoration::decorate_line(uint32_t line, LineDecor& out,
     if (line < window_first_ || line - window_first_ >= cols_.size()) return;
     const float col = cols_[line - window_first_];
     if (col <= 0.0f || unit_width_ <= 0.0f) return;
-    const Color color{ctx.theme.border.r, ctx.theme.border.g, ctx.theme.border.b, 110};
+    // Theme token first (--indent-guide-color); default carries border @ 43%.
+    const Color color = ctx.theme.indent_guide.visible()
+                            ? ctx.theme.indent_guide
+                            : Color{ctx.theme.border.r, ctx.theme.border.g,
+                                    ctx.theme.border.b, 110};
     // ceil(column / unit): the innermost guide stays one unit left of the
     // text, never on its first glyph.
     const int guides = int(std::ceil(double(col) / double(unit_width_)));

@@ -12,7 +12,7 @@ Element build(const TextProps& props) {
     Element el = text(props.value);
     syntax::apply(el, props);
     if (props.markdown) {
-        el.text_runs(txt::markdown::parse(props.value, props.weight));
+        el.text_runs(txt::markdown::parse(props.value, props.weight, props.weight_num));
     }
     return el;
 }

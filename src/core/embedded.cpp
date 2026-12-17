@@ -19,6 +19,7 @@
 #include <map>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace bamboo {
 
@@ -59,6 +60,7 @@ struct EmbeddedState final : Ui {
     std::map<std::string, float, std::less<>> m_scroll_offsets_x;
     std::map<std::string, float, std::less<>> m_scroll_targets;
     std::map<std::string, float, std::less<>> m_scroll_targets_x;
+    std::vector<std::string> m_scrollBottomRequests;
 
     struct Overlay {
         bool visible = false;
@@ -83,10 +85,38 @@ struct EmbeddedState final : Ui {
         const auto it = m_scroll_offsets_x.find(std::string(key));
         return it == m_scroll_offsets_x.end() ? 0.0f : it->second;
     }
+    float scroll_max(std::string_view key) override {
+        if (frame.root() == kInvalidNode) return 0.0f;
+        for (NodeId id = 0; id < NodeId(frame.node_count()); ++id) {
+            const Node& node = frame.node(id);
+            if (node.style.scroll.enabled && node.scroll_key == key) {
+                return node.scroll_max;
+            }
+        }
+        return 0.0f;
+    }
+    void scroll_to_bottom(std::string_view key) override {
+        if (key.empty()) return;
+        m_scrollBottomRequests.emplace_back(key);
+        m_dirty = true;
+    }
     void set_scroll_offset(std::string_view key, float y) override {
         const std::string k(key);
-        m_scroll_offsets[k] = y;
-        m_scroll_targets[k] = y;
+        float applied = y;
+        if (frame.root() != kInvalidNode && !key.empty()) {
+            for (NodeId id = 0; id < NodeId(frame.node_count()); ++id) {
+                Node& node = frame.node(id);
+                if (!node.style.scroll.enabled || node.scroll_key != key) continue;
+                layout::set_scroll_offset(frame, id, y, node.scroll_offset_x);
+                node.scroll_target = node.scroll_offset;
+                node.scroll_animating = false;
+                applied = node.scroll_offset;
+                break;
+            }
+        }
+        m_scroll_offsets[k] = applied;
+        m_scroll_targets[k] = applied;
+        m_scrollAnimating = false;
         m_needsRender = true;
     }
 
@@ -228,6 +258,25 @@ void rebuild(EmbeddedState& s) {
 
     const auto layout_start = std::chrono::steady_clock::now();
     layout::compute(s.frame, s.frame.root(), s.m_logicalW, s.m_logicalH, s.m_scale);
+    if (!s.m_scrollBottomRequests.empty()) {
+        for (const std::string& key : s.m_scrollBottomRequests) {
+            for (NodeId id = 0; id < NodeId(s.frame.node_count()); ++id) {
+                Node& node = s.frame.node(id);
+                if (!node.style.scroll.enabled || node.scroll_key != key) continue;
+                layout::set_scroll_offset(s.frame, id, node.scroll_max, node.scroll_offset_x);
+                node.scroll_target = node.scroll_offset;
+                node.scroll_target_x = node.scroll_offset_x;
+                node.scroll_animating = false;
+                node.scroll_animating_x = false;
+                s.m_scroll_offsets[key] = node.scroll_offset;
+                s.m_scroll_targets[key] = node.scroll_offset;
+                s.m_scroll_offsets_x[key] = node.scroll_offset_x;
+                s.m_scroll_targets_x[key] = node.scroll_offset_x;
+                break;
+            }
+        }
+        s.m_scrollBottomRequests.clear();
+    }
     bench::counters().layout_ms +=
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - layout_start)
             .count();
@@ -237,7 +286,8 @@ void rebuild(EmbeddedState& s) {
 
 void draw(EmbeddedState& s) {
     if (wgpu::TextureView view = s.m_gpu.begin_frame()) {
-        s.m_renderer.render(s.frame, Theme::current(), view, s.m_scale, glfwGetTime());
+        s.m_renderer.render(s.frame, Theme::current(), view,
+                            s.m_gpu.current_texture(), s.m_scale, glfwGetTime());
         s.m_gpu.end_frame();
     }
     s.m_needsRender = false;
@@ -414,7 +464,8 @@ std::vector<std::uint8_t> Embedded::render(int width, int height) {
     }
 
     if (wgpu::TextureView view = impl.offscreen.beginFrame()) {
-        s.m_renderer.render(s.frame, Theme::current(), view, 1.0f, glfwGetTime());
+        s.m_renderer.render(s.frame, Theme::current(), view,
+                            impl.offscreen.currentTexture(), 1.0f, glfwGetTime());
     }
     s.m_needsRender = false;
     std::vector<std::uint8_t> pixels = impl.offscreen.readback();

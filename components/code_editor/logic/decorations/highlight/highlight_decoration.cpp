@@ -1,54 +1,11 @@
 #include "highlight_decoration.hpp"
 
+#include "../../syntax_style.hpp"
+
 #include <algorithm>
 #include <string_view>
 
 namespace bamboo::code_editor::logic::decorations {
-
-namespace {
-
-bool starts_with(std::string_view value, std::string_view prefix) {
-    return value.size() >= prefix.size() && value.substr(0, prefix.size()) == prefix;
-}
-
-struct CaptureStyle {
-    Color color = colors::transparent;
-    FontWeight weight = FontWeight::Regular;
-    bool italic = false;
-};
-
-// Capture name -> theme token. The mapping lives here (not in the editor
-// core) so themes recolor highlighting without touching the syntax engine.
-CaptureStyle style_for(std::string_view name, const Theme& theme) {
-    CaptureStyle style;
-    style.color = theme.fg;
-    if (starts_with(name, "comment")) {
-        style.color = theme.fg_muted;
-        style.italic = true;
-    } else if (starts_with(name, "string") || starts_with(name, "character")) {
-        style.color = theme.success;
-    } else if (starts_with(name, "keyword") || starts_with(name, "operator")) {
-        style.color = starts_with(name, "operator") ? theme.fg : theme.primary;
-    } else if (starts_with(name, "type") || starts_with(name, "function") ||
-               starts_with(name, "tag")) {
-        style.color = theme.primary;
-    } else if (starts_with(name, "constant") || starts_with(name, "number") ||
-               starts_with(name, "boolean")) {
-        style.color = theme.danger;
-    } else if (starts_with(name, "error")) {
-        style.color = theme.danger;
-    } else if (starts_with(name, "punctuation")) {
-        style.color = theme.fg_muted;
-    } else if (starts_with(name, "markup.heading")) {
-        style.color = theme.primary;
-        style.weight = FontWeight::SemiBold;
-    } else if (starts_with(name, "markup")) {
-        style.color = theme.primary;
-    }
-    return style;
-}
-
-} // namespace
 
 void HighlightDecoration::on_buffer_changed(uint32_t, uint32_t) { dirty_ = true; }
 
@@ -127,7 +84,7 @@ void HighlightDecoration::decorate_line(uint32_t line, LineDecor& out,
         TextRun run;
         run.text = text.substr(cuts[i], cuts[i + 1] - cuts[i]);
         if (best) {
-            const CaptureStyle style = style_for(best->name, ctx.theme);
+            const SyntaxTokenStyle style = syntax_style_for(best->name, ctx.theme);
             run.color = style.color;
             run.weight = style.weight;
             run.italic = style.italic;

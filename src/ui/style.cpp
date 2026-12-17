@@ -32,6 +32,23 @@ LiquidGlass mix(const LiquidGlass& a, const LiquidGlass& b, float t) {
     out.light_angle = lerp(a.light_angle, b.light_angle, t);
     out.mirror = lerp(a.mirror, b.mirror, t);
     out.shadow = lerp(a.shadow, b.shadow, t);
+    out.opacity = lerp(a.opacity, b.opacity, t);
+    return out;
+}
+
+BorderGradient mix(const BorderGradient& a, const BorderGradient& b, float t) {
+    t = std::clamp(t, 0.0f, 1.0f);
+    BorderGradient out = t < 0.5f ? a : b;
+    out.angle = lerp(a.angle, b.angle, t);
+    if (a.enabled && b.enabled && a.stop_count == b.stop_count && a.stop_count > 0) {
+        const int count = std::min(a.stop_count, 4);
+        out.stop_count = count;
+        for (int i = 0; i < count; ++i) {
+            out.stops[i].position =
+                lerp(a.stops[i].position, b.stops[i].position, t);
+            out.stops[i].color = mix(a.stops[i].color, b.stops[i].color, t);
+        }
+    }
     return out;
 }
 

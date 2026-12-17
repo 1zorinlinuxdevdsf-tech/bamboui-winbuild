@@ -7,6 +7,85 @@
 #include <bamboo/component/entry.hpp>
 #include <bamboo/components/markdown/MarkdownApi.hpp>
 
+#include <cstdio>
+
+
+namespace {
+
+using namespace bamboo;
+
+Color stream_parse_color(std::string_view text, Color fallback) {
+    auto trim = [](std::string_view v) {
+        size_t a = 0, b = v.size();
+        while (a < b && (v[a] == ' ' || v[a] == '\t' || v[a] == '\n' || v[a] == '\r')) ++a;
+        while (b > a && (v[b - 1] == ' ' || v[b - 1] == '\t' || v[b - 1] == '\n' || v[b - 1] == '\r')) --b;
+        return v.substr(a, b - a);
+    };
+    text = trim(text);
+    if (text.empty()) return fallback;
+    if (text == "none" || text == "transparent") return colors::transparent;
+    const Theme& theme = Theme::current();
+    if (text == "bg") return theme.bg;
+    if (text == "surface") return theme.surface;
+    if (text == "surface_alt" || text == "surfaceRaised") return theme.surface_alt;
+    if (text == "fg" || text == "text") return theme.fg;
+    if (text == "fg_muted" || text == "textMuted") return theme.fg_muted;
+    if (text == "border") return theme.border;
+    if (text == "primary" || text == "accent") return theme.primary;
+    if (text == "primary_fg") return theme.primary_fg;
+    if (text == "danger" || text == "error") return theme.danger;
+    if (text == "success") return theme.success;
+    if (!text.empty() && text.front() == '#') text.remove_prefix(1);
+    auto hex = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+    if (text.size() == 3 || text.size() == 4) {
+        int r = hex(text[0]), g = hex(text[1]), b = hex(text[2]);
+        int a = text.size() == 4 ? hex(text[3]) : 15;
+        if (r < 0 || g < 0 || b < 0 || a < 0) return fallback;
+        return Color{uint8_t(r * 17), uint8_t(g * 17), uint8_t(b * 17), uint8_t(a * 17)};
+    }
+    if (text.size() == 6 || text.size() == 8) {
+        int r = hex(text[0]) * 16 + hex(text[1]);
+        int g = hex(text[2]) * 16 + hex(text[3]);
+        int b = hex(text[4]) * 16 + hex(text[5]);
+        int a = text.size() == 8 ? hex(text[6]) * 16 + hex(text[7]) : 255;
+        if (r < 0 || g < 0 || b < 0 || a < 0) return fallback;
+        return Color{uint8_t(r), uint8_t(g), uint8_t(b), uint8_t(a)};
+    }
+    return fallback;
+}
+
+std::string stream_color_hex(Color c) {
+    if (!c.visible()) return {};
+    char buf[16];
+    if (c.a == 255) std::snprintf(buf, sizeof(buf), "#%02x%02x%02x", c.r, c.g, c.b);
+    else std::snprintf(buf, sizeof(buf), "#%02x%02x%02x%02x", c.r, c.g, c.b, c.a);
+    return buf;
+}
+
+markdown::StreamingCaretMode stream_caret_mode(std::string_view value) {
+    if (value == "none" || value == "off" || value == "false" || value == "disabled")
+        return markdown::StreamingCaretMode::None;
+    if (value == "svg" || value == "custom" || value == "image")
+        return markdown::StreamingCaretMode::Svg;
+    return markdown::StreamingCaretMode::Block;
+}
+
+const char* stream_caret_name(markdown::StreamingCaretMode mode) {
+    switch (mode) {
+        case markdown::StreamingCaretMode::None: return "none";
+        case markdown::StreamingCaretMode::Svg: return "svg";
+        case markdown::StreamingCaretMode::Block:
+        default: return "block";
+    }
+}
+
+} // namespace
+
 namespace bamboo::markdown {
 
 Element view(Ui& ui, std::string_view source) {
@@ -27,6 +106,11 @@ Props to_props(const ViewProps& props) {
     out.set("key", props.key);
     out.set("selectable", props.selectable);
     out.set("streaming", props.streaming);
+    out.set("streaming_caret", std::string(stream_caret_name(props.streaming_caret)));
+    out.set("streaming_svg", props.streaming_svg);
+    out.set("streaming_svg_width", double(props.streaming_svg_width));
+    out.set("streaming_svg_height", double(props.streaming_svg_height));
+    out.set("streaming_color", stream_color_hex(props.streaming_color));
     out.set("scroll", props.scroll);
     out.set("copy_button", props.copy_button);
     out.set("line_numbers", props.line_numbers);
@@ -62,6 +146,12 @@ markdown::ViewProps to_view_props(const Props& props) {
     out.key = props.string("key", "md");
     out.selectable = props.boolean("selectable", true);
     out.streaming = props.boolean("streaming", false);
+    out.streaming_caret = stream_caret_mode(props.string("streaming_caret", "block"));
+    out.streaming_svg = props.string("streaming_svg", "");
+    out.streaming_svg_width = static_cast<float>(props.number("streaming_svg_width", 0.0));
+    out.streaming_svg_height = static_cast<float>(props.number("streaming_svg_height", 0.0));
+    out.streaming_color = stream_parse_color(props.string("streaming_color", ""),
+                                              colors::transparent);
     out.scroll = props.boolean("scroll", false);
     out.copy_button = props.boolean("copy_button", true);
     out.line_numbers = props.boolean("line_numbers", false);

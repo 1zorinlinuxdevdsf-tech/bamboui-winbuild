@@ -1,6 +1,7 @@
 #include "commands.hpp"
 
 #include "../../logic/editor_state.hpp"
+#include "../minimap/minimap_ui.hpp"
 #include "../viewport/viewport.hpp"
 
 #include <bamboo/core/app.hpp>
@@ -449,13 +450,24 @@ void attach_pointer(Element& root, EditorState& state, Ui& ui,
     };
 
     root.on_pointer_down([&state, &ui, props, position_from_local](float x, float y) {
+        if (props.on_pointer_down) props.on_pointer_down();
+        if (minimap::pointer_down(ui, props, state, x, y)) return;
         const uint32_t pos = position_from_local(x, y);
         state.selection.collapse(pos);
         state.motion.goal_valid = false;
         state.pointer_dragging = true;
         input::touch(ui, props, state, false);
     });
+    root.on_hover_move([&state, &ui, props, position_from_local](float x, float y) {
+        if (minimap::hover_move(ui, props, state, x, y)) return;
+        if (state.pointer_dragging || state.buffer.empty() || !props.on_hover_move) return;
+        const uint32_t hovered = position_from_local(x, y);
+        const uint32_t line = state.buffer.line_of_offset(hovered);
+        const uint32_t column = state.buffer.column_of_offset(hovered);
+        props.on_hover_move(EditorHoverEvent{int(line), int(column)});
+    });
     root.on_pointer_move([&state, &ui, props, position_from_local](float x, float y) {
+        if (minimap::pointer_move(ui, props, state, x, y)) return;
         if (!state.pointer_dragging) return;
         // Dragging past the top/bottom edge auto-scrolls so the selection
         // can extend into lines that are not built yet; without this the
@@ -481,6 +493,7 @@ void attach_pointer(Element& root, EditorState& state, Ui& ui,
         input::touch(ui, props, state, false);
     });
     root.on_pointer_up([&state, &ui, props](float, float) {
+        if (minimap::pointer_up(ui, props, state)) return;
         state.pointer_dragging = false;
         input::touch(ui, props, state, false);
     });

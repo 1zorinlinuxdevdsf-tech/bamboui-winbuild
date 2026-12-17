@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <bamboo/ui/color.hpp>
 #include <bamboo/ui/style.hpp>
 
@@ -18,17 +19,66 @@ struct Theme {
     Color danger{};
     Color success{};
 
-    float radius_xs = 4.0f;
-    float radius_sm = 6.0f;
-    float radius_md = 10.0f;
-    float radius_lg = 14.0f;
-    float radius_xl = 20.0f;
+    // Editor surface + indentation guides. Scrakk maps these from the SEF
+    // theme's resolved editor background (activityBarBg -> surface) and
+    // --indent-guide-color, so the editor follows the same variables as
+    // BorealChat's Innerta theme bridge.
+    Color editor_bg{};
+    Color indent_guide{};
+
+    // Editor syntax token colors, mirroring the 15 TextMate/SEF theme slots
+    // (BorealChat tokenColors -> Innerta SetInnertaTokenColor). Empty falls
+    // back to the legacy UI-role mapping in the editor's syntax_style.
+    Color syntax_keyword{};
+    Color syntax_string{};
+    Color syntax_comment{};
+    Color syntax_function{};
+    Color syntax_variable{};
+    Color syntax_type{};
+    Color syntax_number{};
+    Color syntax_operator{};
+    Color syntax_punctuation{};
+    Color syntax_property{};
+    Color syntax_class{};
+    Color syntax_constant{};
+    Color syntax_parameter{};
+    Color syntax_tag{};
+    Color syntax_attribute{};
+
+    // Terminal ANSI palette in xterm order (black..white, brightBlack..brightWhite).
+    // Defaults reproduce the engine palette; SEF themes override via `ansi`.
+    std::array<Color, 16> terminal_ansi{};
+
+    // Scrollbar tokens. Components can override every part through
+    // ScrollOptions / ScrollbarStyle, but an unstyled scrollbar uses these so
+    // the renderer never hardcodes a scrollbar color or alpha.
+    Color scrollbar_thumb{};
+    Color scrollbar_thumb_hover{};
+    Color scrollbar_track{};
+
+    // Minimap tokens (Zed-style: translucent editor surface + neutral
+    // viewport thumb with idle/hover/drag states). Components can override
+    // every part through MinimapOptions; transparent tokens fall back to the
+    // surface/scrollbar tokens in the minimap palette resolver.
+    Color minimap_background{};
+    Color minimap_viewport{};
+    Color minimap_viewport_hover{};
+    Color minimap_viewport_active{};
+    Color minimap_viewport_border{};
+
+    // Theme defaults when a theme does not declare its own radius tokens.
+    // Scrakk theme manifests can still override every one of these.
+    float radius_xs = 5.0f;
+    float radius_sm = 8.0f;
+    float radius_md = 12.0f;
+    float radius_lg = 16.0f;
+    float radius_xl = 22.0f;
     // Panel chrome radius (layout slots). Defaults to the md step, matching
     // what panels were hardcoded to before themes carried their own radius.
-    float radius_panel = 10.0f;
+    float radius_panel = 12.0f;
     // Input-field radius (text fields, selects): themes carry it as
     // radius.input, distinct from the md step used by panels and buttons.
-    float radius_input = 10.0f;
+    float radius_input = 12.0f;
 
     float font_size = 15.0f;
     float line_height = 1.35f;

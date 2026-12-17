@@ -62,7 +62,15 @@ fn fs_beam(in: BeamOut) -> @location(0) vec4<f32> {
     let ring = 1.0 - smoothstep(half_w, half_w + aa, abs(d));
 
     let glow_r = max(params.beam.y, 0.001);
-    let glow = params.beam.z * exp(-max(0.0, d) / glow_r) * step(0.0, d);
+    var glow = 0.0;
+    if (d >= 0.0) {
+        glow = params.beam.z * exp(-d / glow_r);
+    }
+    // Interior pixels far from the outline cannot contribute ring or glow;
+    // skip the conic/arc math entirely for them.
+    if (ring <= 0.0 && glow <= 0.0) {
+        return vec4<f32>(0.0);
+    }
 
     // Angle normalized to the box so the sweep follows the perimeter even on
     // wide or tall nodes. cos() gives a seamless conic ramp.
@@ -70,15 +78,22 @@ fn fs_beam(in: BeamOut) -> @location(0) vec4<f32> {
     let base_angle = atan2(np.y, np.x);
     let phase = base_angle + params.motion.w +
                 params.beam.w * params.motion.x * 6.28318530718;
-    let t = 0.5 - 0.5 * cos(phase);
+    let cos_phase = cos(phase);
+    let t = 0.5 - 0.5 * cos_phase;
     var color = mix(params.color_a.rgb, params.color_b.rgb, t);
 
     // A single bright arc travelling with the rotation. softness is its
     // angular width divided by the wrapped distance, so 1.0 is very wide.
-    let wrapped = atan2(sin(phase), cos(phase));
+    // Wrapping by arithmetic avoids a second atan2 + sin + cos per pixel.
+    let tau = 6.28318530718;
+    let wrapped = phase - tau * round(phase / tau);
     let soft = max(params.motion.y, 0.02);
     let r = wrapped / soft;
-    let arc = exp(-r * r) * clamp(params.motion.z, 0.0, 1.0);
+    let r2 = r * r;
+    var arc = 0.0;
+    if (r2 < 64.0) {
+        arc = exp(-r2) * clamp(params.motion.z, 0.0, 1.0);
+    }
     let bright = mix(color, vec3<f32>(1.0), 0.35) * 1.25;
     color = mix(color, bright, arc);
 

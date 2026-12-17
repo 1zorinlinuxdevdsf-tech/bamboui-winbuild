@@ -28,7 +28,7 @@ namespace bamboo::render {
 
 namespace {
 
-constexpr uint64_t kRectStride = sizeof(float) * 48; // 12 vec4
+constexpr uint64_t kRectStride = sizeof(float) * 52; // 13 vec4 (grad axis cached)
 constexpr uint64_t kGlyphStride = sizeof(float) * 20; // 5 vec4
 constexpr uint64_t kImageStride = sizeof(float) * 20; // 5 vec4
 
@@ -102,6 +102,41 @@ Rect intersect_rect(const Rect& a, const Rect& b) {
     const float x1 = std::min(a.x + a.w, b.x + b.w);
     const float y1 = std::min(a.y + a.h, b.y + b.h);
     return Rect{x0, y0, std::max(0.0f, x1 - x0), std::max(0.0f, y1 - y0)};
+}
+
+Rect union_rect(const Rect& a, const Rect& b) {
+    const float x0 = std::min(a.x, b.x);
+    const float y0 = std::min(a.y, b.y);
+    const float x1 = std::max(a.x + a.w, b.x + b.w);
+    const float y1 = std::max(a.y + a.h, b.y + b.h);
+    return Rect{x0, y0, x1 - x0, y1 - y0};
+}
+
+// Painted bounds of a node's own box, including shadow halos and border-beam
+// glow. Partial damage uses these instead of the layout box so animated
+// shadows are never clipped at the parent/box edge.
+Rect style_visual_bounds(const Rect& box, const Style& style) {
+    Rect out = box;
+    if (style.shadows.count > 0) {
+        float pad = 0.0f;
+        const int count = std::min(style.shadows.count, kMaxShadowLayers);
+        for (int i = 0; i < count; ++i) {
+            const ShadowLayer& layer = style.shadows.layers[i];
+            pad = std::max(pad, shadow_padding(layer));
+        }
+        if (pad > 0.0f) {
+            out = union_rect(out, Rect{box.x - pad, box.y - pad,
+                                       box.w + pad * 2.0f, box.h + pad * 2.0f});
+        }
+    }
+    if (style.effect.enabled() && style.effect.kind == EffectKind::BorderBeam) {
+        const BorderBeam& beam = style.effect.border_beam;
+        const float pad = std::max(0.0f, beam.width) +
+                          std::max(0.0f, beam.glow) * 3.0f + 2.0f;
+        out = union_rect(out, Rect{box.x - pad, box.y - pad,
+                                   box.w + pad * 2.0f, box.h + pad * 2.0f});
+    }
+    return out;
 }
 
 struct BezierPt {
@@ -389,12 +424,74 @@ wgpu::ShaderModule make_wgsl(wgpu::Device device, const char* code, const char* 
     return device.CreateShaderModule(&desc);
 }
 
+namespace {
+
+// True when the frame contains any enabled effect. Such frames always render
+// the whole scene: a partial frame would let a backdrop effect read the
+// retained texture instead of the real backdrop. Knowing this before the
+// snapshot walk lets us skip the entire damage-tracking pass (DFS paths,
+// per-node paint hashes, unordered_map churn) instead of paying for it and
+// throwing the result away.
+// Backdrop/output padding of one style's enabled effect, matching the
+// damage expansion below. Used by both damage propagation and the scroll
+// translation check (a scroll region that cannot feed any effect keeps the
+// cheap shifted-retained path even when unrelated effects exist elsewhere).
+void style_effect_pads(const Style& st, float node_h, float& capture_pad,
+                       float& output_pad) {
+    const Effect& eff = st.effect;
+    if (!eff.enabled()) return;
+    if (eff.kind == EffectKind::Blur || eff.kind == EffectKind::Vibrancy) {
+        capture_pad = std::max(capture_pad, std::max(0.0f, eff.blur) * 3.0f + 2.0f);
+    } else if (eff.kind == EffectKind::LiquidGlass) {
+        const float h = std::max(1.0f, node_h);
+        const float unit_css = h / 120.0f;
+        const float reached = std::clamp(h * 0.55f, 24.0f, 96.0f);
+        capture_pad = std::max(capture_pad, 2.0f * reached + 90.0f * unit_css + 8.0f);
+        output_pad = std::max(output_pad, 52.0f * unit_css + 8.0f);
+    } else if (eff.kind == EffectKind::Grain) {
+        capture_pad = std::max(capture_pad, 2.0f);
+    } else if (eff.kind == EffectKind::BorderBeam) {
+        output_pad = std::max(output_pad, std::max(0.0f, eff.border_beam.width) +
+                                              std::max(0.0f, eff.border_beam.glow) * 3.0f +
+                                              2.0f);
+    }
+}
+
+bool frame_has_any_effect(const Frame& frame) {
+    for (NodeId id = 0; id < frame.node_count(); ++id) {
+        const Node& n = frame.node(id);
+        if (n.style.effect.enabled()) return true;
+        if (n.has_hover_style && n.hover_style.effect.enabled()) return true;
+        if (n.style.scroll.enabled &&
+            (n.style.scroll.thumb.liquid_glass || n.style.scroll.thumb.hover_liquid_glass ||
+             n.style.scroll.track.liquid_glass)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+void Renderer::invalidate_frame_bind_groups() {
+    m_rect_bind_group = wgpu::BindGroup();
+    m_text_bind_group = wgpu::BindGroup();
+    m_image_bind_group = wgpu::BindGroup();
+    m_tri_bind_group = wgpu::BindGroup();
+    m_rect_bg_capacity = 0;
+    m_text_bg_capacity = 0;
+    m_image_bg_capacity = 0;
+    m_image_bg_ready = false;
+}
+
 bool Renderer::init(wgpu::Device device, wgpu::Queue queue, wgpu::TextureFormat format,
                     wgpu::Instance instance) {
     m_instance = instance;
     m_device = device;
     m_queue = queue;
     m_format = format;
+    m_allow_undefined_load =
+        bool(device.HasFeature(wgpu::FeatureName::DawnAllowUndefinedLoadStoreOp));
 
     const bool use_spirv = std::getenv("BAMBOO_SPIRV") != nullptr;
     wgpu::ShaderModule rect_vs, rect_fs, text_vs, text_fs;
@@ -632,6 +729,9 @@ bool Renderer::ensure_icon_atlas() {
     if (!m_icon_atlas_ready) {
         BAMBOO_ERROR("Renderer: icon atlas init failed");
     }
+    // The image bind group binds the icon atlas view: rebuild it lazily.
+    m_image_bind_group = wgpu::BindGroup();
+    m_image_bg_ready = false;
     return m_icon_atlas_ready;
 }
 
@@ -647,6 +747,7 @@ void Renderer::ensure_buffers(size_t rect_count, size_t glyph_count, size_t imag
         desc.usage = buffer_usage(wgpu::BufferUsage::Storage, wgpu::BufferUsage::CopyDst);
         m_rect_buffer = m_device.CreateBuffer(&desc);
         m_rect_capacity = size;
+        m_rect_bind_group = wgpu::BindGroup();
     }
 
     const uint64_t glyph_bytes = std::max<uint64_t>(kGlyphStride, glyph_count * kGlyphStride);
@@ -660,6 +761,7 @@ void Renderer::ensure_buffers(size_t rect_count, size_t glyph_count, size_t imag
         desc.usage = buffer_usage(wgpu::BufferUsage::Storage, wgpu::BufferUsage::CopyDst);
         m_glyph_buffer = m_device.CreateBuffer(&desc);
         m_glyph_capacity = size;
+        m_text_bind_group = wgpu::BindGroup();
     }
 
     const uint64_t image_bytes = std::max<uint64_t>(kImageStride, image_count * kImageStride);
@@ -673,6 +775,8 @@ void Renderer::ensure_buffers(size_t rect_count, size_t glyph_count, size_t imag
         desc.usage = buffer_usage(wgpu::BufferUsage::Storage, wgpu::BufferUsage::CopyDst);
         m_image_buffer = m_device.CreateBuffer(&desc);
         m_image_capacity = size;
+        m_image_bind_group = wgpu::BindGroup();
+        m_image_bg_ready = false;
     }
 
     const uint64_t tri_bytes = std::max<uint64_t>(24, tri_vertex_count * 24);
@@ -707,8 +811,9 @@ bool Renderer::ensure_scene(uint32_t width, uint32_t height) {
     m_scene_view = m_scene.CreateView();
     m_scene_w = width;
     m_scene_h = height;
-    // Scratch textures are tied to the old target size.
-    m_blur_targets.clear();
+    // Blur scratch targets are sized to the effect region, not the scene
+    // target, so they stay valid across resizes. They are pooled and capped
+    // in acquire_blur_target(); resize no longer thrashes every texture.
     return true;
 }
 
@@ -717,6 +822,18 @@ Renderer::BlurTarget& Renderer::acquire_blur_target(uint32_t w, uint32_t h, uint
         if (!target.in_use && target.w == w && target.h == h && target.down == down) {
             target.in_use = true;
             return target;
+        }
+    }
+    // Bounded pool: animated or resizing effects can introduce a new region
+    // size every frame. Keep a small working set and evict an unused target
+    // instead of accumulating dozens of full-res texture bundles forever.
+    constexpr size_t kMaxBlurTargets = 8;
+    if (m_blur_targets.size() >= kMaxBlurTargets) {
+        for (size_t i = 0; i < m_blur_targets.size(); ++i) {
+            if (!m_blur_targets[i].in_use) {
+                m_blur_targets.erase(m_blur_targets.begin() + std::ptrdiff_t(i));
+                break;
+            }
         }
     }
 
@@ -785,6 +902,7 @@ Style blend_style(const Style& from, const Style& to, float t) {
     Style out = from;
     out.bg = mix(from.bg, to.bg, t);
     out.border_color = mix(from.border_color, to.border_color, t);
+    out.border_gradient = mix(from.border_gradient, to.border_gradient, t);
     out.text_color = mix(from.text_color, to.text_color, t);
     out.opacity = from.opacity + (to.opacity - from.opacity) * t;
     out.border_width = from.border_width + (to.border_width - from.border_width) * t;
@@ -832,6 +950,9 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
     }
     box.x += anim_dx + style.anim_offset_x;
     box.y += anim_dy + style.anim_offset_y;
+    // Visual bounds including shadow/beam overflow. Kept in sync with the
+    // snapshot walk (renderer.hpp PrevEntry::sub_rect).
+    const Rect paint_bounds = style_visual_bounds(box, paint_style);
     // Cull entire subtrees that fall outside the current clip: a long list
     // scrolls without painting (or walking) its off-screen rows.
     if (has_clip) {
@@ -913,8 +1034,31 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
     if (m_partial && !m_damage_cleared) {
         m_damage_cleared = true;
         if (!m_damage_full) {
-            for (const Rect& d : m_damage) {
-                fill(d, Radius4{}, theme.bg, colors::transparent, 0.0f);
+            // A full-viewport opaque root background painted first already
+            // overwrites every damaged pixel; the clear rect would be a
+            // redundant full-damage fill pass.
+            bool root_covers = false;
+            {
+                const Node& fr = frame.node(frame.root());
+                if (fr.children.size() == 1) {
+                    const Node& rn = frame.node(fr.children[0]);
+                    const Style& rs = rn.style;
+                    const Rect& rr = rn.rect;
+                    const Rect& vp = frame.viewport();
+                    const float max_rad = std::max(std::max(rs.radius.tl, rs.radius.tr),
+                                                   std::max(rs.radius.br, rs.radius.bl));
+                    root_covers = rr.x <= vp.x + 0.001f && rr.y <= vp.y + 0.001f &&
+                                  rr.x + rr.w >= vp.x + vp.w - 0.001f &&
+                                  rr.y + rr.h >= vp.y + vp.h - 0.001f &&
+                                  rs.bg.a == 255 && !rs.gradient.enabled &&
+                                  rs.border_width <= 0.0f && max_rad <= 0.0f &&
+                                  rs.opacity >= 0.999f && !rn.has_hover_style;
+                }
+            }
+            if (!root_covers) {
+                for (const Rect& d : m_damage) {
+                    fill(d, Radius4{}, theme.bg, colors::transparent, 0.0f);
+                }
             }
         }
     }
@@ -923,13 +1067,16 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
     // at this path) whose box misses every damage rect keeps its retained
     // pixels, so the whole walk is skipped. If it intersects damage it must
     // repaint, because the damage-clear above already erased that area.
-    if (m_partial && m_skip_ids.count(id) && !damage_intersects(box)) return;
+    if (m_partial) {
+        const auto skip = m_skip_ids.find(id);
+        if (skip != m_skip_ids.end() && !damage_intersects(skip->second)) return;
+    }
 
     // Leaf cull for partial frames: untouched leaves emit nothing. Use the
     // painted box (it carries the drag/anim offsets): `node.rect` is the
     // layout origin, so a node travelling on the drag layer would lose its
     // glyphs/icons as soon as the pointer leaves the original slot.
-    if (m_partial && node.children.empty() && !damage_intersects(box)) return;
+    if (m_partial && node.children.empty() && !damage_intersects(paint_bounds)) return;
 
     // Paint order across batches: a segment draws rects, triangles, glyphs and
     // icons, then raster images. A node painted after an image it overlaps
@@ -1010,6 +1157,7 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
             op.images = images.size();
             op.rasters = rasters.size();
             op.tris = tris.size();
+            op.node_id = id;
             bench::counters().blur_ops += 1;
             blurs.push_back(op);
         }
@@ -1032,13 +1180,16 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
         // counts as a background even when the flat colour is transparent.
         const bool has_bg = paint_style.bg.visible() || paint_style.gradient.enabled;
         const bool has_border =
-            paint_style.border_width > 0.0f && paint_style.border_color.visible();
+            paint_style.border_width > 0.0f &&
+            (paint_style.border_color.visible() ||
+             (paint_style.border_gradient.enabled &&
+              paint_style.border_gradient.stop_count >= 2));
 
         // One instance per layer, far to near, before the node's own paint. The
         // silhouette is this node's rect and radii, so the shadow always
         // matches the shape the component draws.
         for (int i = 0; i < paint_style.shadows.count &&
-                    (!m_partial || damage_intersects(box)) && box.w > 0.0f &&
+                    (!m_partial || damage_intersects(paint_bounds)) && box.w > 0.0f &&
                             box.h > 0.0f;
              ++i) {
             const ShadowLayer& layer = paint_style.shadows.layers[i];
@@ -1096,12 +1247,59 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
             instance.shape[1] = paint_style.superellipse;
             write_color(instance.color, paint_style.bg, op);
             write_color(instance.border_color, paint_style.border_color, op);
+            const BorderGradient& border_grad = paint_style.border_gradient;
+            if (paint_style.border_width > 0.0f && border_grad.enabled &&
+                border_grad.stop_count >= 2) {
+                // Pack up to 4 RGBA stops into the four flat vec4 slots the rect
+                // shader already carries for border_color + shadow fields (the
+                // shadow fields are unused by shape kind 0). Unused stops fold
+                // onto the nearest endpoint so the shader always evaluates four
+                // stops at 0, p1, p2, 1 without branching on stop count.
+                const int count = std::clamp(border_grad.stop_count, 2, 4);
+                Color stops[4];
+                float p1 = 0.0f;
+                float p2 = 1.0f;
+                if (count == 2) {
+                    stops[0] = border_grad.stops[0].color;
+                    stops[1] = stops[0];
+                    stops[2] = border_grad.stops[1].color;
+                    stops[3] = stops[2];
+                } else if (count == 3) {
+                    stops[0] = border_grad.stops[0].color;
+                    stops[1] = border_grad.stops[1].color;
+                    stops[2] = border_grad.stops[2].color;
+                    stops[3] = stops[2];
+                    p1 = std::clamp(border_grad.stops[1].position, 0.0f, 1.0f);
+                    p2 = 1.0f;
+                } else {
+                    for (int i = 0; i < 4; ++i) stops[i] = border_grad.stops[i].color;
+                    p1 = std::clamp(border_grad.stops[1].position, 0.0f, 1.0f);
+                    p2 = std::clamp(border_grad.stops[2].position, p1, 1.0f);
+                }
+                write_color(instance.shadow, stops[0], op);
+                write_color(instance.shadow2, stops[1], op);
+                write_color(instance.shadow_color, stops[2], op);
+                write_color(instance.border_color, stops[3], op);
+                const float bg_rad =
+                    border_grad.angle * 3.14159265358979323846f / 180.0f;
+                instance.shape[2] = bg_rad;
+                instance.grad_axis[2] = std::cos(bg_rad);
+                instance.grad_axis[3] = std::sin(bg_rad);
+                instance.params[3] = p1;
+                // Marker > 0 enables the gradient in the shader (default 0 is
+                // the flat border path); value stores p2 + 1.
+                instance.shape[3] = 1.0f + p2;
+            }
             const Gradient& grad = paint_style.gradient;
             if (grad.enabled) {
                 write_color(instance.grad_from, grad.from, op);
                 write_color(instance.grad_to, grad.to, op);
-                instance.params[1] = grad.angle * 3.14159265358979323846f / 180.0f;
+                const float grad_rad =
+                    grad.angle * 3.14159265358979323846f / 180.0f;
+                instance.params[1] = grad_rad;
                 instance.params[2] = 1.0f;
+                instance.grad_axis[0] = std::cos(grad_rad);
+                instance.grad_axis[1] = std::sin(grad_rad);
             }
             write_clip(instance.clip, clip, has_clip);
             rects.push_back(instance);
@@ -1161,6 +1359,16 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
         }
     }
 
+    if (!node.paint_rects.empty() && box.w > 0.0f && box.h > 0.0f &&
+        (!m_partial || damage_intersects(box))) {
+        for (const RectPaint& pr : node.paint_rects) {
+            if (pr.rect.w <= 0.0f || pr.rect.h <= 0.0f || !pr.color.visible()) continue;
+            const Rect absolute{box.x + pr.rect.x, box.y + pr.rect.y, pr.rect.w, pr.rect.h};
+            if (!on_screen(absolute)) continue;
+            fill(absolute, Radius4{}, pr.color, colors::transparent, 0.0f);
+        }
+    }
+
     if (!node.icon_svg.empty()) {
         // First icon of the session creates the atlas; apps without icons
         // never allocate its 4 MB RGBA texture.
@@ -1178,7 +1386,11 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
                 m_icon_atlas.ensure(node.icon_svg, inner_w, inner_h, scale, node.icon_hash_a,
                                     node.icon_hash_b);
             entry && entry->w > 0.0f && entry->h > 0.0f) {
-            const Color tint = node.icon_tinted ? node.icon_tint : colors::white;
+            // hover_style can lift an icon tint via Style::text_color; the
+            // resolved paint_style already carries the blended hover value.
+            const Color tint = paint_style.text_color.visible()
+                                   ? paint_style.text_color
+                                   : (node.icon_tinted ? node.icon_tint : colors::white);
             ImageInstance instance{};
             // A stretch icon fills its box; the sampler scales the atlas
             // texture (fine for smooth art like the theme swatches).
@@ -1311,6 +1523,7 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
 
         TextRun plain_run;
         plain_run.weight = props.weight;
+        plain_run.weight_num = props.weight_num;
         auto run_at = [&](uint32_t index) -> const TextRun& {
             return index < props.runs.size() ? props.runs[index] : plain_run;
         };
@@ -1504,8 +1717,9 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
                 // from that face's atlas, not the run font's.
                 const txt::FontId glyph_font =
                     glyph.font != txt::kInvalidFont ? glyph.font : node.font;
+                const float glyph_weight = font_weight_value(run.weight, run.weight_num);
                 const GlyphAtlas::Entry* entry = m_atlas.ensure(
-                    glyph_font, glyph.glyph, props.size, scale, run.weight, run.italic,
+                    glyph_font, glyph.glyph, props.size, scale, glyph_weight, run.italic,
                     float(bin) / float(kBins));
                 if (!entry || entry->w <= 0.0f || entry->h <= 0.0f) continue;
 
@@ -1652,6 +1866,7 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
             op.images = images.size();
             op.rasters = rasters.size();
             op.tris = tris.size();
+            op.node_id = id;
             bench::counters().blur_ops += 1;
             blurs.push_back(op);
         }
@@ -1689,8 +1904,11 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
             op.beam_time = float(now_seconds);
             if (beam.speed > 0.0f) {
                 // A moving beam wants a smoother cadence than grain's 30 Hz.
+                // Ask slightly ahead of a 60 Hz refresh so the frame is
+                // already encoded when the vblank arrives (FIFO then paces
+                // exactly to the display instead of missing every Nth vblank).
                 m_next_animation_time =
-                    std::min(m_next_animation_time, now_seconds + 1.0 / 60.0);
+                    std::min(m_next_animation_time, now_seconds + 1.0 / 61.0);
             }
             if (has_clip) {
                 op.clip[0] = clip.x;
@@ -1703,6 +1921,7 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
             op.images = images.size();
             op.rasters = rasters.size();
             op.tris = tris.size();
+            op.node_id = id;
             bench::counters().blur_ops += 1;
             blurs.push_back(op);
         }
@@ -1710,88 +1929,214 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
 
     // Scrollbars are painted after their content, but stay inside the ancestor
     // clip so a scrollbar can never escape a parent scrolling viewport.
-    const bool reveal_hover =
-        bamboo::scroll::resolve_reveal_on_container_hover(style.scroll.reveal);
-    if (style.scroll.enabled && node.scrollbar_visible &&
-        (style.scroll.mode != ScrollbarMode::Hover || node.scrollbar_hovered) &&
-        (!reveal_hover || node.scroll_container_hovered || node.scrollbar_hovered) &&
-        node.scrollbar_track.h > 0.0f) {
-        const Rect& track = node.scrollbar_track;
-        const float max_w = std::max(1.0f, track.w);
-        const float base_w = std::min(std::max(1.0f, style.scroll.width), max_w);
-        const float bar_w = std::min(node.scrollbar_hovered
-                                         ? std::max(base_w, style.scroll.hover_width)
-                                         : base_w,
-                                     max_w);
-        const float x = style.scroll.side == ScrollbarSide::Right
-                            ? track.x + track.w - bar_w
-                            : track.x;
-        const float capsule = bar_w * 0.5f;
-        const float track_radius = style.scroll.radius < 0.0f
-                                       ? capsule
-                                       : std::min(style.scroll.radius,
-                                                  std::min(capsule, track.h * 0.5f));
-        const float thumb_h = std::min(node.scrollbar_thumb.h, track.h);
-        const float thumb_radius = style.scroll.radius < 0.0f
-                                       ? capsule
-                                       : std::min(style.scroll.radius,
-                                                  std::min(capsule, thumb_h * 0.5f));
-        if (style.scroll.track_color.visible()) {
-            fill(Rect{x, track.y, bar_w, track.h}, Radius4{track_radius, track_radius,
-                                                           track_radius, track_radius},
-                 style.scroll.track_color, colors::transparent, 0.0f);
-        }
-        const Color thumb_color =
-            style.scroll.thumb_color.visible()
-                ? style.scroll.thumb_color
-                : with_alpha(theme.fg_muted, node.scrollbar_hovered ? 0.95f : 0.65f);
-        fill(Rect{x, node.scrollbar_thumb.y, bar_w, thumb_h},
-             Radius4{thumb_radius, thumb_radius, thumb_radius, thumb_radius}, thumb_color,
-             colors::transparent, 0.0f);
-    }
+    // Every visual choice comes from ScrollOptions / Theme tokens: flat color,
+    // linear gradient, opacity, hover overrides and backdrop liquid glass.
+    {
+        const ScrollOptions& sc = style.scroll;
+        struct ResolvedScrollPart {
+            Color fill = colors::transparent;
+            Gradient gradient{};
+            float opacity = 1.0f;
+            bool glass = false;
+            LiquidGlass glass_params{};
+        };
+        auto resolve_track = [&]() -> ResolvedScrollPart {
+            ResolvedScrollPart out;
+            const ScrollbarStyle& st = sc.track;
+            out.fill = st.color.visible() ? st.color : sc.track_color;
+            out.gradient = st.gradient;
+            out.opacity = st.opacity;
+            out.glass = st.liquid_glass;
+            out.glass_params = st.glass;
+            if (!out.fill.visible() && !out.gradient.enabled && !out.glass) {
+                out.fill = theme.scrollbar_track;
+            }
+            return out;
+        };
+        auto resolve_thumb = [&](bool hovered) -> ResolvedScrollPart {
+            ResolvedScrollPart out;
+            const ScrollbarStyle& st = sc.thumb;
+            out.fill = st.color.visible()
+                           ? st.color
+                           : (sc.thumb_color.visible() ? sc.thumb_color
+                                                      : colors::transparent);
+            out.gradient = st.gradient;
+            out.opacity = (hovered && st.hover_opacity >= 0.0f) ? st.hover_opacity
+                                                                 : st.opacity;
+            out.glass = st.liquid_glass;
+            out.glass_params = st.glass;
+            if (hovered) {
+                if (st.hover_color.visible()) {
+                    out.fill = st.hover_color;
+                    if (!st.hover_gradient.enabled) out.gradient.enabled = false;
+                }
+                if (st.hover_gradient.enabled) out.gradient = st.hover_gradient;
+                if (st.hover_liquid_glass) {
+                    out.glass = true;
+                    out.glass_params = st.hover_glass;
+                }
+            }
+            if (!out.fill.visible() && !out.gradient.enabled && !out.glass) {
+                out.fill = hovered && theme.scrollbar_thumb_hover.visible()
+                               ? theme.scrollbar_thumb_hover
+                               : theme.scrollbar_thumb;
+            }
+            return out;
+        };
+        auto paint_scroll_part = [&](Rect rect, Radius4 radius,
+                                     const ResolvedScrollPart& part) {
+            if (rect.w <= 0.0f || rect.h <= 0.0f) return;
+            const float part_opacity = std::clamp(part.opacity, 0.0f, 1.0f);
+            if (part_opacity <= 0.0f) return;
 
-    // The horizontal bar is the same capsule rotated ninety degrees, painted
-    // in the lane the layout reserved at the bottom of the viewport.
-    const bool reveal_hover_x =
-        bamboo::scroll::resolve_reveal_on_container_hover(style.scroll.reveal);
-    if (style.scroll.enabled && node.scrollbar_x_visible &&
-        (style.scroll.mode != ScrollbarMode::Hover || node.scrollbar_x_hovered) &&
-        (!reveal_hover_x || node.scroll_container_hovered || node.scrollbar_x_hovered) &&
-        node.scrollbar_x_track.w > 0.0f) {
-        const Rect& track = node.scrollbar_x_track;
-        const float max_h = std::max(1.0f, track.h);
-        const float base_h = std::min(std::max(1.0f, style.scroll.width), max_h);
-        const float bar_h = std::min(node.scrollbar_x_hovered
-                                         ? std::max(base_h, style.scroll.hover_width)
-                                         : base_h,
-                                     max_h);
-        const float y = track.y + track.h - bar_h;
-        const float capsule = bar_h * 0.5f;
-        const float track_radius = style.scroll.radius < 0.0f
-                                       ? capsule
-                                       : std::min(style.scroll.radius,
-                                                  std::min(capsule, track.w * 0.5f));
-        const float thumb_w = std::min(node.scrollbar_x_thumb.w, track.w);
-        const float thumb_radius = style.scroll.radius < 0.0f
-                                       ? capsule
-                                       : std::min(style.scroll.radius,
-                                                  std::min(capsule, thumb_w * 0.5f));
-        if (style.scroll.track_color.visible()) {
-            fill(Rect{track.x, y, track.w, bar_h},
-                 Radius4{track_radius, track_radius, track_radius, track_radius},
-                 style.scroll.track_color, colors::transparent, 0.0f);
+            if (part.glass) {
+                const Rect active_clip = child_has_clip ? child_clip : clip;
+                const bool active_has_clip = child_has_clip || has_clip;
+                const Rect visible =
+                    active_has_clip ? intersect_rect(rect, active_clip) : rect;
+                if (visible.w > 0.0f && visible.h > 0.0f) {
+                    BlurOp glass_op{};
+                    glass_op.rect[0] = visible.x;
+                    glass_op.rect[1] = visible.y;
+                    glass_op.rect[2] = visible.w;
+                    glass_op.rect[3] = visible.h;
+                    glass_op.node[0] = rect.x;
+                    glass_op.node[1] = rect.y;
+                    glass_op.node[2] = rect.w;
+                    glass_op.node[3] = rect.h;
+                    glass_op.radius[0] = radius.tl;
+                    glass_op.radius[1] = radius.tr;
+                    glass_op.radius[2] = radius.br;
+                    glass_op.radius[3] = radius.bl;
+                    glass_op.kind = EffectKind::LiquidGlass;
+                    glass_op.glass = part.glass_params;
+                    glass_op.glass.opacity =
+                        std::clamp(glass_op.glass.opacity, 0.0f, 1.0f) * part_opacity;
+                    glass_op.surface = m_paint_surface;
+                    if (active_has_clip) {
+                        glass_op.clip[0] = active_clip.x;
+                        glass_op.clip[1] = active_clip.y;
+                        glass_op.clip[2] = active_clip.w;
+                        glass_op.clip[3] = active_clip.h;
+                    }
+                    glass_op.rects = rects.size();
+                    glass_op.glyphs = glyphs.size();
+                    glass_op.images = images.size();
+                    glass_op.rasters = rasters.size();
+                    glass_op.tris = tris.size();
+                    glass_op.node_id = id;
+                    if (glass_op.glass.cursor_light) m_pointer_effects = true;
+                    bench::counters().blur_ops += 1;
+                    blurs.push_back(glass_op);
+                }
+            }
+
+            const bool has_fill = part.fill.visible();
+            const bool has_grad = part.gradient.enabled;
+            if (!has_fill && !has_grad) return;
+            if (m_partial && !damage_intersects(rect)) return;
+            RectInstance instance{};
+            instance.rect[0] = rect.x;
+            instance.rect[1] = rect.y;
+            instance.rect[2] = rect.w;
+            instance.rect[3] = rect.h;
+            instance.radius[0] = radius.tl;
+            instance.radius[1] = radius.tr;
+            instance.radius[2] = radius.br;
+            instance.radius[3] = radius.bl;
+            instance.params[0] = 0.0f;
+            const float alpha = op * part_opacity;
+            write_color(instance.color, has_grad ? colors::transparent : part.fill, alpha);
+            if (has_grad) {
+                write_color(instance.grad_from, part.gradient.from, alpha);
+                write_color(instance.grad_to, part.gradient.to, alpha);
+                const float part_rad =
+                    part.gradient.angle * 3.14159265358979323846f / 180.0f;
+                instance.params[1] = part_rad;
+                instance.params[2] = 1.0f;
+                instance.grad_axis[0] = std::cos(part_rad);
+                instance.grad_axis[1] = std::sin(part_rad);
+            }
+            write_clip(instance.clip, clip, has_clip);
+            rects.push_back(instance);
+        };
+
+        const bool reveal_hover =
+            bamboo::scroll::resolve_reveal_on_container_hover(sc.reveal);
+        if (sc.enabled && node.scrollbar_visible &&
+            (sc.mode != ScrollbarMode::Hover || node.scrollbar_hovered) &&
+            (!reveal_hover || node.scroll_container_hovered || node.scrollbar_hovered) &&
+            node.scrollbar_track.h > 0.0f) {
+            const Rect& track = node.scrollbar_track;
+            const float max_w = std::max(1.0f, track.w);
+            const float base_w = std::min(std::max(1.0f, sc.width), max_w);
+            const float bar_w = std::min(node.scrollbar_hovered
+                                             ? std::max(base_w, sc.hover_width)
+                                             : base_w,
+                                         max_w);
+            const float x = sc.side == ScrollbarSide::Right
+                                ? track.x + track.w - bar_w
+                                : track.x;
+            const float capsule = bar_w * 0.5f;
+            const float track_radius = sc.radius < 0.0f
+                                           ? capsule
+                                           : std::min(sc.radius,
+                                                      std::min(capsule, track.h * 0.5f));
+            const float thumb_h = std::min(node.scrollbar_thumb.h, track.h);
+            const float thumb_radius = sc.radius < 0.0f
+                                           ? capsule
+                                           : std::min(sc.radius,
+                                                      std::min(capsule, thumb_h * 0.5f));
+            paint_scroll_part(
+                Rect{x, track.y, bar_w, track.h},
+                Radius4{track_radius, track_radius, track_radius, track_radius},
+                resolve_track());
+            paint_scroll_part(
+                Rect{x, node.scrollbar_thumb.y, bar_w, thumb_h},
+                Radius4{thumb_radius, thumb_radius, thumb_radius, thumb_radius},
+                resolve_thumb(node.scrollbar_hovered));
         }
-        const Color thumb_color =
-            style.scroll.thumb_color.visible()
-                ? style.scroll.thumb_color
-                : with_alpha(theme.fg_muted, node.scrollbar_x_hovered ? 0.95f : 0.65f);
-        fill(Rect{node.scrollbar_x_thumb.x, y, thumb_w, bar_h},
-             Radius4{thumb_radius, thumb_radius, thumb_radius, thumb_radius}, thumb_color,
-             colors::transparent, 0.0f);
+
+        // The horizontal bar is the same capsule rotated ninety degrees, painted
+        // in the lane the layout reserved at the bottom of the viewport.
+        const bool reveal_hover_x =
+            bamboo::scroll::resolve_reveal_on_container_hover(sc.reveal);
+        if (sc.enabled && node.scrollbar_x_visible &&
+            (sc.mode != ScrollbarMode::Hover || node.scrollbar_x_hovered) &&
+            (!reveal_hover_x || node.scroll_container_hovered || node.scrollbar_x_hovered) &&
+            node.scrollbar_x_track.w > 0.0f) {
+            const Rect& track = node.scrollbar_x_track;
+            const float max_h = std::max(1.0f, track.h);
+            const float base_h = std::min(std::max(1.0f, sc.width), max_h);
+            const float bar_h = std::min(node.scrollbar_x_hovered
+                                             ? std::max(base_h, sc.hover_width)
+                                             : base_h,
+                                         max_h);
+            const float y = track.y + track.h - bar_h;
+            const float capsule = bar_h * 0.5f;
+            const float track_radius = sc.radius < 0.0f
+                                           ? capsule
+                                           : std::min(sc.radius,
+                                                      std::min(capsule, track.w * 0.5f));
+            const float thumb_w = std::min(node.scrollbar_x_thumb.w, track.w);
+            const float thumb_radius = sc.radius < 0.0f
+                                           ? capsule
+                                           : std::min(sc.radius,
+                                                      std::min(capsule, thumb_w * 0.5f));
+            paint_scroll_part(
+                Rect{track.x, y, track.w, bar_h},
+                Radius4{track_radius, track_radius, track_radius, track_radius},
+                resolve_track());
+            paint_scroll_part(
+                Rect{node.scrollbar_x_thumb.x, y, thumb_w, bar_h},
+                Radius4{thumb_radius, thumb_radius, thumb_radius, thumb_radius},
+                resolve_thumb(node.scrollbar_x_hovered));
+        }
     }
 }
 
 void Renderer::trim_memory() {
+    invalidate_frame_bind_groups();
     m_retained = wgpu::Texture();
     m_retained_view = wgpu::TextureView();
     m_retained_w = m_retained_h = 0;
@@ -1891,6 +2236,8 @@ std::string text_layout_key(uint32_t font, const txt::TextProps& props,
     key.reserve(64 + text.size());
     append_scalar(key, font);
     append_scalar(key, props.size);
+    append_scalar(key, props.weight);
+    append_scalar(key, props.weight_num);
     append_scalar(key, props.line_height);
     append_scalar(key, props.letter_spacing);
     append_scalar(key, props.cell_width);
@@ -1904,6 +2251,7 @@ std::string text_layout_key(uint32_t font, const txt::TextProps& props,
     for (const TextRun& run : props.runs) {
         append_text(key, run.text);
         append_scalar(key, int(run.weight));
+        append_scalar(key, run.weight_num);
         append_scalar(key, run.italic);
         append_text(key, run.font_family);
         append_scalar(key, run.code);
@@ -1931,8 +2279,10 @@ const txt::Layout& Renderer::cached_text(const Frame& frame, NodeId id, uint32_t
     // Both cache levels key by the RESOLVED face, not the node's inherited
     // font: a default-family switch (theme font) must re-shape even
     // fixed-width text, whose width does not change with the family.
+    const int resolved_weight = int(std::lround(
+        font_weight_value(props.weight, props.weight_num)));
     const uint32_t resolved =
-        txt::font_for_family_or_default(props.font_family, int(props.weight), false);
+        txt::font_for_family_or_default(props.font_family, resolved_weight, false);
     const uint32_t key_font = resolved != txt::kInvalidFont ? resolved : font;
     TextCacheEntry& entry = m_text_cache[id];
     if (entry.generation == frame.generation() && entry.width == inner_w &&
@@ -1967,60 +2317,22 @@ const txt::Layout& Renderer::cached_text(const Frame& frame, NodeId id, uint32_t
 }
 
 void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::TextureView& view,
-                      float scale, double now_seconds) {
+                      const wgpu::Texture& target_texture, float scale, double now_seconds) {
+    static const bool rlog = std::getenv("BAMBOO_RENDER_LOG") != nullptr;
+    const auto rlog_t0 = std::chrono::steady_clock::now();
+    auto rlog_mark = [&](const char* label) {
+        if (!rlog) return;
+        const auto now = std::chrono::steady_clock::now();
+        std::fprintf(stderr, "[render] %s=%.2f ", label,
+                     std::chrono::duration<double, std::milli>(now - rlog_t0).count());
+    };
     // Keep cached raster textures within budget (LRU). Runs before the
     // paint walk, while no Entry pointers from a previous frame are live.
     m_image_cache.collect_garbage(64ull * 1024 * 1024);
     m_next_animation_time = std::numeric_limits<double>::infinity();
     if (!view) return;
     m_atlas.begin_frame();
-
-    // Fingerprint of everything that can move pixels behind a blur barrier:
-    // viewport size plus, per node, geometry, colors, text/run contents,
-    // images/icons and paint-time state (scroll offsets, hover mix).
-    // Content-based on purpose: the frame generation changes on every
-    // rebuild, which would miss the blur cache even when the backdrop
-    // pixels are identical (hover rebuilds, caret moves, same-content
-    // rebuilds). When nothing under a barrier changed, the cached pyramid
-    // result is reused and only the composite runs.
-    {
-        uint64_t key = 0xcbf29ce484222325ull;
-        auto fold = [&key](const void* data, size_t bytes) {
-            const uint8_t* p = static_cast<const uint8_t*>(data);
-            for (size_t i = 0; i < bytes; ++i) {
-                key ^= p[i];
-                key *= 0x100000001b3ull;
-            }
-        };
-        const float vw = frame.viewport().w;
-        const float vh = frame.viewport().h;
-        fold(&vw, sizeof(vw));
-        fold(&vh, sizeof(vh));
-        for (NodeId id = 0; id < frame.node_count(); ++id) {
-            const Node& n = frame.node(id);
-            const uint32_t kind = uint32_t(n.kind);
-            fold(&kind, sizeof(kind));
-            fold(&n.rect.x, sizeof(n.rect.x));
-            fold(&n.rect.y, sizeof(n.rect.y));
-            fold(&n.rect.w, sizeof(n.rect.w));
-            fold(&n.rect.h, sizeof(n.rect.h));
-            fold(&n.style.bg.r, sizeof(n.style.bg.r));
-            fold(&n.style.bg.g, sizeof(n.style.bg.g));
-            fold(&n.style.bg.b, sizeof(n.style.bg.b));
-            fold(&n.style.bg.a, sizeof(n.style.bg.a));
-            fold(&n.scroll_offset, sizeof(n.scroll_offset));
-            fold(&n.scroll_offset_x, sizeof(n.scroll_offset_x));
-            fold(&n.hover_mix, sizeof(n.hover_mix));
-            if (!n.text.empty()) fold(n.text.data(), n.text.size());
-            for (const TextRun& run : n.runs) {
-                if (!run.text.empty()) fold(run.text.data(), run.text.size());
-            }
-            if (!n.image_path.empty()) fold(n.image_path.data(), n.image_path.size());
-            if (!n.icon_svg.empty()) fold(n.icon_svg.data(), n.icon_svg.size());
-        }
-        m_frame_key = key;
-        m_blur_op_index = 0;
-    }
+    prefetch_images(frame);
 
     // Partial-frame damage by structural path (not recycled index): node
     // identity is the DFS path (sibling index or key), signatures fold
@@ -2029,8 +2341,28 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
     // anywhere, retained size change, global state change (viewport,
     // caret blink, font generation, theme bg/fg), structural churn, or
     // damage covering most of the viewport.
-    std::unordered_map<std::string_view, PrevEntry> cur_snapshot;
-    std::deque<std::string> cur_arena;
+    // Effect frames always render the full scene. Detect that up front so we
+    // do not build the per-node damage snapshot only to discard it.
+    const bool frame_effects = frame_has_any_effect(frame);
+    bool snapshot_built = false;
+    uint64_t scene_hash = 1469598103934665603ull;
+    auto scene_hash_mix = [&scene_hash](uint64_t v) {
+        scene_hash ^= v + 0x9e3779b97f4a7c15ull + (scene_hash << 6) + (scene_hash >> 2);
+    };
+    {
+        uint32_t vw_bits = 0, vh_bits = 0;
+        const float vw = frame.viewport().w, vh = frame.viewport().h;
+        std::memcpy(&vw_bits, &vw, 4);
+        std::memcpy(&vh_bits, &vh, 4);
+        scene_hash_mix(uint64_t(vw_bits) | (uint64_t(vh_bits) << 32));
+        scene_hash_mix(uint64_t(theme.bg.r) | (uint64_t(theme.bg.g) << 8) |
+                       (uint64_t(theme.bg.b) << 16) | (uint64_t(theme.bg.a) << 24));
+    }
+    auto& cur_snapshot = m_work_snapshot;
+    auto& cur_arena = m_work_arena;
+    cur_snapshot.clear();
+    for (std::string& chunk : cur_arena) chunk.clear();
+    size_t arena_chunk_index = 0;
     uint64_t global_hash = 0;
     int full_reason = 0;
     const auto snap_begin = std::chrono::steady_clock::now();
@@ -2043,12 +2375,13 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
             const char* e = std::getenv("BAMBOO_PARTIAL");
             return !e || std::atoi(e) != 0;
         }();
-        bool blur_scan = false;
+        bool blur_scan = frame_effects;
         const uint32_t phys_w =
             uint32_t(std::lround(frame.viewport().w * scale));
         const uint32_t phys_h =
             uint32_t(std::lround(frame.viewport().h * scale));
-        if (partial_enabled) {
+        snapshot_built = partial_enabled;
+        if (snapshot_built) {
             auto mixb = [&](const void* ptr, size_t len) {
                 const uint8_t* b = static_cast<const uint8_t*>(ptr);
                 for (size_t i = 0; i < len; ++i) {
@@ -2072,9 +2405,13 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
             mixb(&theme.fg.g, 1);
             mixb(&theme.fg.b, 1);
             mixb(&theme.fg.a, 1);
+            mixb(&theme.shadow_color.r, 1);
+            mixb(&theme.shadow_color.g, 1);
+            mixb(&theme.shadow_color.b, 1);
+            mixb(&theme.shadow_color.a, 1);
 
-            auto node_hash = [](const Node& n, uint32_t sel_kind, uint32_t sel_a,
-                              uint32_t sel_b) {
+            auto node_hash = [&theme](const Node& n, uint32_t sel_kind, uint32_t sel_a,
+                                      uint32_t sel_b, uint64_t dyn) {
                 // Field list mirrors every paint input that can change this
                 // node's output; combines are one multiply-free step per
                 // scalar (the old byte-wise FNV loop cost ~60 calls/node).
@@ -2106,12 +2443,68 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                     combine(uint64_t(c.r) | (uint64_t(c.g) << 8) |
                             (uint64_t(c.b) << 16) | (uint64_t(c.a) << 24));
                 };
+                auto combine_gradient = [&](const Gradient& g) {
+                    combinec(g.from);
+                    combinec(g.to);
+                    combinef(g.angle);
+                    combine(g.enabled ? 1 : 0);
+                };
+                auto combine_shadows = [&](const ShadowStack& stack) {
+                    combine(stack.count);
+                    const int count = std::min(stack.count, kMaxShadowLayers);
+                    for (int i = 0; i < count; ++i) {
+                        const ShadowLayer& l = stack.layers[i];
+                        combinef(l.dx);
+                        combinef(l.dy);
+                        combinef(l.blur);
+                        combinef(l.spread);
+                        combinec(l.color);
+                        combinef(l.spread_x);
+                        combinef(l.spread_y);
+                        combinef(l.intensity);
+                        combinef(l.opacity);
+                    }
+                };
+                auto combine_border_gradient = [&](const BorderGradient& g) {
+                    combine(g.enabled ? 1 : 0);
+                    combinef(g.angle);
+                    combine(g.stop_count);
+                    for (int i = 0; i < 4; ++i) {
+                        combinef(g.stops[i].position);
+                        combinec(g.stops[i].color);
+                    }
+                };
+                auto combine_glass = [&](const LiquidGlass& g) {
+                    combinef(g.refraction);
+                    combinef(g.magnify);
+                    combinef(g.dispersion);
+                    combinef(g.bend_curve);
+                    combinef(g.bevel);
+                    combinef(g.blur);
+                    combinef(g.tint);
+                    combinec(g.tint_color);
+                    combinef(g.saturation);
+                    combinef(g.rim);
+                    combinef(g.fresnel);
+                    combinef(g.light);
+                    combinef(g.light_angle);
+                    combine(g.cursor_light ? 1 : 0);
+                    combinef(g.mirror);
+                    combinef(g.shadow);
+                    combinef(g.opacity);
+                };
+                combinec(theme.scrollbar_thumb);
+                combinec(theme.scrollbar_thumb_hover);
+                combinec(theme.scrollbar_track);
                 combine(uint32_t(n.kind));
                 combinef(n.rect.w);
                 combinef(n.rect.h);
                 combinec(n.style.bg);
+                combine_gradient(n.style.gradient);
                 combinec(n.style.border_color);
                 combinef(n.style.border_width);
+                combine_border_gradient(n.style.border_gradient);
+                combine_shadows(n.style.shadows);
                 combinef(n.style.radius.tl);
                 combinef(n.style.radius.tr);
                 combinef(n.style.radius.br);
@@ -2124,12 +2517,14 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                 combinef(n.style.anim_scale);
                 combines(n.style.font_family);
                 combine(uint32_t(n.style.font_weight));
+                combinef(n.style.font_weight_num);
                 combinec(n.style.text_color);
                 combines(n.text);
                 combine(uint64_t(n.runs.size()));
                 for (const TextRun& run : n.runs) {
                     combines(run.text);
                     combine(uint32_t(run.weight));
+                    combinef(run.weight_num);
                     combine(run.italic ? 1 : 0);
                     combinec(run.color);
                     if (run.link) combines(run.href);
@@ -2143,8 +2538,12 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                 combine(n.hovered ? 1 : 0);
                 if (n.has_hover_style) {
                     combinec(n.hover_style.bg);
+                    combine_gradient(n.hover_style.gradient);
                     combinec(n.hover_style.border_color);
+                    combinec(n.hover_style.text_color);
                     combinef(n.hover_style.opacity);
+                    combine_border_gradient(n.hover_style.border_gradient);
+                    combine_shadows(n.hover_style.shadows);
                 }
                 combine(n.editable ? 1 : 0);
                 combine(n.focused ? 1 : 0);
@@ -2168,12 +2567,47 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                 }
                 combine(n.selection_bezier ? 1 : 0);
                 combinef(n.style.superellipse);
+                combine(uint64_t(n.paint_rects.size()));
+                for (const RectPaint& pr : n.paint_rects) {
+                    combinef(pr.rect.x);
+                    combinef(pr.rect.y);
+                    combinef(pr.rect.w);
+                    combinef(pr.rect.h);
+                    combinec(pr.color);
+                }
                 combine(n.style.scroll.enabled ? 1 : 0);
+                combine(n.scrollbar_visible ? 1 : 0);
+                combine(n.scrollbar_hovered ? 1 : 0);
+                combine(n.scrollbar_x_visible ? 1 : 0);
+                combine(n.scrollbar_x_hovered ? 1 : 0);
+                combine(n.scroll_container_hovered ? 1 : 0);
                 if (n.style.scroll.enabled) {
-                    combinec(n.style.scroll.thumb_color);
-                    combinec(n.style.scroll.track_color);
-                    combinef(n.style.scroll.width);
-                    combinef(n.style.scroll.hover_width);
+                    const ScrollOptions& sc = n.style.scroll;
+                    combinec(sc.thumb_color);
+                    combinec(sc.track_color);
+                    combinef(sc.width);
+                    combinef(sc.hover_width);
+                    combinef(sc.inset);
+                    combinef(sc.radius);
+                    combinef(sc.min_thumb);
+                    combine(sc.reserve_space ? 1 : 0);
+                    combine(uint32_t(sc.reveal));
+                    auto combine_style = [&](const ScrollbarStyle& st, bool hover) {
+                        combinec(st.color);
+                        combine_gradient(st.gradient);
+                        combinef(st.opacity);
+                        combine(st.liquid_glass ? 1 : 0);
+                        combine_glass(st.glass);
+                        if (hover) {
+                            combinec(st.hover_color);
+                            combine_gradient(st.hover_gradient);
+                            combinef(st.hover_opacity);
+                            combine(st.hover_liquid_glass ? 1 : 0);
+                            combine_glass(st.hover_glass);
+                        }
+                    };
+                    combine_style(sc.thumb, true);
+                    combine_style(sc.track, false);
                 }
                 // Selection coverage is a paint input no node field carries
                 // (read-only text keeps caret == 0 while selected): without
@@ -2181,6 +2615,7 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                 combine(sel_kind);
                 combine(sel_a);
                 combine(sel_b);
+                combine(dyn);
                 // Position folded in last (see pos_key): the rest of the
                 // hash is invariant under pure translation of this node.
                 return h ^ pos_key(n.rect.x, n.rect.y, n.scroll_offset_x,
@@ -2190,29 +2625,41 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
             const auto snapw_begin = std::chrono::steady_clock::now();
             const TextSelection& fsel = frame.selection();
             cur_snapshot.reserve(frame.node_count() * 2);
-            cur_arena.emplace_back();
-            cur_arena.back().reserve(65536);
             auto arena_key = [&](const std::string& s) -> std::string_view {
-                if (cur_arena.back().size() + s.size() > cur_arena.back().capacity()) {
-                    cur_arena.emplace_back();
-                    cur_arena.back().reserve(65536);
+                if (cur_arena.empty()) cur_arena.emplace_back();
+                while (arena_chunk_index < cur_arena.size()) {
+                    std::string& chunk = cur_arena[arena_chunk_index];
+                    if (chunk.capacity() < 65536) chunk.reserve(65536);
+                    if (chunk.size() + s.size() <= chunk.capacity()) {
+                        const size_t off = chunk.size();
+                        chunk.append(s);
+                        return std::string_view{chunk.data() + off, s.size()};
+                    }
+                    ++arena_chunk_index;
+                    if (arena_chunk_index >= cur_arena.size()) {
+                        cur_arena.emplace_back();
+                    }
                 }
-                std::string& chunk = cur_arena.back();
+                std::string& chunk = cur_arena[arena_chunk_index];
                 const size_t off = chunk.size();
                 chunk.append(s);
                 return std::string_view{chunk.data() + off, s.size()};
             };
-            std::string scratch;
+            std::string& scratch = m_snapshot_scratch;
+            scratch.clear();
             uint32_t dfs_counter = 0;
-            std::function<uint64_t(NodeId, float, float, const Rect&, bool)> walk =
-                [&](NodeId id, float acc_dx, float acc_dy, const Rect& clip,
-                    bool has_clip) -> uint64_t {
+            auto walk = [&](auto&& self, NodeId id, float acc_dx, float acc_dy,
+                            const Rect& clip, bool has_clip, Rect& out_bounds) -> uint64_t {
                     const uint32_t my_dfs = dfs_counter++;
                     const Node& n = frame.node(id);
                     // Any backdrop effect needs the whole scene: a partial
                     // frame only repaints damage and the effect would read the
                     // retained texture instead of the real backdrop.
-                    if (n.style.effect.enabled() || n.hover_style.effect.enabled()) {
+                    if (n.style.effect.enabled() || n.hover_style.effect.enabled() ||
+                        (n.style.scroll.enabled &&
+                         (n.style.scroll.thumb.liquid_glass ||
+                          n.style.scroll.thumb.hover_liquid_glass ||
+                          n.style.scroll.track.liquid_glass))) {
                         blur_scan = true;
                     }
                     Rect prect = n.rect;
@@ -2226,6 +2673,14 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                     }
                     prect.x += acc_dx + n.style.anim_offset_x;
                     prect.y += acc_dy + n.style.anim_offset_y;
+                    // Painted bounds include shadow/beam overflow of this node
+                    // and (below) its descendants, so partial damage and the
+                    // skip-subtree test never clip glow halos at the layout box.
+                    Rect visual = style_visual_bounds(prect, n.style);
+                    if (n.has_hover_style) {
+                        visual = union_rect(visual,
+                                            style_visual_bounds(prect, n.hover_style));
+                    }
                     // Mirror paint()'s child clip so the snapshot knows the
                     // effective visible region of every subtree.
                     Rect child_clip = clip;
@@ -2264,7 +2719,44 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                             sel_kind = 4;
                         }
                     }
-                    const uint64_t self_hash = node_hash(n, sel_kind, sel_a, sel_b);
+                    // Dynamic paint inputs that are not node fields: animated
+                    // grain/beam time, animated GIF frame and pointer-driven
+                    // glass light. Folding them into this node's hash turns
+                    // those changes into precise per-node damage rects, so a
+                    // partial frame repaints only the effect that moved.
+                    uint64_t dyn = 0;
+                    auto mix_dyn = [&dyn](uint64_t v) {
+                        dyn ^= v + 0x9e3779b97f4a7c15ull + (dyn << 6) + (dyn >> 2);
+                    };
+                    auto fold_style_dyn = [&](const Style& st) {
+                        const Effect& eff = st.effect;
+                        if (!eff.enabled()) return;
+                        if (eff.kind == EffectKind::BorderBeam && eff.border_beam.speed > 0.0f) {
+                            mix_dyn(uint64_t(std::max(0.0, std::floor(now_seconds * 60.0))));
+                        } else if (eff.kind == EffectKind::Grain && eff.grain.speed > 0.0f) {
+                            mix_dyn(uint64_t(std::max(0.0, std::floor(now_seconds * 30.0))));
+                        } else if (eff.kind == EffectKind::LiquidGlass && eff.glass.cursor_light) {
+                            const Frame::Pointer& ptr = frame.pointer();
+                            if (ptr.inside) {
+                                mix_dyn(uint64_t(int64_t(std::llround(ptr.x * 2.0f))));
+                                mix_dyn(uint64_t(int64_t(std::llround(ptr.y * 2.0f))));
+                            }
+                        }
+                    };
+                    fold_style_dyn(n.style);
+                    if (n.has_hover_style) fold_style_dyn(n.hover_style);
+                    if (!n.image_path.empty()) {
+                        if (const ImageCache::Entry* img = m_image_cache.ensure(n.image_path);
+                            img && img->animated()) {
+                            if (const ImageCache::Frame* imgf =
+                                    m_image_cache.frame(*img, now_seconds)) {
+                                mix_dyn(uint64_t(imgf - img->frames.data()) + 0x51ed27ull);
+                            }
+                        }
+                    }
+                    const uint64_t self_hash =
+                        node_hash(n, sel_kind, sel_a, sel_b, dyn);
+                    scene_hash_mix(self_hash);
                     uint64_t sub_hash = self_hash;
                     const size_t base = scratch.size();
                     for (size_t i = 0; i < n.children.size(); ++i) {
@@ -2276,22 +2768,44 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                             scratch.push_back('#');
                             scratch.append(ch.key);
                         }
-                        const uint64_t child_sub = walk(n.children[i],
+                        Rect child_bounds;
+                        const uint64_t child_sub = self(self, n.children[i],
                              acc_dx + n.style.anim_offset_x,
                              acc_dy + n.style.anim_offset_y,
-                             child_clip, child_has_clip);
+                             child_clip, child_has_clip, child_bounds);
+                        visual = union_rect(visual, child_bounds);
                         sub_hash ^= child_sub + 0x9e3779b97f4a7c15ull +
                                     (sub_hash << 6) + (sub_hash >> 2);
                         scratch.resize(base);
                     }
+                    if (has_clip) visual = intersect_rect(visual, clip);
+                    out_bounds = visual;
                     cur_snapshot.emplace(
                         arena_key(scratch),
-                        PrevEntry{prect, self_hash, 0, sub_hash, id, my_dfs,
+                        PrevEntry{prect, visual, self_hash, 0, sub_hash, id, my_dfs,
                                   n.rect.x, n.rect.y, n.scroll_offset_x,
                                   n.scroll_offset, child_clip, child_has_clip});
                     return sub_hash;
                 };
-            walk(frame.root(), 0.0f, 0.0f, Rect{}, false);
+            Rect root_bounds;
+            walk(walk, frame.root(), 0.0f, 0.0f, Rect{}, false, root_bounds);
+            m_current_entries_dfs.clear();
+            m_current_entries_dfs.reserve(cur_snapshot.size());
+            m_current_entry_by_node.assign(frame.node_count(), nullptr);
+            uint32_t max_dfs = 0;
+            for (const auto& piece : cur_snapshot) {
+                m_current_entries_dfs.push_back(&piece.second);
+                max_dfs = std::max(max_dfs, piece.second.dfs_index);
+            }
+            std::sort(m_current_entries_dfs.begin(), m_current_entries_dfs.end(),
+                      [](const PrevEntry* a, const PrevEntry* b) {
+                          return a->dfs_index < b->dfs_index;
+                      });
+            for (const PrevEntry* e : m_current_entries_dfs) {
+                if (e->node_id < m_current_entry_by_node.size())
+                    m_current_entry_by_node[e->node_id] = e;
+            }
+            m_snapshot_active = true;
             bench::counters().snapshot_walk_ms +=
                 std::chrono::duration<double, std::milli>(
                     std::chrono::steady_clock::now() - snapw_begin)
@@ -2305,8 +2819,7 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
         m_damage_full = false;
         m_damage_cleared = false;
         m_damage_union = Rect{};
-        if (partial_enabled && !blur_scan && !m_prev_had_blur && theme.bg.a == 255 &&
-            phys_w > 0 && phys_h > 0) {
+        if (partial_enabled && theme.bg.a == 255 && phys_w > 0 && phys_h > 0) {
             if (!m_retained || m_retained_w != phys_w || m_retained_h != phys_h) {
                 wgpu::TextureDescriptor desc{};
                 desc.label = "bamboo retained frame";
@@ -2374,7 +2887,7 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                         if (it->second.hash != entry.hash) {
                             changed_paths.push_back(path);
                         } else if (it->second.sub_hash == entry.sub_hash) {
-                            m_skip_ids.insert(entry.node_id);
+                            m_skip_ids.emplace(entry.node_id, entry.sub_rect);
                         }
                     }
                 }
@@ -2388,8 +2901,80 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                 // the exposed strips + scrollbar tracks. Any doubt aborts
                 // to the regular damage path below.
                 std::vector<Rect> translation_damage;
+                // Changes outside the scrolling container (minimap rows,
+                // scrollbar neighbors, overlays) do not invalidate the
+                // translated copy; they become their own damage rects.
+                std::vector<Rect> outside_damage;
+                bool outside_merged = false;
+                Rect outside_bounds{};
+                auto add_outside_damage = [&](Rect r) {
+                    if (r.w <= 0.0f || r.h <= 0.0f) return;
+                    if (!outside_merged) {
+                        if (outside_damage.size() < 8) {
+                            outside_damage.push_back(r);
+                        } else {
+                            outside_merged = true;
+                            outside_bounds = outside_damage.empty() ? r : outside_damage.front();
+                            for (const Rect& prior : outside_damage) {
+                                const float x1 = std::min(outside_bounds.x, prior.x);
+                                const float y1 = std::min(outside_bounds.y, prior.y);
+                                const float x2 = std::max(outside_bounds.x + outside_bounds.w,
+                                                          prior.x + prior.w);
+                                const float y2 = std::max(outside_bounds.y + outside_bounds.h,
+                                                          prior.y + prior.h);
+                                outside_bounds = Rect{x1, y1, x2 - x1, y2 - y1};
+                            }
+                            outside_damage.clear();
+                            const float x1 = std::min(outside_bounds.x, r.x);
+                            const float y1 = std::min(outside_bounds.y, r.y);
+                            const float x2 = std::max(outside_bounds.x + outside_bounds.w,
+                                                      r.x + r.w);
+                            const float y2 = std::max(outside_bounds.y + outside_bounds.h,
+                                                      r.y + r.h);
+                            outside_bounds = Rect{x1, y1, x2 - x1, y2 - y1};
+                        }
+                    } else {
+                        const float x1 = std::min(outside_bounds.x, r.x);
+                        const float y1 = std::min(outside_bounds.y, r.y);
+                        const float x2 = std::max(outside_bounds.x + outside_bounds.w,
+                                                  r.x + r.w);
+                        const float y2 = std::max(outside_bounds.y + outside_bounds.h,
+                                                  r.y + r.h);
+                        outside_bounds = Rect{x1, y1, x2 - x1, y2 - y1};
+                    }
+                };
                 bool use_translation = false;
-                if (cand && !cand_multi && !changed_paths.empty() && scale > 0.0f &&
+                bool translation_effects_clear = true;
+                if (frame_effects && cand && !cand_multi) {
+                    const Rect region =
+                        cand->has_child_clip ? cand->child_clip : cand->rect;
+                    for (NodeId nid = 0; nid < frame.node_count(); ++nid) {
+                        const Node& nn = frame.node(nid);
+                        float cap = 0.0f, out = 0.0f;
+                        style_effect_pads(nn.style, nn.rect.h, cap, out);
+                        if (nn.has_hover_style)
+                            style_effect_pads(nn.hover_style, nn.rect.h, cap, out);
+                        if (nn.style.scroll.enabled &&
+                            (nn.style.scroll.thumb.liquid_glass ||
+                             nn.style.scroll.thumb.hover_liquid_glass ||
+                             nn.style.scroll.track.liquid_glass)) {
+                            cap = std::max(cap, 1.0f);
+                        }
+                        if (cap <= 0.0f && out <= 0.0f) continue;
+                        const Rect r = nn.rect;
+                        const bool overlaps =
+                            r.x - cap < region.x + region.w &&
+                            r.x + r.w + cap > region.x &&
+                            r.y - cap < region.y + region.h &&
+                            r.y + r.h + cap > region.y;
+                        if (overlaps) {
+                            translation_effects_clear = false;
+                            break;
+                        }
+                    }
+                }
+                if (translation_effects_clear && cand && !cand_multi &&
+                    !changed_paths.empty() && scale > 0.0f &&
                     std::floor(scale) == scale) {
                     auto path_under = [](std::string_view pth, std::string_view anc) {
                         if (pth == anc) return true;
@@ -2444,10 +3029,10 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                                 path != cand_path && path_under(path, cand_path);
                             if (!under_c) {
                                 if (entry.node_id != cand->node_id &&
-                                    overlaps(entry.rect, region)) {
+                                    overlaps(entry.sub_rect, region)) {
                                     if (entry.dfs_index > cand->dfs_index) {
                                         later_overlap.push_back(
-                                            intersect_rect(entry.rect, region));
+                                            intersect_rect(entry.sub_rect, region));
                                         // The retained scene was copied by the
                                         // scroll delta. An overlay that stays
                                         // in window space (context menu, toast)
@@ -2455,9 +3040,9 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                                         // rect + delta; clear that ghost too or
                                         // it survives until the gesture ends.
                                         const Rect ghost{
-                                            entry.rect.x + cdx,
-                                            entry.rect.y + cdy,
-                                            entry.rect.w, entry.rect.h};
+                                            entry.sub_rect.x + cdx,
+                                            entry.sub_rect.y + cdy,
+                                            entry.sub_rect.w, entry.sub_rect.h};
                                         later_overlap.push_back(
                                             intersect_rect(inflate1(ghost), region));
                                     } else if (!cand_bg_opaque) {
@@ -2489,11 +3074,11 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                                 // descendant (new and shifted-old rects)
                                 // after the copy instead of aborting.
                                 later_overlap.push_back(
-                                    intersect_rect(inflate1(entry.rect), region));
-                                const Rect prev_shifted{pit->rect.x + udx,
-                                                        pit->rect.y + udy,
-                                                        pit->rect.w,
-                                                        pit->rect.h};
+                                    intersect_rect(inflate1(entry.sub_rect), region));
+                                const Rect prev_shifted{pit->sub_rect.x + udx,
+                                                        pit->sub_rect.y + udy,
+                                                        pit->sub_rect.w,
+                                                        pit->sub_rect.h};
                                 later_overlap.push_back(
                                     intersect_rect(inflate1(prev_shifted), region));
                             }
@@ -2513,10 +3098,30 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                     }
                     if (ok) {
                         for (const std::string_view cp : changed_paths) {
-                            if (!path_under(cp, cand_path)) {
+                            if (path_under(cp, cand_path)) continue;
+                            const auto cit = cur_snapshot.find(cp);
+                            if (cit == cur_snapshot.end()) {
                                 ok = false;
                                 break;
                             }
+                            const PrevEntry& ce = cit->second;
+                            add_outside_damage(inflate1(ce.sub_rect));
+                            if (ce.prev_match) {
+                                add_outside_damage(inflate1(ce.prev_match->sub_rect));
+                            }
+                        }
+                    }
+                    if (ok) {
+                        const Style& cs = frame.node(cand->node_id).style;
+                        // Rounded corners and border/shadow/gradient are the
+                        // scroll container's own paint and stay fixed in
+                        // window space, so a pixel-shifted copy of the region
+                        // would displace them. Flat opaque boxes are the fast
+                        // path; corners are small damage rects; richer chrome
+                        // falls back to the normal damage path.
+                        if (cs.border_width > 0.0f || cs.shadows.count > 0 ||
+                            cs.gradient.enabled || cs.border_gradient.enabled) {
+                            ok = false;
                         }
                     }
                     if (ok) {
@@ -2543,6 +3148,27 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                                 push_r({valid.x, valid.y + valid.h, valid.w,
                                         region.y + region.h - (valid.y + valid.h)});
                             const Node& cn = frame.node(cand->node_id);
+                            const float corner_r = std::max(
+                                std::max(cn.style.radius.tl, cn.style.radius.tr),
+                                std::max(cn.style.radius.br, cn.style.radius.bl));
+                            if (corner_r > 0.25f) {
+                                // Edge strips cover both the fixed corners and
+                                // any corner pixels the shifted copy dragged
+                                // into the content (ghost corners). Two rects
+                                // keep the damage/draw-pass count low.
+                                const float cw = std::min(corner_r, region.w * 0.5f);
+                                const float ch = std::min(corner_r, region.h * 0.5f);
+                                if (std::fabs(udy) > 1e-4f) {
+                                    push_r({region.x, region.y, cw, region.h});
+                                    push_r({region.x + region.w - cw, region.y, cw,
+                                            region.h});
+                                }
+                                if (std::fabs(udx) > 1e-4f) {
+                                    push_r({region.x, region.y, region.w, ch});
+                                    push_r({region.x, region.y + region.h - ch,
+                                            region.w, ch});
+                                }
+                            }
                             if (cn.scrollbar_track.w > 0.0f &&
                                 cn.scrollbar_track.h > 0.0f)
                                 translation_damage.push_back(cn.scrollbar_track);
@@ -2552,6 +3178,11 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                             for (const Rect& r : later_overlap)
                                 if (r.w > 0.0f && r.h > 0.0f)
                                     translation_damage.push_back(r);
+                            if (outside_merged) {
+                                push_r(outside_bounds);
+                            } else {
+                                for (const Rect& r : outside_damage) push_r(r);
+                            }
                             float area = 0.0f;
                             for (const Rect& r : translation_damage) area += r.w * r.h;
                             const float total_area =
@@ -2653,11 +3284,92 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                         }
                         return false;
                     };
+                    std::vector<std::pair<Rect, uint32_t>> changed_sources;
+                    changed_sources.reserve(64);
                     for (const auto& [pth, entry] : cur_snapshot) {
-                        if (damaged(pth)) changed.push_back(inflated(entry.rect));
+                        if (damaged(pth)) {
+                            Rect r = inflated(entry.sub_rect);
+                            changed.push_back(r);
+                            changed_sources.emplace_back(r, entry.dfs_index);
+                        }
                     }
                     for (const auto& [pth, entry] : m_prev_snapshot) {
-                        if (damaged(pth)) changed.push_back(inflated(entry.rect));
+                        if (damaged(pth)) {
+                            Rect r = inflated(entry.sub_rect);
+                            changed.push_back(r);
+                            changed_sources.emplace_back(r, entry.dfs_index);
+                        }
+                    }
+                    // Effects read a padded backdrop region and paint their own
+                    // node (plus glass shadow) over it. If any changed rect
+                    // intersects an effect's capture region, the whole effect
+                    // output rect must be repainted (it is the only way to
+                    // refresh the filtered backdrop without rebuilding the
+                    // entire frame). Propagate until stable for nested effects.
+                    if (frame_effects && !changed.empty()) {
+                        auto rects_intersect = [](const Rect& a2, const Rect& b2) {
+                            return a2.w > 0.0f && a2.h > 0.0f && b2.w > 0.0f &&
+                                   b2.h > 0.0f && a2.x < b2.x + b2.w && a2.x + a2.w > b2.x &&
+                                   a2.y < b2.y + b2.h && a2.y + a2.h > b2.y;
+                        };
+                        auto expand = [](Rect r, float pad) {
+                            return Rect{r.x - pad, r.y - pad, r.w + pad * 2.0f,
+                                        r.h + pad * 2.0f};
+                        };
+                        const Rect view_rect{0.0f, 0.0f, frame.viewport().w,
+                                             frame.viewport().h};
+                        for (int pass = 0; pass < 4; ++pass) {
+                            bool added = false;
+                            for (const auto& [pth, entry] : cur_snapshot) {
+                                const Node& n = frame.node(entry.node_id);
+                                float capture_pad = 0.0f;
+                                float output_pad = 0.0f;
+                                bool has_effect = false;
+                                auto consider = [&](const Style& st) {
+                                    if (!st.effect.enabled()) return;
+                                    has_effect = true;
+                                    style_effect_pads(st, entry.rect.h, capture_pad,
+                                                      output_pad);
+                                };
+                                consider(n.style);
+                                if (n.has_hover_style) consider(n.hover_style);
+                                if (!has_effect) continue;
+                                const Rect node_rect = entry.rect;
+                                const Rect capture =
+                                    intersect_rect(expand(node_rect, capture_pad), view_rect);
+                                if (capture.w <= 0.0f || capture.h <= 0.0f) continue;
+                                // Only pixels painted BEFORE this effect (lower paint
+                                // order) can change its backdrop. A later sibling
+                                // animating elsewhere must not invalidate it.
+                                bool touched = false;
+                                for (const auto& [src_rect, src_dfs] : changed_sources) {
+                                    if (src_dfs < entry.dfs_index &&
+                                        rects_intersect(src_rect, capture)) {
+                                        touched = true;
+                                        break;
+                                    }
+                                }
+                                if (!touched) continue;
+                                Rect output =
+                                    intersect_rect(expand(node_rect, output_pad), view_rect);
+                                if (output.w <= 0.0f || output.h <= 0.0f) continue;
+                                bool covered = false;
+                                for (const Rect& d : changed) {
+                                    if (d.x <= output.x && d.y <= output.y &&
+                                        d.x + d.w >= output.x + output.w &&
+                                        d.y + d.h >= output.y + output.h) {
+                                        covered = true;
+                                        break;
+                                    }
+                                }
+                                if (!covered) {
+                                    changed.push_back(output);
+                                    changed_sources.emplace_back(output, entry.dfs_index);
+                                    added = true;
+                                }
+                            }
+                            if (!added) break;
+                        }
                     }
                     // Pairwise merging restarts its scan per union (quadratic
                     // with vector erases in between); past a few dozen rects
@@ -2751,6 +3463,7 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                 .count();
     }
 
+    rlog_mark("snap");
     m_rects.clear();
     m_glyphs.clear();
     m_tris.clear();
@@ -2759,7 +3472,6 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
     m_raster_images.clear();
     m_base_blurs.clear();
     m_layers.clear();
-    prefetch_images(frame);
     const auto paint_begin = std::chrono::steady_clock::now();
     m_paint_surface = Color{theme.bg.r, theme.bg.g, theme.bg.b, 255};
     m_base_raster_area = Rect{};
@@ -2775,6 +3487,7 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
     m_atlas.flush();
     if (m_icon_atlas_ready) m_icon_atlas.flush();
 
+    rlog_mark("paint");
     std::vector<size_t> order(m_layers.size());
     for (size_t i = 0; i < order.size(); ++i) order[i] = i;
     std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
@@ -2911,71 +3624,85 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                      layer.raster_images, layer.tris, layer.blurs);
     }
 
-    wgpu::BindGroupEntry rect_entries[2]{};
-    rect_entries[0].binding = 0;
-    rect_entries[0].buffer = m_uniform;
-    rect_entries[0].size = 16;
-    rect_entries[1].binding = 1;
-    rect_entries[1].buffer = m_rect_buffer;
-    rect_entries[1].size = m_rect_capacity;
+    // Persistent pipeline bind groups: recreate only after a backing buffer
+    // grows, the atlas is recreated or the icon atlas becomes ready.
+    if (!m_rect_bind_group || m_rect_bg_capacity != m_rect_capacity) {
+        wgpu::BindGroupEntry rect_entries[2]{};
+        rect_entries[0].binding = 0;
+        rect_entries[0].buffer = m_uniform;
+        rect_entries[0].size = 16;
+        rect_entries[1].binding = 1;
+        rect_entries[1].buffer = m_rect_buffer;
+        rect_entries[1].size = m_rect_capacity;
+        wgpu::BindGroupDescriptor desc{};
+        desc.layout = m_rect_layout;
+        desc.entryCount = 2;
+        desc.entries = rect_entries;
+        m_rect_bind_group = m_device.CreateBindGroup(&desc);
+        m_rect_bg_capacity = m_rect_capacity;
+    }
 
-    wgpu::BindGroupDescriptor rect_bg_desc{};
-    rect_bg_desc.layout = m_rect_layout;
-    rect_bg_desc.entryCount = 2;
-    rect_bg_desc.entries = rect_entries;
-    const wgpu::BindGroup rect_bg = m_device.CreateBindGroup(&rect_bg_desc);
-
-    wgpu::BindGroupEntry text_entries[4]{};
-    text_entries[0].binding = 0;
-    text_entries[0].buffer = m_uniform;
-    text_entries[0].size = 16;
-    text_entries[1].binding = 1;
-    text_entries[1].buffer = m_glyph_buffer;
-    text_entries[1].size = m_glyph_capacity;
-    text_entries[2].binding = 2;
-    text_entries[2].textureView = m_atlas.view();
-    text_entries[3].binding = 3;
-    text_entries[3].sampler = m_atlas.sampler();
-
-    wgpu::BindGroupDescriptor text_bg_desc{};
-    text_bg_desc.layout = m_text_layout;
-    text_bg_desc.entryCount = 4;
-    text_bg_desc.entries = text_entries;
-    const wgpu::BindGroup text_bg = m_device.CreateBindGroup(&text_bg_desc);
-
-    wgpu::BindGroupEntry image_entries[4]{};
-    image_entries[0].binding = 0;
-    image_entries[0].buffer = m_uniform;
-    image_entries[0].size = 16;
-    image_entries[1].binding = 1;
-    image_entries[1].buffer = m_image_buffer;
-    image_entries[1].size = m_image_capacity;
-    image_entries[2].binding = 2;
-    image_entries[2].textureView = m_icon_atlas.view();
-    image_entries[3].binding = 3;
-    image_entries[3].sampler = m_icon_atlas.sampler();
+    if (!m_text_bind_group || m_text_bg_capacity != m_glyph_capacity) {
+        wgpu::BindGroupEntry text_entries[4]{};
+        text_entries[0].binding = 0;
+        text_entries[0].buffer = m_uniform;
+        text_entries[0].size = 16;
+        text_entries[1].binding = 1;
+        text_entries[1].buffer = m_glyph_buffer;
+        text_entries[1].size = m_glyph_capacity;
+        text_entries[2].binding = 2;
+        text_entries[2].textureView = m_atlas.view();
+        text_entries[3].binding = 3;
+        text_entries[3].sampler = m_atlas.sampler();
+        wgpu::BindGroupDescriptor desc{};
+        desc.layout = m_text_layout;
+        desc.entryCount = 4;
+        desc.entries = text_entries;
+        m_text_bind_group = m_device.CreateBindGroup(&desc);
+        m_text_bg_capacity = m_glyph_capacity;
+    }
 
     // Only built when the icon atlas exists; every draw that uses it is
     // already gated on non-empty image lists, and painting an icon is what
     // makes the atlas ready.
-    wgpu::BindGroup image_bg;
-    if (m_icon_atlas_ready) {
-        wgpu::BindGroupDescriptor image_bg_desc{};
-        image_bg_desc.layout = m_image_layout;
-        image_bg_desc.entryCount = 4;
-        image_bg_desc.entries = image_entries;
-        image_bg = m_device.CreateBindGroup(&image_bg_desc);
+    if (m_icon_atlas_ready &&
+        (!m_image_bind_group || !m_image_bg_ready ||
+         m_image_bg_capacity != m_image_capacity)) {
+        wgpu::BindGroupEntry image_entries[4]{};
+        image_entries[0].binding = 0;
+        image_entries[0].buffer = m_uniform;
+        image_entries[0].size = 16;
+        image_entries[1].binding = 1;
+        image_entries[1].buffer = m_image_buffer;
+        image_entries[1].size = m_image_capacity;
+        image_entries[2].binding = 2;
+        image_entries[2].textureView = m_icon_atlas.view();
+        image_entries[3].binding = 3;
+        image_entries[3].sampler = m_icon_atlas.sampler();
+        wgpu::BindGroupDescriptor desc{};
+        desc.layout = m_image_layout;
+        desc.entryCount = 4;
+        desc.entries = image_entries;
+        m_image_bind_group = m_device.CreateBindGroup(&desc);
+        m_image_bg_capacity = m_image_capacity;
+        m_image_bg_ready = true;
     }
 
-    wgpu::BindGroupEntry tri_entries[1]{};
-    tri_entries[0].binding = 0;
-    tri_entries[0].buffer = m_uniform;
-    tri_entries[0].size = 16;
-    wgpu::BindGroupDescriptor tri_bg_desc{};
-    tri_bg_desc.layout = m_tri_layout;
-    tri_bg_desc.entryCount = 1;
-    tri_bg_desc.entries = tri_entries;
-    const wgpu::BindGroup tri_bg = m_device.CreateBindGroup(&tri_bg_desc);
+    if (!m_tri_bind_group) {
+        wgpu::BindGroupEntry tri_entries[1]{};
+        tri_entries[0].binding = 0;
+        tri_entries[0].buffer = m_uniform;
+        tri_entries[0].size = 16;
+        wgpu::BindGroupDescriptor desc{};
+        desc.layout = m_tri_layout;
+        desc.entryCount = 1;
+        desc.entries = tri_entries;
+        m_tri_bind_group = m_device.CreateBindGroup(&desc);
+    }
+    const wgpu::BindGroup& rect_bg = m_rect_bind_group;
+    const wgpu::BindGroup& text_bg = m_text_bind_group;
+    const wgpu::BindGroup& tri_bg = m_tri_bind_group;
+    const wgpu::BindGroup& image_bg = m_image_bind_group;
 
     auto raster_bind_group = [&](const ImageCache::Frame& frame) {
         wgpu::BindGroupEntry entries[4]{};
@@ -3026,29 +3753,98 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
     // rendering straight into the view, exactly as before.
     // Only barriers that run an effect need the scene target; paint-order
     // splits (kind None) draw straight to the frame like any segment.
-    auto runs_effect = [](const std::vector<BlurOp>& ops) {
-        return std::any_of(ops.begin(), ops.end(),
-                           [](const BlurOp& op) { return op.kind != EffectKind::None; });
+    auto needs_scene_op = [](const BlurOp& op) {
+        switch (op.kind) {
+            case EffectKind::Blur:
+            case EffectKind::Vibrancy:
+            case EffectKind::LiquidGlass:
+            case EffectKind::Grain:
+                return true;
+            case EffectKind::BorderBeam:
+            case EffectKind::None:
+            default:
+                return false;
+        }
     };
-    bool has_blur = runs_effect(m_base_blurs);
-    for (const Layer& layer : m_layers) has_blur = has_blur || runs_effect(layer.blurs);
+    auto needs_blur_cache_op = [](const BlurOp& op) {
+        return op.kind == EffectKind::Blur || op.kind == EffectKind::Vibrancy;
+    };
+    auto ops_have = [](const std::vector<BlurOp>& ops, auto&& pred) {
+        return std::any_of(ops.begin(), ops.end(), pred);
+    };
+    bool has_any_effect = false;
+    bool has_scene_target = false;
+    bool needs_blur_key = false;
+    for (const BlurOp& op : m_base_blurs) {
+        if (op.kind == EffectKind::None) continue;
+        has_any_effect = true;
+        has_scene_target = has_scene_target || needs_scene_op(op);
+        needs_blur_key = needs_blur_key || needs_blur_cache_op(op);
+    }
+    for (const Layer& layer : m_layers) {
+        for (const BlurOp& op : layer.blurs) {
+            if (op.kind == EffectKind::None) continue;
+            has_any_effect = true;
+            has_scene_target = has_scene_target || needs_scene_op(op);
+            needs_blur_key = needs_blur_key || needs_blur_cache_op(op);
+        }
+    }
+    (void)ops_have;
+    // BorderBeam is capture-free and draws straight onto the frame target.
+    // Only effects that sample/copy the scene force m_scene + the final blit.
+    if (needs_blur_key) {
+        if (snapshot_built) {
+            // The snapshot walk already folded every paint input (including
+            // animated offsets, GIF frame index, pointer-driven glass light
+            // and time tokens) into scene_hash in DFS paint order. Reusing
+            // it removes a second full-tree byte walk every effect frame and
+            // keeps the cache exact under paint-only motion.
+            m_frame_key = scene_hash;
+        } else {
+            // Partial tracking disabled: fall back to a direct whole-tree
+            // fingerprint so blur caching still has a valid key.
+            uint64_t key = 0xcbf29ce484222325ull;
+            auto fold = [&key](const void* data, size_t bytes) {
+                const uint8_t* p = static_cast<const uint8_t*>(data);
+                while (bytes >= 8) {
+                    uint64_t w;
+                    std::memcpy(&w, p, 8);
+                    key ^= w;
+                    key *= 0x100000001b3ull;
+                    p += 8;
+                    bytes -= 8;
+                }
+                if (bytes > 0) {
+                    uint64_t tail = 0;
+                    std::memcpy(&tail, p, bytes);
+                    key ^= tail;
+                    key *= 0x100000001b3ull;
+                }
+            };
+            const float vw = frame.viewport().w;
+            const float vh = frame.viewport().h;
+            fold(&vw, sizeof(vw));
+            fold(&vh, sizeof(vh));
+            for (NodeId id = 0; id < frame.node_count(); ++id) {
+                const Node& n = frame.node(id);
+                fold(&n.rect, sizeof(n.rect));
+                fold(&n.style.anim_offset_x, sizeof(n.style.anim_offset_x));
+                fold(&n.style.anim_offset_y, sizeof(n.style.anim_offset_y));
+                fold(&n.style.anim_scale, sizeof(n.style.anim_scale));
+                if (!n.text.empty()) fold(n.text.data(), n.text.size());
+                for (const TextRun& run : n.runs)
+                    if (!run.text.empty()) fold(run.text.data(), run.text.size());
+                if (!n.image_path.empty()) fold(n.image_path.data(), n.image_path.size());
+                if (!n.icon_svg.empty()) fold(n.icon_svg.data(), n.icon_svg.size());
+            }
+            m_frame_key = key;
+        }
+        m_blur_op_index = 0;
+    }
 
     wgpu::TextureView target = view;
     wgpu::BindGroup globals_bg;
-    if (has_blur || m_partial) {
-        if (m_partial) {
-            // The blit composite consumes one effect-param slot per frame.
-            m_effect_param_slots = 0;
-            if (m_effect_params_capacity < 256) {
-                wgpu::BufferDescriptor pdesc{};
-                pdesc.label = "bamboo effect params";
-                pdesc.size = 512;
-                pdesc.usage = buffer_usage(wgpu::BufferUsage::Uniform,
-                                           wgpu::BufferUsage::CopyDst);
-                m_effect_params = m_device.CreateBuffer(&pdesc);
-                m_effect_params_capacity = pdesc.size;
-            }
-        }
+    if (has_any_effect || m_partial) {
         wgpu::BindGroupEntry globals_entry{};
         globals_entry.binding = 0;
         globals_entry.buffer = m_uniform;
@@ -3059,22 +3855,56 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
         globals_desc.entries = &globals_entry;
         globals_bg = m_device.CreateBindGroup(&globals_desc);
     }
+    const uint32_t phys_w = uint32_t(std::max(1L, std::lround(frame.viewport().w * scale)));
+    const uint32_t phys_h = uint32_t(std::max(1L, std::lround(frame.viewport().h * scale)));
+    m_target_w = phys_w;
+    m_target_h = phys_h;
     if (m_partial) {
         target = m_retained_view;
-    } else if (has_blur) {
-        const uint32_t phys_w = uint32_t(std::lround(frame.viewport().w * scale));
-        const uint32_t phys_h = uint32_t(std::lround(frame.viewport().h * scale));
-        if (!ensure_scene(std::max(phys_w, 1u), std::max(phys_h, 1u))) return;
-        target = m_scene_view;
-        m_effect_param_slots = 0;
-        for (BlurTarget& scratch : m_blur_targets) scratch.in_use = false;
-
+        m_capture_source = m_retained;
+        m_capture_view = m_retained_view;
+        m_capture_w = phys_w;
+        m_capture_h = phys_h;
+    } else {
+        // Effects render directly into the frame target. Backdrop effects
+        // copy only their affected region out of the drawable instead of
+        // rendering a full-size scene texture and blitting it back.
+        target = view;
+        m_capture_source = target_texture;
+        // Sampling a swapchain/offscreen target directly needs TextureBinding;
+        // otherwise the blur falls back to its scratch copy path.
+        m_capture_view = (target_texture.GetUsage() & wgpu::TextureUsage::TextureBinding)
+                             ? view
+                             : wgpu::TextureView();
+        m_capture_w = phys_w;
+        m_capture_h = phys_h;
+    }
+    // Return every pooled scratch target to the pool before this frame's
+    // effect barriers acquire them; otherwise partial frames never release
+    // them and recreate/evict scratch textures every frame.
+    for (BlurTarget& scratch : m_blur_targets) scratch.in_use = false;
+    m_effect_target = target;
+    if (has_any_effect || m_partial) {
         // Uniform slots per barrier: pyramid passes (downs + ups), the
         // separable pair or the box chain, plus composite and the final blit.
-        // Growing here happens before any write this frame.
-        size_t barriers = m_base_blurs.size();
-        for (const Layer& layer : m_layers) barriers += layer.blurs.size();
-        const uint64_t needed = (barriers * 16 + 1) * 256;
+        // Reset every frame, including capture-free effects that do not use a
+        // scene target (BorderBeam), otherwise their slots would grow forever.
+        m_effect_param_slots = 0;
+        if (m_effect_params_capacity < 256) {
+            wgpu::BufferDescriptor pdesc{};
+            pdesc.label = "bamboo effect params";
+            pdesc.size = 512;
+            pdesc.usage = buffer_usage(wgpu::BufferUsage::Uniform,
+                                       wgpu::BufferUsage::CopyDst);
+            m_effect_params = m_device.CreateBuffer(&pdesc);
+            m_effect_params_capacity = pdesc.size;
+        }
+        size_t barriers = 0;
+        if (has_any_effect) {
+            barriers = m_base_blurs.size();
+            for (const Layer& layer : m_layers) barriers += layer.blurs.size();
+        }
+        const uint64_t needed = (barriers * 16 + 2) * 256;
         if (needed > m_effect_params_capacity) {
             wgpu::BufferDescriptor desc{};
             desc.label = "bamboo effect params";
@@ -3083,7 +3913,6 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
             m_effect_params = m_device.CreateBuffer(&desc);
             m_effect_params_capacity = desc.size;
         }
-
     }
 
     // Draws the slice of a group between two blur barriers. Batching by
@@ -3228,17 +4057,33 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
         run_group(groups[g], *group_raster_images[g]);
     }
 
-    // Blit source: the scene after blur, or the retained frame after a
-    // partial redraw. Surface textures carry no CopyDst usage, so the
-    // transfer is a fullscreen composite draw (Rune's blit fallback),
-    // not a texture copy - a copy here invalidates the command buffer.
+    // Blit source: the retained frame after a partial redraw. When the
+    // surface supports CopyDst the transfer is a direct texture copy; other
+    // backends fall back to a fullscreen composite draw.
     const wgpu::TextureView* blit_source = nullptr;
     wgpu::LoadOp blit_load = wgpu::LoadOp::Clear;
-    if (has_blur) {
-        blit_source = &m_scene_view;
-    } else if (m_partial) {
+    if (m_partial) {
         blit_source = &m_retained_view;
         blit_load = wgpu::LoadOp::Load;
+    }
+    if (blit_source) {
+        // Surface textures support CopyDst on the Vulkan/Dawn path: a direct
+        // texture copy is cheaper than a fullscreen sampled blit.
+        if (target_texture && m_retained &&
+            (target_texture.GetUsage() & wgpu::TextureUsage::CopyDst)) {
+            wgpu::TexelCopyTextureInfo copy_src{};
+            copy_src.texture = m_retained;
+            copy_src.origin = {0, 0, 0};
+            copy_src.aspect = wgpu::TextureAspect::All;
+            wgpu::TexelCopyTextureInfo copy_dst{};
+            copy_dst.texture = target_texture;
+            copy_dst.origin = {0, 0, 0};
+            copy_dst.aspect = wgpu::TextureAspect::All;
+            wgpu::Extent3D extent{std::max<uint32_t>(1, m_retained_w),
+                                  std::max<uint32_t>(1, m_retained_h), 1};
+            encoder.CopyTextureToTexture(&copy_src, &copy_dst, &extent);
+            blit_source = nullptr;
+        }
     }
     if (blit_source) {
         // The source holds the whole frame: blit it onto the real target.
@@ -3283,13 +4128,36 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
         pass.End();
     }
 
+    rlog_mark("encode");
     wgpu::CommandBuffer commands = encoder.Finish();
-    m_prev_snapshot = std::move(cur_snapshot);
-    m_prev_arena = std::move(cur_arena);
-    m_prev_global_hash = global_hash;
-    m_prev_had_blur = has_blur;
+    if (snapshot_built) {
+        std::swap(m_prev_snapshot, m_work_snapshot);
+        std::swap(m_prev_arena, m_work_arena);
+        m_prev_global_hash = global_hash;
+    } else {
+        // Effect frames do not maintain a damage snapshot. Drop the previous
+        // one so the first non-effect frame takes the full baseline path.
+        m_prev_snapshot.clear();
+        m_prev_arena.clear();
+        m_prev_global_hash = 0;
+    }
+    m_prev_had_blur = has_scene_target;
     m_retained_valid = m_partial;
+    // Never keep the swapchain texture/view alive across Present.
+    m_effect_target = wgpu::TextureView();
+    m_capture_source = wgpu::Texture();
+    m_capture_view = wgpu::TextureView();
+    const auto submit_t0 = std::chrono::steady_clock::now();
     m_queue.Submit(1, &commands);
+    m_snapshot_active = false;
+    m_current_entries_dfs.clear();
+    m_current_entry_by_node.clear();
+    if (rlog) {
+        const auto submit_t1 = std::chrono::steady_clock::now();
+        std::fprintf(stderr, "submit=%.2f total=%.2f\n",
+                     std::chrono::duration<double, std::milli>(submit_t1 - submit_t0).count(),
+                     std::chrono::duration<double, std::milli>(submit_t1 - rlog_t0).count());
+    }
 
 }
 } // namespace bamboo::render

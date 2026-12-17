@@ -84,6 +84,12 @@ Element embed_block(Ctx& ctx, const Inline& n) {
     nested.base_path = ctx.props.base_path;
     nested.embed_depth = ctx.props.embed_depth;
     nested.selectable = ctx.props.selectable;
+    nested.streaming = ctx.props.streaming;
+    nested.streaming_caret = ctx.props.streaming_caret;
+    nested.streaming_svg = ctx.props.streaming_svg;
+    nested.streaming_svg_width = ctx.props.streaming_svg_width;
+    nested.streaming_svg_height = ctx.props.streaming_svg_height;
+    nested.streaming_color = ctx.props.streaming_color;
     nested.line_numbers = ctx.props.line_numbers;
     nested.copy_button = ctx.props.copy_button;
     nested.highlight = ctx.props.highlight;
@@ -109,11 +115,13 @@ Element block_editor(Ctx& ctx, const Block& b) {
 
     float size = ctx.size;
     FontWeight weight = FontWeight::Regular;
+    float weight_num = 0.0f;
     std::string family = ctx.family;
     if (b.kind == BlockKind::Heading) {
         const int i = std::clamp(b.level, 1, 6) - 1;
         size = ctx.size * ctx.props.typography.heading_scale[size_t(i)];
         weight = ctx.props.typography.heading_weight;
+        weight_num = ctx.props.typography.heading_weight_num;
     } else if (b.kind == BlockKind::CodeBlock) {
         size = ctx.code_size;
         family = ctx.code_family;
@@ -126,6 +134,7 @@ Element block_editor(Ctx& ctx, const Block& b) {
         .px(6.0f).py(4.0f).rounded(ctx.theme.radius_sm)
         .bg(with_alpha(ctx.theme.primary, 0.06f))
         .border(1.0f, with_alpha(ctx.theme.primary, 0.35f));
+    if (weight_num > 0.0f) editor.font_weight_num(weight_num);
 
     Ui* ui = &ctx.ui;
     auto on_edit = ctx.props.on_edit;

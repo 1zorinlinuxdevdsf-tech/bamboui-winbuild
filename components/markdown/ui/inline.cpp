@@ -49,6 +49,7 @@ void push_run(const Ctx& ctx, std::vector<TextRun>& runs, std::string& plain, co
     TextRun run;
     run.text = std::string(text);
     run.weight = st.weight;
+    run.weight_num = st.weight_num;
     run.italic = st.italic;
     run.underline = st.underline;
     run.strikethrough = st.strikethrough;
@@ -77,7 +78,8 @@ void collect_runs(const Ctx& ctx, const std::vector<Inline>& inlines, const Inhe
                 break;
             case InlineKind::Strong: {
                 Inherit st = base;
-                st.weight = FontWeight::Bold;
+                st.weight = FontWeight::SemiBold;
+                st.weight_num = 600.0f;
                 collect_runs(ctx, n.children, st, runs, plain);
                 break;
             }

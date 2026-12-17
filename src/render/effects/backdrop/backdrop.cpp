@@ -11,34 +11,13 @@ namespace bamboo::render {
 
 namespace {
 
-constexpr uint32_t kBackdropSize = 2048;
-constexpr uint32_t kBackdropLevels = 12; // log2(2048) + 1
+constexpr uint32_t kBackdropSmall = 1024;
+constexpr uint32_t kBackdropLarge = 2048;
 
 } // namespace
 
 void Renderer::init_backdrop(const wgpu::Device& device, wgpu::TextureFormat format) {
     if (m_backdrop_ready) return;
-
-    wgpu::TextureDescriptor desc{};
-    desc.label = "bamboo backdrop";
-    desc.usage = wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::CopyDst |
-                 wgpu::TextureUsage::RenderAttachment;
-    desc.dimension = wgpu::TextureDimension::e2D;
-    desc.size = {kBackdropSize, kBackdropSize, 1};
-    desc.format = format;
-    desc.mipLevelCount = kBackdropLevels;
-    desc.sampleCount = 1;
-    m_backdrop_tex = device.CreateTexture(&desc);
-    if (!m_backdrop_tex) return;
-    m_backdrop_view = m_backdrop_tex.CreateView();
-    m_backdrop_level_views.clear();
-    for (uint32_t level = 0; level < kBackdropLevels; ++level) {
-        wgpu::TextureViewDescriptor vd{};
-        vd.baseMipLevel = level;
-        vd.mipLevelCount = 1;
-        vd.dimension = wgpu::TextureViewDimension::e2D;
-        m_backdrop_level_views.push_back(m_backdrop_tex.CreateView(&vd));
-    }
 
     // Trilinear: the effect reads between levels exactly like WebGL's
     // LINEAR_MIPMAP_LINEAR textureLod.
@@ -65,6 +44,7 @@ void Renderer::init_backdrop(const wgpu::Device& device, wgpu::TextureFormat for
     ld.entryCount = 2;
     ld.entries = entries;
     m_mip_layout = device.CreateBindGroupLayout(&ld);
+
     wgpu::PipelineLayoutDescriptor pld{};
     pld.bindGroupLayoutCount = 1;
     pld.bindGroupLayouts = &m_mip_layout;
@@ -90,45 +70,88 @@ void Renderer::init_backdrop(const wgpu::Device& device, wgpu::TextureFormat for
     m_backdrop_ready = bool(m_mip_pipeline) && bool(m_backdrop_sampler);
 }
 
-bool Renderer::capture_backdrop(wgpu::CommandEncoder& encoder, uint32_t x, uint32_t y,
-                                uint32_t w, uint32_t h, float max_lod, BackdropCopy& out) {
-    if (!m_backdrop_ready) init_backdrop(m_device, m_format);
-    if (!m_backdrop_ready || !m_scene) return false;
-    if (w == 0 || h == 0 || w > kBackdropSize || h > kBackdropSize) return false;
-    if (x + w > m_scene_w || y + h > m_scene_h) return false;
+void Renderer::ensure_backdrop_target(uint32_t side) {
+    const int slot = side <= kBackdropSmall ? 0 : 1;
+    BackdropTarget& target = m_backdrop_targets[slot];
+    if (target.tex) return;
+    target.size = side;
+    target.levels = uint32_t(std::log2(double(side))) + 1;
 
-    // Level 0: the region, copied to the texture's origin.
-    wgpu::TexelCopyTextureInfo src{};
-    src.texture = m_scene;
-    src.origin = {x, y, 0};
-    wgpu::TexelCopyTextureInfo dst{};
-    dst.texture = m_backdrop_tex;
-    dst.origin = {0, 0, 0};
-    wgpu::Extent3D extent{w, h, 1};
-    encoder.CopyTextureToTexture(&src, &dst, &extent);
-
-    // Only the levels this read needs, and only while the region still
-    // covers at least one texel.
-    const uint32_t wanted = uint32_t(std::clamp(std::ceil(max_lod), 0.0f, float(kBackdropLevels - 1)));
-    uint32_t levels = 1;
-    for (uint32_t level = 1; level <= wanted; ++level) {
-        const uint32_t lw = (w + (1u << level) - 1) >> level;
-        const uint32_t lh = (h + (1u << level) - 1) >> level;
-        const uint32_t size = kBackdropSize >> level;
+    wgpu::TextureDescriptor desc{};
+    desc.label = "bamboo backdrop";
+    desc.usage = wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::CopyDst |
+                 wgpu::TextureUsage::RenderAttachment;
+    desc.dimension = wgpu::TextureDimension::e2D;
+    desc.size = {side, side, 1};
+    desc.format = m_format;
+    desc.mipLevelCount = target.levels;
+    desc.sampleCount = 1;
+    target.tex = m_device.CreateTexture(&desc);
+    if (!target.tex) return;
+    target.view = target.tex.CreateView();
+    target.level_views.clear();
+    for (uint32_t level = 0; level < target.levels; ++level) {
+        wgpu::TextureViewDescriptor vd{};
+        vd.baseMipLevel = level;
+        vd.mipLevelCount = 1;
+        vd.dimension = wgpu::TextureViewDimension::e2D;
+        target.level_views.push_back(target.tex.CreateView(&vd));
+    }
+    // One bind group per mip pass: the source view + sampler pair is fixed
+    // for the lifetime of this backdrop texture.
+    target.mip_bind_groups.clear();
+    for (uint32_t level = 1; level < target.levels; ++level) {
         wgpu::BindGroupEntry be[2]{};
         be[0].binding = 0;
-        be[0].textureView = m_backdrop_level_views[level - 1];
+        be[0].textureView = target.level_views[level - 1];
         be[1].binding = 1;
         be[1].sampler = m_backdrop_sampler;
         wgpu::BindGroupDescriptor bd{};
         bd.layout = m_mip_layout;
         bd.entryCount = 2;
         bd.entries = be;
-        const wgpu::BindGroup bg = m_device.CreateBindGroup(&bd);
+        target.mip_bind_groups.push_back(m_device.CreateBindGroup(&bd));
+    }
+}
+
+bool Renderer::capture_backdrop(wgpu::CommandEncoder& encoder, uint32_t x, uint32_t y,
+                                uint32_t w, uint32_t h, float max_lod, BackdropCopy& out) {
+    if (!m_backdrop_ready) init_backdrop(m_device, m_format);
+    if (!m_backdrop_ready || !m_capture_source) return false;
+    if (w == 0 || h == 0 || w > kBackdropLarge || h > kBackdropLarge) return false;
+    if (x + w > m_capture_w || y + h > m_capture_h) return false;
+    const uint32_t side = (w <= kBackdropSmall && h <= kBackdropSmall)
+                              ? kBackdropSmall
+                              : kBackdropLarge;
+    ensure_backdrop_target(side);
+    BackdropTarget& target = m_backdrop_targets[side <= kBackdropSmall ? 0 : 1];
+    if (!target.tex) return false;
+
+    // Level 0: the region, copied to the texture's origin.
+    wgpu::TexelCopyTextureInfo src{};
+    src.texture = m_capture_source;
+    src.origin = {x, y, 0};
+    wgpu::TexelCopyTextureInfo dst{};
+    dst.texture = target.tex;
+    dst.origin = {0, 0, 0};
+    wgpu::Extent3D extent{w, h, 1};
+    encoder.CopyTextureToTexture(&src, &dst, &extent);
+
+    // Only the levels this read needs, and only while the region still
+    // covers at least one texel.
+    const uint32_t wanted = uint32_t(std::clamp(
+        std::ceil(max_lod), 0.0f, float(target.levels - 1)));
+    uint32_t levels = 1;
+    for (uint32_t level = 1; level <= wanted; ++level) {
+        const uint32_t lw = (w + (1u << level) - 1) >> level;
+        const uint32_t lh = (h + (1u << level) - 1) >> level;
+        const uint32_t size = side >> level;
+        const wgpu::BindGroup& bg = target.mip_bind_groups[level - 1];
 
         wgpu::RenderPassColorAttachment color{};
-        color.view = m_backdrop_level_views[level];
-        color.loadOp = wgpu::LoadOp::Load;
+        color.view = target.level_views[level];
+        color.loadOp = m_allow_undefined_load ? wgpu::LoadOp::Undefined
+                                              : wgpu::LoadOp::Load;
         color.storeOp = wgpu::StoreOp::Store;
         wgpu::RenderPassDescriptor rp{};
         rp.colorAttachmentCount = 1;
@@ -146,9 +169,9 @@ bool Renderer::capture_backdrop(wgpu::CommandEncoder& encoder, uint32_t x, uint3
         if (lw <= 1 && lh <= 1) break;
     }
 
-    out.view = m_backdrop_view;
+    out.view = target.view;
     out.sampler = m_backdrop_sampler;
-    out.size = float(kBackdropSize);
+    out.size = float(side);
     out.x = x;
     out.y = y;
     out.w = w;

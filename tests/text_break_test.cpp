@@ -1357,12 +1357,37 @@ int main() {
             .set("scrollbar_width", 6.0)
             .set("scrollbar_hover_width", 10.0)
             .set("scrollbar_color", "#ffffff")
+            .set("scrollbar_hover_color", "#ff000080")
+            .set("scrollbar_opacity", 0.5)
+            .set("scrollbar_hover_opacity", 0.9)
+            .set("scrollbar_gradient_from", "#112233")
+            .set("scrollbar_gradient_to", "#44556680")
+            .set("scrollbar_gradient_angle", 90.0)
+            .set("scrollbar_liquid_glass", true)
+            .set("scrollbar_glass_tint", 0.35)
+            .set("scrollbar_glass_opacity", 0.8)
+            .set("scrollbar_track_color", "#101010")
+            .set("scrollbar_track_gradient_from", "#000000")
+            .set("scrollbar_track_gradient_to", "#222222")
             .set("scroll_key", "panel"));
     check(!custom_scroll.enabled && custom_scroll.mode == bamboo::ScrollbarMode::Hover &&
               custom_scroll.side == bamboo::ScrollbarSide::Left &&
               custom_scroll.width == 6.0f && custom_scroll.hover_width == 10.0f &&
               custom_scroll.thumb_color.r == 255 && custom_scroll.key == "panel",
           "scroll options parse from registry props");
+    check(custom_scroll.thumb.color.r == 255 && custom_scroll.thumb.hover_color.r == 255 &&
+              custom_scroll.thumb.hover_color.a == 128 &&
+              custom_scroll.thumb.opacity == 0.5f &&
+              custom_scroll.thumb.hover_opacity == 0.9f &&
+              custom_scroll.thumb.gradient.enabled &&
+              custom_scroll.thumb.gradient.angle == 90.0f &&
+              custom_scroll.thumb.gradient.to.a == 128 &&
+              custom_scroll.thumb.liquid_glass &&
+              custom_scroll.thumb.glass.tint == 0.35f &&
+              custom_scroll.thumb.glass.opacity == 0.8f &&
+              custom_scroll.track.color.r == 16 &&
+              custom_scroll.track.gradient.enabled,
+          "scroll appearance parses color, opacity, gradient and glass");
 
     bamboo::Frame scroll_frame;
     scroll_frame.begin(200.0f, 100.0f, 7);
@@ -1532,6 +1557,26 @@ int main() {
               scroll_component.style().height.value == 90.0f &&
               scroll_component.style().scroll.enabled,
           "standalone scroll component applies viewport options");
+
+    bamboo::Element styled_scroll = bamboo::div()
+                                        .scroll_enabled()
+                                        .scrollbar_width(7.0f, 11.0f)
+                                        .scrollbar_radius(3.0f)
+                                        .scrollbar_opacity(0.7f, 0.95f)
+                                        .scrollbar_color(bamboo::rgba(0x336699, 200),
+                                                         bamboo::rgba(0x66ccff, 255))
+                                        .scrollbar_gradient(bamboo::rgba(0x112233, 255),
+                                                            bamboo::rgba(0x445566, 128),
+                                                            45.0f)
+                                        .scrollbar_liquid_glass();
+    const bamboo::ScrollOptions& styled = styled_scroll.style().scroll;
+    check(styled.width == 7.0f && styled.hover_width == 11.0f &&
+              styled.radius == 3.0f && styled.thumb.opacity == 0.7f &&
+              styled.thumb.hover_opacity == 0.95f &&
+              styled.thumb.hover_color.g == 204 &&
+              styled.thumb.gradient.enabled && styled.thumb.gradient.angle == 45.0f &&
+              styled.thumb.liquid_glass,
+          "element scrollbar customization API sets all visual fields");
 
     bamboo::base::BaseProps base_props;
     const bamboo::Element base_node = bamboo::base::build(base_props);
@@ -2068,6 +2113,33 @@ int main() {
         check(std::abs(frame.node(scroller_id).scroll_offset - 100.0f) < 0.01f &&
                   std::abs(frame.node(first_row).rect.y - (row_y0 - 100.0f)) < 0.01f,
               "a reflow keeps the scrolled position");
+
+        // High-refresh displays ease in smaller per-frame deltas; the
+        // whole-pixel quantizer must still advance and settle instead of
+        // rounding every tail step back onto the same pixel.
+        bool high_refresh_ok = true;
+        for (float hz : {75.0f, 144.0f, 240.0f}) {
+            bamboo::layout::set_scroll_offset(frame, scroller_id, 0.0f);
+            bamboo::Node& hs = frame.node(scroller_id);
+            hs.scroll_animating = true;
+            hs.scroll_target = 96.0f;
+            float prev = hs.scroll_offset;
+            bool mono = true;
+            bool st = true;
+            int count = 0;
+            while (st && count < 600) {
+                st = bamboo::layout::step_scroll(frame, 1.0f / hz);
+                const float cur = frame.node(scroller_id).scroll_offset;
+                if (cur < prev - 0.01f) mono = false;
+                prev = cur;
+                ++count;
+            }
+            if (st || !mono || std::abs(prev - 96.0f) > 0.01f) {
+                high_refresh_ok = false;
+            }
+        }
+        check(high_refresh_ok,
+              "the whole-pixel glide settles on high-refresh displays");
 
         // Nested viewports: a child scroller moves its content, not the rows
         // around it.

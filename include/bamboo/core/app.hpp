@@ -15,6 +15,12 @@
 
 namespace bamboo {
 
+struct PointerPosition {
+    float x = 0.0f;
+    float y = 0.0f;
+    bool inside = false;
+};
+
 struct WindowOptions {
     std::string title = "BamboUI";
     int width = 900;
@@ -39,6 +45,9 @@ public:
     virtual float scale() const = 0;
     virtual float width() const = 0;
     virtual float height() const = 0;
+    // Last pointer position in window-space logical pixels. `inside` is false
+    // while the pointer is outside the window.
+    [[nodiscard]] virtual PointerPosition pointer_position() const { return {}; }
     virtual void request_repaint() = 0;
 
     // Focuses the editable node whose edit key is `key` on the next frame (for
@@ -153,6 +162,12 @@ public:
     virtual bool scroll_into_view(std::string_view /*key*/, float /*margin*/ = 0.0f) {
         return false;
     }
+    // Highest scroll offset of the viewport identified by scroll_key in the
+    // current frame (0 when unknown or when the content fits).
+    [[nodiscard]] virtual float scroll_max(std::string_view /*key*/) { return 0.0f; }
+    // Requests scrolling that viewport to its bottom on the next layout pass.
+    // It is clamped against the real scroll_max, so short content stays at 0.
+    virtual void scroll_to_bottom(std::string_view /*key*/) {}
 
     // The animation runtime. A window opened through App gets a live one; a
     // headless build leaves it inert, so components land on their final values

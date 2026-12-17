@@ -181,6 +181,14 @@ bool Context::init_device(bool vsync_) {
     {
         wgpu::DeviceDescriptor descriptor{};
         descriptor.label = "BamboUI device";
+        wgpu::FeatureName device_features[1];
+        size_t device_feature_count = 0;
+        if (bool(adapter.HasFeature(wgpu::FeatureName::DawnAllowUndefinedLoadStoreOp))) {
+            device_features[device_feature_count++] =
+                wgpu::FeatureName::DawnAllowUndefinedLoadStoreOp;
+        }
+        descriptor.requiredFeatures = device_features;
+        descriptor.requiredFeatureCount = device_feature_count;
         WGPUDawnCacheDeviceDescriptor cache_desc{};
         std::string cache_isolation_key;
         if (setup_pipeline_cache(cache_desc, cache_isolation_key)) {
@@ -303,6 +311,12 @@ bool Context::create_surface(const NativeSurface& native) {
         }
     }
 
+    surface_usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::CopySrc;
+    if ((caps.usages & wgpu::TextureUsage::TextureBinding) != wgpu::TextureUsage::None)
+        surface_usage |= wgpu::TextureUsage::TextureBinding;
+    if ((caps.usages & wgpu::TextureUsage::CopyDst) != wgpu::TextureUsage::None)
+        surface_usage |= wgpu::TextureUsage::CopyDst;
+
     present_mode = wgpu::PresentMode::Fifo;
     if (std::getenv("BAMBOO_SCROLL_TRACE")) {
         std::fprintf(stderr, "[present] vsync=%d mailbox_available=%d\n", int(vsync),
@@ -342,7 +356,7 @@ bool Context::configure(int w, int h) {
     wgpu::SurfaceConfiguration config{};
     config.device = device;
     config.format = format;
-    config.usage = wgpu::TextureUsage::RenderAttachment;
+    config.usage = surface_usage;
     config.width = uint32_t(w);
     config.height = uint32_t(h);
     config.alphaMode = wgpu::CompositeAlphaMode::Auto;
@@ -367,6 +381,7 @@ wgpu::TextureView Context::begin_frame() {
         return nullptr;
     }
 
+    m_current_texture = current.texture;
     m_view = current.texture.CreateView();
     return m_view;
 }
@@ -380,6 +395,7 @@ void Context::end_frame() {
             std::chrono::steady_clock::now() - present_begin)
             .count();
     m_view = nullptr;
+    m_current_texture = nullptr;
 }
 
 void Context::shutdown() {

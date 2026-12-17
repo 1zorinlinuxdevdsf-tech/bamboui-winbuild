@@ -84,7 +84,9 @@ bool GlyphAtlas::init(wgpu::Device device, wgpu::Queue queue, int size) {
         m_y = kBakedPackY;
         m_row_h = kBakedPackRowH;
         for (const BakedGlyph& g : kBakedGlyphs) {
-            m_cache[Key{kBaseFontKey, g.glyph, g.size_q, g.weight, g.italic}] =
+            m_cache[Key{kBaseFontKey, g.glyph, g.size_q,
+                        txt::weight_quantized(g.weight > 0 ? float(g.weight) : 400.0f),
+                        g.italic, 0}] =
                 Entry{g.u0, g.v0, g.u1, g.v1, g.w, g.h, g.bx, g.by};
         }
         // The baked glyphs were packed across the whole texture, not just up to
@@ -151,7 +153,7 @@ bool GlyphAtlas::store(Entry& entry, int width, int height, const uint8_t* pixel
 }
 
 const GlyphAtlas::Entry* GlyphAtlas::ensure(txt::FontId font, uint32_t glyph, float px,
-                                            float scale, FontWeight weight, bool italic,
+                                            float scale, float weight, bool italic,
                                             float subpixel_x) {
     if (!m_texture) {
         if (!init(m_device, m_queue, m_size > 0 ? m_size : 2048)) return nullptr;
@@ -163,7 +165,8 @@ const GlyphAtlas::Entry* GlyphAtlas::ensure(txt::FontId font, uint32_t glyph, fl
     const uint32_t size_q = uint32_t(std::lround(px * scale * 4.0f));
     const uint8_t subpixel =
         uint8_t(std::clamp<int>(int(std::lround(subpixel_x * float(kBins))), 0, kBins - 1));
-    const Key key{font, glyph, size_q, uint16_t(weight), uint8_t(italic ? 1 : 0), subpixel};
+    const uint16_t weight_q = txt::weight_quantized(weight);
+    const Key key{font, glyph, size_q, weight_q, uint8_t(italic ? 1 : 0), subpixel};
 
     auto it = m_cache.find(key);
     if (it != m_cache.end()) return &it->second;
@@ -173,7 +176,7 @@ const GlyphAtlas::Entry* GlyphAtlas::ensure(txt::FontId font, uint32_t glyph, fl
     // The baked atlas only holds whole-pixel variants (subpixel 0).
     if (font == txt::embedded_font() && subpixel == 0) {
         auto baked = m_cache.find(
-            Key{kBaseFontKey, key.glyph, key.size_q, key.weight, key.italic, 0});
+            Key{kBaseFontKey, key.glyph, key.size_q, key.weight_q, key.italic, 0});
         if (baked != m_cache.end()) {
             ++bench::counters().baked_glyph_hits;
             auto inserted = m_cache.emplace(key, baked->second);
@@ -183,8 +186,8 @@ const GlyphAtlas::Entry* GlyphAtlas::ensure(txt::FontId font, uint32_t glyph, fl
 
     txt::GlyphBitmap bitmap;
     const float raster_px = px * scale;
-    if (!txt::rasterize(font, glyph, raster_px, bitmap, weight, italic,
-                       float(subpixel) / float(kBins))) {
+    if (!txt::rasterize(font, glyph, raster_px, bitmap, txt::weight_dequantized(weight_q),
+                       italic, float(subpixel) / float(kBins))) {
         return nullptr;
     }
 

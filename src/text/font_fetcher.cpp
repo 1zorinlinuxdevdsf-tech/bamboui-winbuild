@@ -9,6 +9,9 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <mutex>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -218,17 +221,52 @@ std::string field_value(const std::string& block, const std::string& field) {
 
 } // namespace
 
-bool load_google_fonts(std::string_view css_url) {
-    std::string css;
-    if (!fetch_https(std::string(css_url), css)) {
-        BAMBOO_WARN("font fetch: could not download %s", std::string(css_url).c_str());
-        return false;
-    }
+namespace {
+
+std::mutex& font_cache_mutex() {
+    static std::mutex mutex;
+    return mutex;
+}
+
+} // namespace
+
+bool resolve_google_font_files(std::string_view css_url_view, bool allow_network,
+                               std::vector<std::string>& out_paths) {
+    out_paths.clear();
+    if (css_url_view.empty()) return false;
+    const std::string css_url(css_url_view);
+    std::lock_guard<std::mutex> lock(font_cache_mutex());
     const std::string dir = cache_dir();
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
 
-    bool loaded_any = false;
+    // Cache the CSS response too: otherwise every launch re-downloads the
+    // stylesheet before it can even locate the already-cached .ttf faces.
+    char css_name[40];
+    std::snprintf(css_name, sizeof(css_name), "%016llx.css",
+                  static_cast<unsigned long long>(fnv1a(css_url)));
+    const std::string css_path = dir + "/" + css_name;
+    std::string css;
+    {
+        std::ifstream in(css_path, std::ios::binary);
+        if (in) css.assign(std::istreambuf_iterator<char>(in), {});
+    }
+    if (css.empty()) {
+        if (!allow_network) return false;
+        if (!fetch_https(css_url, css) || css.empty()) {
+            BAMBOO_WARN("font fetch: could not download %s", css_url.c_str());
+            return false;
+        }
+        const std::string tmp = css_path + ".tmp";
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (out) {
+            out.write(css.data(), std::streamsize(css.size()));
+            out.close();
+            std::filesystem::rename(tmp, css_path, ec);
+        }
+    }
+
+    bool missing = false;
     size_t at = 0;
     while (true) {
         const size_t block_at = css.find("@font-face", at);
@@ -257,15 +295,40 @@ bool load_google_fonts(std::string_view css_url) {
                       static_cast<unsigned long long>(fnv1a(font_url)));
         const std::string path = dir + "/" + name_buf;
         if (!std::filesystem::exists(path, ec)) {
+            if (!allow_network) {
+                missing = true;
+                continue;
+            }
             std::string bytes;
             if (!fetch_https(font_url, bytes) || bytes.empty()) {
                 BAMBOO_WARN("font fetch: could not download %s", font_url.c_str());
+                missing = true;
                 continue;
             }
-            std::ofstream out(path, std::ios::binary);
+            const std::string tmp = path + ".tmp";
+            std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+            if (!out) {
+                missing = true;
+                continue;
+            }
             out.write(bytes.data(), std::streamsize(bytes.size()));
-            if (!out) continue;
+            out.close();
+            std::filesystem::rename(tmp, path, ec);
+            if (!std::filesystem::exists(path, ec)) {
+                missing = true;
+                continue;
+            }
         }
+        out_paths.push_back(path);
+    }
+    return !missing && !out_paths.empty();
+}
+
+bool load_google_fonts(std::string_view css_url) {
+    std::vector<std::string> paths;
+    if (!resolve_google_font_files(css_url, true, paths)) return false;
+    bool loaded_any = false;
+    for (const std::string& path : paths) {
         if (load_font_file(path)) loaded_any = true;
     }
     return loaded_any;

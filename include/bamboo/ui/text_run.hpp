@@ -10,6 +10,8 @@ namespace bamboo {
 struct TextRun {
     std::string text{};
     FontWeight weight = FontWeight::Regular;
+    // Precise numeric weight (CSS 1..1000); 0 = use weight.
+    float weight_num = 0.0f;
     bool italic = false;
     bool underline = false;
     bool strikethrough = false;

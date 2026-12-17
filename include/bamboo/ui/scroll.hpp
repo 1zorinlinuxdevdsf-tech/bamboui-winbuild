@@ -1,5 +1,6 @@
 #pragma once
 #include <bamboo/ui/color.hpp>
+#include <bamboo/ui/paint.hpp>
 #include <cstdint>
 
 namespace bamboo {
@@ -38,6 +39,29 @@ void set_reveal_on_container_hover_default(bool enabled);
 
 } // namespace scroll
 
+// Appearance of one scrollbar part (thumb or track). Every visual choice is
+// data here; the renderer only paints what these fields describe, falling back
+// to the Theme's scrollbar tokens when no fill/glass is configured.
+//
+// A part paints a flat `color`, a linear `gradient` (when enabled), a backdrop
+// `liquid_glass` effect, or any combination (glass behind the fill). `opacity`
+// multiplies the fill/gradient alpha. The `hover_*` fields override the
+// resting part while the scrollbar is hovered; a negative `hover_opacity`
+// inherits `opacity`.
+struct ScrollbarStyle {
+    Color color = colors::transparent;
+    Gradient gradient{};
+    float opacity = 1.0f;
+    bool liquid_glass = false;
+    LiquidGlass glass{};
+
+    Color hover_color = colors::transparent;
+    Gradient hover_gradient{};
+    float hover_opacity = -1.0f;
+    bool hover_liquid_glass = false;
+    LiquidGlass hover_glass{};
+};
+
 // Low-level scroll behavior. Components expose this through friendly props;
 // the core only uses these values during layout, hit-testing and painting.
 struct ScrollOptions {
@@ -61,7 +85,14 @@ struct ScrollOptions {
     // Consolas/logs: keep the viewport glued to the bottom as content grows.
     bool auto_bottom = false;
 
-    // Transparent colors fall back to the theme.
+    // Fully customizable thumb/track paint. Geometry (width, hover_width,
+    // radius, inset, min_thumb) lives above; these carry fill, opacity,
+    // gradients, hover overrides and liquid glass.
+    ScrollbarStyle thumb{};
+    ScrollbarStyle track{};
+
+    // Legacy flat colors: still accepted and used as a fallback when the new
+    // thumb/track styles don't declare a fill. Transparent = Theme token.
     Color thumb_color = colors::transparent;
     Color track_color = colors::transparent;
 

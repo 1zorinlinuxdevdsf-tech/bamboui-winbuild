@@ -88,6 +88,12 @@ y usa `set_default_family(nombre)` para resolver por familia. Para medir con
 familia y peso concretos existe además la sobrecarga de `measure` con
 `font_family`/`weight`.
 
+**Misma familia, distintas caras:** el registro guarda una firma de glifos
+por cara (`FaceEntry::glyph_sig`) para que la mezcla de pesos/fallback dentro
+de una familia solo junte caras con los mismos glyph IDs. Si una app registra
+una Inter embebida y luego carga otra Inter (Google Fonts o sistema), cambiar
+entre temas/familias no mezcla tablas de glifos y no corrompe el texto.
+
 ## Runs de texto a mano
 
 Cuando el texto lo produce tu código (un resaltador, un diff, un editor), no necesitas markdown: construye runs (`include/bamboo/ui/text_run.hpp`) y pásalos con `text_runs()`. Cada run lleva peso, cursiva, subrayado, tachado, código, enlace (con href) o imagen, y opcionalmente un chip con fondo redondeado (menciones, píldoras de canal). El editor de código hace justo esto: su proveedor de sintaxis devuelve runs (ver la página de `code_editor`).
@@ -108,6 +114,13 @@ fondo redondeado de menciones.
 ## Selección
 
 El texto es seleccionable por defecto; las labels que actúan como chrome (pestañas, botones) lo apagan con `selectable: false` o `text_selectable(false)` para que un click nunca inicie una selección ni muestre el cursor I. El texto seleccionado alimenta los atajos de copiar del host (ver [Eventos e input](events.md)).
+
+La selección nativa abarca varios nodos de texto en orden de árbol: al
+arrastrar entre líneas, el host extrae la selección concatenando los nodos
+intermedios y añade un salto cuando cambia el padre. El visor diff del
+`code_editor` usa esta vía (nodos de código con `text_selectable(true)`)
+para permitir seleccionar y copiar texto entre líneas además de la selección
+de línea por número.
 
 ## Siguientes pasos
 

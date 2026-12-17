@@ -32,6 +32,7 @@ Principio del sistema: **ningún tiempo, curva ni valor vive en C++**. Todo clip
 - Easings conocidos (vocabulario cerrado en `src/anim/clip.cpp`): in_cubic, out_cubic, in_out_cubic, out_quint, in_out_sine, out_back. Cualquier otro nombre —incluido `linear`— cae al fallback identidad. El único canal que todo componente usa es `t` (la curva).
 - Un clip también puede venir horneado como `channels` densos por canal (lo que exporta una herramienta); ambas formas autorales aterrizan en la misma tabla de frames ya eased a `tick_rate`.
 - `loop` declara que el clip puede repetirse; nunca lo hace solo. Quien reproduce debe pedirlo también, y pedir loop sobre un clip que no lo declara avisa una vez y lo reproduce una sola vez.
+- `paint_hz` (opcional, number, default `0`) fija la cadencia de muestreo de un clip **paint-only en loop**: `0` muestrea cada frame; un valor positivo como `30` limita la animación a 30 Hz para no gastar GPU/CPU en fondos o decoraciones que no necesitan 60 Hz. Solo aplica a players de `ui.anim().motion(...)` con `loop=true`; los clips de estado/hover no lo usan. El parser rechaza valores negativos.
 
 El formato completo campo a campo está en la [referencia de manifiestos](../reference/manifests.md).
 
@@ -88,6 +89,28 @@ handle.set(true); handle.toggle(); bool up = handle.lifted();
 - `Manual` no adjunta nada: el `LiftHandle` devuelto se usa desde cualquier callback.
 
 Solo cambia la pintura: layout e hit-testing se quedan donde está el elemento. `LiftOptions::component` es opcional; déjalo vacío solo para clips globales.
+
+Para cualquier otro gesto paint-only (por ejemplo el pulso del indicador «Thinking»), `ui.anim().motion(...)` devuelve un `AnimStep` que se engancha al nodo con `Element::motion(step)`. El core muestrea el clip cada frame —opacidad, offset y escala— sin marcar el árbol sucio ni reconstruirlo. Un clip en loop puede arrancar con desfase (`phase_offset`, 0..1) para que varios nodos con el mismo clip formen una ola escalonada; los clips sin nodo que los referencie dejan de despertar al host automáticamente.
+
+```json
+{
+  "schema": 1,
+  "id": "global/lab/drift",
+  "scope": "global",
+  "target": "*",
+  "role": "loop",
+  "loop": true,
+  "paint_hz": 30,
+  "duration_ms": 6000,
+  "channels": { "t": { "frames": [0.0, 0.5, 1.0] } }
+}
+```
+
+Con `paint_hz: 30` un fondo animado en loop actualiza su transform paint-only
+a 30 Hz mientras el resto de la UI sigue a la cadencia de pantalla: es lo que
+usan `animations/global/lab_drift.json` y `lab_drift_small.json` en
+`examples/effects_lab`. El `Anim::next_wake()` del runtime respeta esa
+cadencia, así el loop no despierta frames de más.
 
 ## Hot reload de clips
 

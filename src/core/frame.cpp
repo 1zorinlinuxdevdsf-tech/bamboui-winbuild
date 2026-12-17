@@ -92,6 +92,14 @@ NodeId Frame::create(NodeKind kind, std::string_view text) {
     n.disabled_shortcuts = 0;
     n.text_placeholder = false;
     n.text_selectable = true;
+    // Pointer/cursor policy is per-node like every other interaction flag: a
+    // recycled pool slot must never inherit a previous tenant's forced cursor
+    // (Hand over a whole panel), disabled shapes, pointer-events opt-out (dead
+    // clicks) or drag opt-out.
+    n.cursor = Cursor::Auto;
+    n.cursor_disabled = CursorSet{};
+    n.pointer_events_none = false;
+    n.ignore_drag = false;
     n.focused = false;
     n.caret = 0;
     n.children.clear();
@@ -100,6 +108,7 @@ NodeId Frame::create(NodeKind kind, std::string_view text) {
     n.on_click = nullptr;
     n.on_wheel = nullptr;
     n.on_layout = nullptr;
+    n.on_scroll = nullptr;
     n.on_link = nullptr;
     n.on_right_click = nullptr;
     n.on_click_outside = nullptr;
@@ -116,6 +125,7 @@ NodeId Frame::create(NodeKind kind, std::string_view text) {
     n.on_pointer_move = nullptr;
     n.on_pointer_up = nullptr;
     n.on_hover_enter = nullptr;
+    n.on_hover_move = nullptr;
     n.on_hover_leave = nullptr;
     n.hovered = false;
     n.has_hover_style = false;
@@ -137,6 +147,7 @@ NodeId Frame::create(NodeKind kind, std::string_view text) {
     n.text_layout_rect_y = 0.0f;
     n.icon_hash_a = 0;
     n.icon_hash_b = 0;
+    n.paint_rects.clear();
     n.scroll_offset = 0.0f;
     n.scroll_max = 0.0f;
     n.scroll_content_h = 0.0f;
@@ -159,6 +170,10 @@ NodeId Frame::create(NodeKind kind, std::string_view text) {
     n.intrinsic_w = 0.0f;
     n.intrinsic_h = 0.0f;
     n.text_lines = 0;
+    n.text_last_line_x = 0.0f;
+    n.text_last_line_y = 0.0f;
+    n.text_last_line_w = 0.0f;
+    n.text_last_line_h = 0.0f;
     // Paint/identity state must not leak from the previous tenant of this
     // pool slot: a reused slot otherwise keeps painting the old node's
     // shape (e.g. a removed selection overlay's polygon landing on the

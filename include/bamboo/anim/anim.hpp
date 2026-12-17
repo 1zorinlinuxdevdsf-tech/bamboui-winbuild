@@ -100,11 +100,17 @@ public:
 
     // Paint-only player: the core samples it every frame and writes the whole
     // node's paint transform, so it never asks for a rebuild. Used by the lift
-    // and by any action-driven motion that must not reflow.
+    // and by any action-driven motion that must not reflow. `phase_offset`
+    // (0..1) starts a looping clip already advanced into its cycle, so several
+    // nodes playing the same clip can run a staggered wave.
     [[nodiscard]] AnimStep motion(std::string_view component, std::string_view role,
-                                  std::string_view clip_id, bool loop = false);
+                                  std::string_view clip_id, bool loop = false,
+                                  float phase_offset = 0.0f);
     // Current sample of a player by key, for the core's paint pass.
     [[nodiscard]] AnimStep sample(std::string_view key) const;
+    // Keeps a paint-only player alive while some node still references its
+    // key; the core calls this from its per-frame motion pass.
+    void touch(std::string_view key);
 
     void set_target(std::string_view key, float target);
     void toggle_target(std::string_view key);
@@ -164,7 +170,7 @@ private:
     void retarget(Player& player, float target, double now);
     [[nodiscard]] AnimStep sampled(const std::string& key, const anim::Clip* clip,
                                    float target, bool retain, bool loop,
-                                   bool paint_only = false);
+                                   bool paint_only = false, float phase_offset = 0.0f);
     void reject(std::string_view component, const anim::Clip& clip) const;
 
     std::unique_ptr<anim::Library> m_library;

@@ -70,19 +70,13 @@ float heading_bottom(const Ctx& ctx, int level) { return level <= 2 ? ctx.size *
 } // namespace
 
 Element paragraph_text(Ctx& ctx, const std::vector<Inline>& inlines, float size, FontWeight weight,
-                       Color color, bool selectable, bool caret) {
+                       Color color, bool selectable, bool caret, float weight_num) {
     Inherit style;
     style.weight = weight;
+    style.weight_num = weight_num;
     std::vector<TextRun> runs;
     std::string plain;
     collect_runs(ctx, inlines, style, runs, plain);
-    if (caret) {
-        TextRun cursor;
-        cursor.text = "\u258D";
-        cursor.color = ctx.theme.primary;
-        runs.push_back(std::move(cursor));
-        plain += "\u258D";
-    }
     Element el = text(plain);
     if (!runs.empty()) el.text_runs(std::move(runs));
     el.text_size(size);
@@ -91,7 +85,63 @@ Element paragraph_text(Ctx& ctx, const std::vector<Inline>& inlines, float size,
     el.leading(ctx.line_height);
     el.text_selectable(selectable && ctx.props.selectable);
     if (!(selectable && ctx.props.selectable)) el.disable_cursor(Cursor::IBeam);
-    return el;
+
+    // Streaming indicator: painted as an absolute overlay after the final
+    // wrapped line, never as a text run. The glyph/character used to join the
+    // paragraph string, so showing/hiding it changed wrapping and bubble
+    // height and could leak into selection/copy.
+    if (!caret || !ctx.props.streaming) return el;
+    const StreamingCaretMode mode = ctx.props.streaming_caret;
+    if (mode == StreamingCaretMode::None) return el;
+    if (mode == StreamingCaretMode::Svg && ctx.props.streaming_svg.empty()) return el;
+
+    Element wrap = col().w(pct(100.0f));
+    wrap.child(el);
+
+    const Color caret_color = ctx.props.streaming_color.visible()
+                                  ? ctx.props.streaming_color
+                                  : ctx.theme.primary;
+    Element indicator;
+    if (mode == StreamingCaretMode::Svg) {
+        float h = ctx.props.streaming_svg_height > 0.0f
+                      ? ctx.props.streaming_svg_height
+                      : (ctx.props.streaming_svg_width > 0.0f
+                             ? ctx.props.streaming_svg_width
+                             : size * 1.2f);
+        float w = ctx.props.streaming_svg_width > 0.0f
+                      ? ctx.props.streaming_svg_width
+                      : h;
+        indicator = div().size(px(w), px(h)).absolute().left(0.0f).top(0.0f)
+                        .ignore_pointer().icon_svg(ctx.props.streaming_svg)
+                        .icon_tint(caret_color);
+    } else {
+        indicator = text("\u258D");
+        indicator.text_size(size).font_family(ctx.family).text_color(caret_color)
+            .leading(ctx.line_height).text_wrap(TextWrap::NoWrap)
+            .text_selectable(false).disable_cursor(Cursor::IBeam)
+            .ignore_pointer().absolute().left(0.0f).top(0.0f);
+    }
+    wrap.child(indicator);
+
+    const NodeId text_id = el.id();
+    const NodeId caret_id = indicator.id();
+    const float gap = mode == StreamingCaretMode::Svg ? 3.0f : 1.0f;
+    wrap.on_layout([text_id, caret_id, gap](Rect wrap_rect) {
+        Frame& frame = detail::frame();
+        const Node& text_node = frame.node(text_id);
+        Node& caret_node = frame.node(caret_id);
+        const float caret_w = caret_node.rect.w;
+        const float caret_h = caret_node.rect.h;
+        float x = (text_node.rect.x - wrap_rect.x) + text_node.text_last_line_x +
+                  text_node.text_last_line_w + gap;
+        float y = (text_node.rect.y - wrap_rect.y) + text_node.text_last_line_y +
+                  std::max(0.0f, (text_node.text_last_line_h - caret_h) * 0.5f);
+        x = std::clamp(x, 0.0f, std::max(0.0f, wrap_rect.w - caret_w));
+        y = std::clamp(y, 0.0f, std::max(0.0f, wrap_rect.h - caret_h));
+        caret_node.rect.x = wrap_rect.x + x;
+        caret_node.rect.y = wrap_rect.y + y;
+    });
+    return wrap;
 }
 
 Element list_block(Ctx& ctx, const Block& b) {
@@ -243,7 +293,8 @@ Element block(Ctx& ctx, const Block& b) {
         case BlockKind::Heading: {
             Element h = paragraph_text(ctx, b.inlines, heading_size(ctx, b.level),
                                        ctx.props.typography.heading_weight, ctx.heading, true,
-                                       ctx.props.streaming && &b == ctx.caret_at);
+                                       ctx.props.streaming && &b == ctx.caret_at,
+                                       ctx.props.typography.heading_weight_num);
             h.key(ctx.anchor_key(b.id));
             h.pb(heading_bottom(ctx, b.level));
             const size_t i = size_t(std::clamp(b.level, 1, 6) - 1);
@@ -329,8 +380,17 @@ Element document(Ui& ui, const ViewProps& props) {
     ctx.key = props.key.empty() ? std::string("md") : props.key;
     ctx.source = props.source;
 
-    const auto document = props.document ? props.document
-                                         : parse_cached(ctx.source, props.options);
+    std::shared_ptr<const Document> document;
+    if (props.document) {
+        document = props.document;
+    } else if (props.streaming) {
+        // Streaming a raw source closes marks that are still open at the end
+        // ("**bold" renders bold while its closing "**" is in flight).
+        const std::string repaired = repair_stream(ctx.source);
+        document = parse_cached(repaired, props.options);
+    } else {
+        document = parse_cached(ctx.source, props.options);
+    }
 
     if (props.streaming) {
         std::function<void(const std::vector<Block>&)> find_last = [&](const std::vector<Block>& list) {

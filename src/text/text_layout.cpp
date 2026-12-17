@@ -338,9 +338,12 @@ std::pair<std::vector<PreparedChunk>, float> prepare_item_chunks(
         PreparedChunk pc;
         pc.run = chunk.run;
         pc.offset = chunk.offset;
-        const FontId run_id = resolve_run_font(
-            id, props, chunk.run < runs.size() ? &runs[chunk.run] : nullptr);
-        pc.shaped = shape(run_id, px, chunk.text);
+        const TextRun* run = chunk.run < runs.size() ? &runs[chunk.run] : nullptr;
+        const FontId run_id = resolve_run_font(id, props, run);
+        const float run_weight =
+            font_weight_value(run ? run->weight : props.weight,
+                              run ? run->weight_num : props.weight_num);
+        pc.shaped = shape(run_id, px, chunk.text, run_weight);
         // Glyphs shaped by a resolved family face must rasterize from
         // that face, not from the node's default font: stamp the run
         // font onto glyphs the shaper marked as "primary". Always stamp:
@@ -372,12 +375,14 @@ const PreparedDoc& prepared_doc_cached(const std::vector<Item>& items,
         num(run.text.size());
         key.append(run.text);
         num(uint64_t(run.weight));
+        num(std::bit_cast<uint32_t>(run.weight_num));
         num(run.italic ? 1 : 0);
         num(run.font_family.size());
         key.append(run.font_family);
     }
     num(uint64_t(id));
     num(uint64_t(props.weight));
+    num(std::bit_cast<uint32_t>(props.weight_num));
     const uint32_t px_bits = std::bit_cast<uint32_t>(px);
     num(px_bits);
     const uint32_t ls_bits = std::bit_cast<uint32_t>(letter_spacing);
@@ -465,6 +470,7 @@ Layout layout_cells_uncached(FontId id, const TextProps& props, std::string_view
         TextRun run;
         run.text.assign(utf8);
         run.weight = props.weight;
+        run.weight_num = props.weight_num;
         fallback.push_back(std::move(run));
         runs = &fallback;
     }
@@ -501,7 +507,8 @@ Layout layout_cells_uncached(FontId id, const TextProps& props, std::string_view
         const TextRun& run = (*runs)[run_index];
         if (run.text.empty()) continue;
         const FontId run_id = resolve_run_font(id, props, &run);
-        const ShapedRun shaped = shape_cells(run_id, px, run.text);
+        const float run_weight = font_weight_value(run.weight, run.weight_num);
+        const ShapedRun shaped = shape_cells(run_id, px, run.text, run_weight);
 
         size_t glyph_index = 0;
         const int32_t length = int32_t(run.text.size());
@@ -610,6 +617,7 @@ Layout layout_uncached(FontId id, const TextProps& props, std::string_view utf8,
         TextRun run;
         run.text.assign(utf8);
         run.weight = props.weight;
+        run.weight_num = props.weight_num;
         fallback.push_back(std::move(run));
         runs = &fallback;
     }
@@ -631,8 +639,9 @@ Layout layout_uncached(FontId id, const TextProps& props, std::string_view utf8,
     const int max_lines = props.line_clamp > 0 ? props.line_clamp : (single_line ? 1 : 4096);
     const bool want_ellipsis = props.wrap == TextWrap::Ellipsis || props.line_clamp > 0;
 
-    const ShapedRun space_shaped = shape(id, px, " ");
-    const float ellipsis_w = shape(id, px, kEllipsis).width;
+    const float base_weight = font_weight_value(props.weight, props.weight_num);
+    const ShapedRun space_shaped = shape(id, px, " ", base_weight);
+    const float ellipsis_w = shape(id, px, kEllipsis, base_weight).width;
     const float letter_spacing = props.letter_spacing;
 
     auto make_line = [&] {
@@ -799,7 +808,8 @@ Layout layout_uncached(FontId id, const TextProps& props, std::string_view utf8,
                                         [](const LineSpan& span) { return span.width <= 0.0f; }),
                          line.spans.end());
 
-        const ShapedRun dots = shape(id, px, kEllipsis);
+        const ShapedRun dots = shape(id, px, kEllipsis,
+                                     font_weight_value(props.weight, props.weight_num));
         float x = width;
         uint32_t run_index = 0;
         for (const auto& g : dots.glyphs) {
@@ -830,6 +840,7 @@ std::string layout_cache_key(FontId id, const TextProps& props, std::string_view
     num(id);
     flt(props.size);
     num(uint64_t(props.weight));
+    flt(props.weight_num);
     flt(props.line_height);
     flt(props.letter_spacing);
     flt(props.cell_width);
@@ -842,6 +853,7 @@ std::string layout_cache_key(FontId id, const TextProps& props, std::string_view
     for (const TextRun& run : props.runs) {
         key.append(run.text);
         num(uint64_t(run.weight));
+        flt(run.weight_num);
         num(run.italic ? 1 : 0);
         num(run.underline ? 1 : 0);
         num(run.strikethrough ? 1 : 0);
@@ -870,7 +882,9 @@ std::unordered_map<std::string, Layout>& layout_cache() {
 
 
 FontId resolve_run_font(FontId id, const TextProps& props, const TextRun* run) {
-    const int weight = run ? int(run->weight) : int(props.weight);
+    const float precise = run ? font_weight_value(run->weight, run->weight_num)
+                              : font_weight_value(props.weight, props.weight_num);
+    const int weight = int(std::lround(precise));
     const bool italic = run ? run->italic : false;
     const std::string_view family =
         run && !run->font_family.empty() ? std::string_view(run->font_family)
@@ -1000,6 +1014,7 @@ TextProps props_from_style(const Style& style, float resolved_size, std::string_
     props.value.assign(utf8);
     props.size = resolved_size > 0.0f ? resolved_size : 15.0f;
     props.weight = style.font_weight;
+    props.weight_num = style.font_weight_num;
     props.font_family = style.font_family;
     props.line_height = style.line_height > 0.0f ? style.line_height : 1.3f;
     props.letter_spacing = style.letter_spacing;

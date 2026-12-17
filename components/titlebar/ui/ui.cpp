@@ -57,8 +57,13 @@ std::vector<std::string> candidate_dirs() {
     std::string theme = detect_icon_theme();
     const char* home = std::getenv("HOME");
     std::string h = home ? home : "";
-    // Theme-specific roots.
-    for (const char* root : {"/usr/share/icons", "/usr/local/share/icons", (h + "/.local/share/icons").c_str(), (h + "/.icons").c_str()}) {
+    // Theme-specific roots. The owned vector keeps the two $HOME paths alive
+    // for the whole loop; storing c_str() temporaries in an initializer list
+    // left dangling pointers as soon as the range initializer ended.
+    const std::vector<std::string> roots = {
+        "/usr/share/icons", "/usr/local/share/icons", h + "/.local/share/icons",
+        h + "/.icons"};
+    for (const std::string& root : roots) {
         std::string r(root);
         // common sub-contexts
         for (const char* sub : {"scalable/actions", "scalable/ui", "symbolic/ui", "symbolic/actions", "16x16/actions", "22x22/actions", "24x24/actions"}) {

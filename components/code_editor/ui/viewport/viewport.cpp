@@ -30,6 +30,8 @@ Geometry geometry_for(Ui&, const CodeEditorProps& props, logic::EditorState& sta
                                              props.font_family, FontWeight::Regular)
                              .width;
     geometry.gutter_width = digits + 24.0f;
+    state.gutter_width = geometry.gutter_width;
+    state.pad_x = geometry.pad_x;
     return geometry;
 }
 

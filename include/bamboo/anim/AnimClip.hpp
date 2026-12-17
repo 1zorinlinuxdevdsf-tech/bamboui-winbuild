@@ -29,6 +29,10 @@ struct Clip {
     std::string role;    // state, feedback, enter, exit, transition, loop
     std::string source;  // file or "embedded", for logs
     int tick_rate = 60;  // frames per second in the stored table
+    // Optional playback cadence for paint-only looping motion (0 = continuous
+    // sampling every frame). Used by stress scenes whose backdrop animation
+    // intentionally updates at 30 Hz instead of every display refresh.
+    float paint_hz = 0.0f;
     // Authoring capability, not a playback decision: a clip may loop only when
     // the code that plays it also asks for a loop.
     bool loop = false;

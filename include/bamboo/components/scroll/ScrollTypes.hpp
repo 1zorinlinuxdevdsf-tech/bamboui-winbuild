@@ -22,6 +22,12 @@ struct ScrollProps {
     float min_thumb = 20.0f;
     bool reserve_space = true;
     bool auto_bottom = false; // logs: follow the newest line
+    ScrollbarReveal reveal = ScrollbarReveal::Inherit;
+
+    // Fully customizable appearance (fill/gradient/opacity/liquid glass,
+    // with hover overrides). Kept in sync with the legacy flat colors below.
+    ScrollbarStyle thumb{};
+    ScrollbarStyle track{};
 
     Color thumb_color = colors::transparent;
     Color track_color = colors::transparent;

@@ -1238,6 +1238,24 @@ void arrange(Frame& frame, NodeId id, Rect rect, Rect containing) {
         node.measured_text_w = text_layout.width;
         node.measured_text_h = text_layout.height;
         node.text_lines = int(text_layout.lines.size());
+        node.text_last_line_h = text_layout.line_height;
+        node.text_last_line_x = 0.0f;
+        node.text_last_line_y = 0.0f;
+        node.text_last_line_w = 0.0f;
+        if (!text_layout.lines.empty()) {
+            const txt::Line& last = text_layout.lines.back();
+            float line_x = base_x - rect.x;
+            if (style.text_align == TextAlign::Center) {
+                line_x += (inner_w - last.width) * 0.5f;
+            } else if (style.text_align == TextAlign::End) {
+                line_x += inner_w - last.width;
+            }
+            node.text_last_line_x = line_x;
+            node.text_last_line_w = last.width;
+            node.text_last_line_y =
+                (base_y - rect.y) +
+                float(text_layout.lines.size() - 1) * text_layout.line_height;
+        }
         node.baseline = style.padding.top + style.border_width +
                         (text_layout.lines.empty() ? 0.0f : text_layout.lines[0].baseline);
         node.text_layout_valid = true;
@@ -1844,6 +1862,14 @@ bool set_scroll_offset(Frame& frame, NodeId id, float offset, float offset_x) {
     update_scrollbars(node);
     if (!node.scroll_animating) node.scroll_target = node.scroll_offset;
     if (!node.scroll_animating_x) node.scroll_target_x = node.scroll_offset_x;
+    // Call in place without copying the std::function/captures: scroll
+    // followers run every glide frame and may capture host props. By
+    // contract an on_scroll handler only adjusts existing nodes/state and
+    // must not rebuild the frame.
+    if (node.on_scroll) {
+        node.on_scroll(node.scroll_offset, node.scroll_offset_x, node.scroll_max,
+                       node.scroll_max_x);
+    }
     return true;
 }
 
@@ -1866,15 +1892,21 @@ bool step_scroll(Frame& frame, float dt_seconds) {
     // Hold on the current pixel until the eased delta reaches the next one;
     // the move stays monotonic and still lands exactly on the target.
     auto quantize_step = [](float offset, float target, float next) {
-        // A one-pixel remainder can never reach the 0.5px rounding threshold:
-        // the eased delta shrinks with the distance. Finish it directly so the
-        // glide always settles (and stays on the integer grid).
-        if (std::abs(target - offset) <= 1.0f) return target;
-        const float quantized = std::round(next);
-        if (target >= offset) {
-            return std::min(std::max(quantized, offset), target);
+        // Always advance at least one whole pixel toward the target while a
+        // glide is active. Without this floor, high-refresh displays (or a
+        // small eased delta) round every step back to the current pixel and
+        // the animation sticks a few pixels short of the target forever.
+        if (target > offset) {
+            float q = std::round(next);
+            if (q <= offset) q = offset + 1.0f;
+            return std::min(q, target);
         }
-        return std::max(std::min(quantized, offset), target);
+        if (target < offset) {
+            float q = std::round(next);
+            if (q >= offset) q = offset - 1.0f;
+            return std::max(q, target);
+        }
+        return target;
     };
 
     bool active = false;

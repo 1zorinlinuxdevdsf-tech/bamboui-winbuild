@@ -1,9 +1,39 @@
 #pragma once
+#include <algorithm>
 #include <bamboo/component/props.hpp>
 #include <bamboo/components/scroll/ScrollTypes.hpp>
 #include <bamboo/ui/element.hpp>
 
 namespace bamboo::scroll {
+
+// Converts the high-level component props into the low-level options any
+// layout element accepts through Element::scroll_options(). Keeps geometry,
+// scrollbar paint, gradients, hover overrides and liquid glass in one place.
+inline ScrollOptions to_options(const ScrollProps& props) {
+    ScrollOptions o;
+    o.enabled = props.enabled;
+    o.mode = props.mode;
+    o.side = props.side;
+    o.axis = props.axis;
+    o.width = props.width < 1.0f ? 1.0f : props.width;
+    o.hover_width = props.hover_width < o.width ? o.width : props.hover_width;
+    o.inset = props.inset < 0.0f ? 0.0f : props.inset;
+    o.radius = props.radius;
+    o.min_thumb = props.min_thumb < 1.0f ? 1.0f : props.min_thumb;
+    o.reserve_space = props.reserve_space;
+    o.auto_bottom = props.auto_bottom;
+    o.thumb = props.thumb;
+    o.track = props.track;
+    o.thumb.opacity = std::clamp(o.thumb.opacity, 0.0f, 1.0f);
+    o.track.opacity = std::clamp(o.track.opacity, 0.0f, 1.0f);
+    if (o.thumb.hover_opacity >= 0.0f) {
+        o.thumb.hover_opacity = std::clamp(o.thumb.hover_opacity, 0.0f, 1.0f);
+    }
+    o.thumb_color = props.thumb_color.visible() ? props.thumb_color : o.thumb.color;
+    o.track_color = props.track_color.visible() ? props.track_color : o.track.color;
+    o.reveal = props.reveal;
+    return o;
+}
 
 // Applies scroll behavior/options to any layout element (base, container, div).
 void apply(Element& el, const ScrollProps& props);

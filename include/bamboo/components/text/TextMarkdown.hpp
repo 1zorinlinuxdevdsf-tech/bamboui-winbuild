@@ -12,6 +12,7 @@ namespace bamboo::txt::markdown {
 // `code`, [links](https://example.com), ![images](url), reference links,
 // <autolinks>, bare URLs, backslash escapes, entities and hard breaks.
 std::vector<TextRun> parse(std::string_view value,
-                           FontWeight base_weight = FontWeight::Regular);
+                           FontWeight base_weight = FontWeight::Regular,
+                           float base_weight_num = 0.0f);
 
 } // namespace bamboo::txt::markdown

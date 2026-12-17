@@ -1,4 +1,5 @@
 #pragma once
+#include <bamboo/anim/anim.hpp>
 #include <bamboo/core/dragdrop.hpp>
 #include <bamboo/core/frame.hpp>
 #include <bamboo/core/shortcuts.hpp>
@@ -230,6 +231,71 @@ public:
         return *this;
     }
     Element& border_color(Color c) { st().border_color = c; return *this; }
+
+    // Progressive border color + opacity/transparency. A linear RGBA ramp
+    // across this element's own box; angle matches bg_gradient (0 left→right,
+    // 90 top→bottom). Stops include alpha, so borders can fade in/out or
+    // change hue progressively. The border width stays uniform.
+    Element& border_gradient(Color from, Color to, float angle = 0.0f) {
+        Style& s = st();
+        s.border_gradient = BorderGradient{};
+        s.border_gradient.enabled = true;
+        s.border_gradient.angle = angle;
+        s.border_gradient.stop_count = 2;
+        s.border_gradient.stops[0] = {0.0f, from};
+        s.border_gradient.stops[1] = {1.0f, to};
+        return *this;
+    }
+    Element& border_gradient(Color from, Color mid, Color to, float angle = 0.0f) {
+        Style& s = st();
+        s.border_gradient = BorderGradient{};
+        s.border_gradient.enabled = true;
+        s.border_gradient.angle = angle;
+        s.border_gradient.stop_count = 3;
+        s.border_gradient.stops[0] = {0.0f, from};
+        s.border_gradient.stops[1] = {0.5f, mid};
+        s.border_gradient.stops[2] = {1.0f, to};
+        return *this;
+    }
+    Element& border_gradient(std::initializer_list<BorderGradientStop> stops,
+                             float angle = 0.0f) {
+        Style& s = st();
+        BorderGradient g;
+        g.angle = angle;
+        int n = 0;
+        for (const BorderGradientStop& stop : stops) {
+            if (n >= 4) break;
+            g.stops[n++] = stop;
+        }
+        for (int i = 1; i < n; ++i) {
+            BorderGradientStop key = g.stops[i];
+            int j = i - 1;
+            while (j >= 0 && g.stops[j].position > key.position) {
+                g.stops[j + 1] = g.stops[j];
+                --j;
+            }
+            g.stops[j + 1] = key;
+        }
+        if (n >= 2) {
+            g.stops[0].position = 0.0f;
+            g.stops[n - 1].position = 1.0f;
+            for (int i = 1; i < n - 1; ++i) {
+                g.stops[i].position = std::clamp(g.stops[i].position, 0.0f, 1.0f);
+            }
+            g.stop_count = n;
+            g.enabled = true;
+        }
+        s.border_gradient = g;
+        return *this;
+    }
+    Element& border_gradient(const BorderGradient& gradient) {
+        st().border_gradient = gradient;
+        return *this;
+    }
+    Element& clear_border_gradient() {
+        st().border_gradient = BorderGradient{};
+        return *this;
+    }
     // ── shadows ────────────────────────────────────────────────────────────
     // The paint is derived from this node's own box and radii; the layer only
     // says how far, how soft and what color. A transparent color keeps the
@@ -296,6 +362,21 @@ public:
         return *this;
     }
     Element& anim_scale(float s) { st().anim_scale = s; return *this; }
+    // Paint-only action motion from the animation runtime. Stores the player
+    // key on this node; the core samples it every frame (opacity / offset /
+    // scale) without scheduling a rebuild. Applying the first sample here
+    // keeps the node correct on the frame it is created.
+    Element& motion(const AnimStep& step) {
+        if (step.key().empty()) return *this;
+        Node& n = detail::frame().node(m_id);
+        n.motion_key = step.key();
+        if (step.clip()) n.motion_clip = step.clip()->id;
+        if (step.clip()) {
+            const float op = step.clip()->sample("opacity", step.t(), -1.0f);
+            if (op >= 0.0f) st().opacity = op;
+        }
+        return *this;
+    }
 
     Element& clip() { st().clip = true; return *this; }
 
@@ -312,6 +393,15 @@ public:
     // stroke width. One SDF instance, same cost as a plain rect.
     Element& shape(const ShapePaint& paint) {
         detail::frame().node(m_id).shape_paint = paint;
+        return *this;
+    }
+
+    // Lightweight colored rectangles in node-box-local logical px. Painted as
+    // one batch through the normal paint walk (theme tokens, opacity, clips,
+    // damage scissoring and retained translation all still apply), without
+    // creating a child Element per rect.
+    Element& paint_rects(std::vector<RectPaint> rects) {
+        detail::frame().node(m_id).paint_rects = std::move(rects);
         return *this;
     }
 
@@ -432,7 +522,25 @@ public:
         detail::frame().node(m_id).split_key.assign(key);
         return *this;
     }
-    Element& font_weight(FontWeight w_) { st().font_weight = w_; return *this; }
+    Element& font_weight(FontWeight w_) {
+        Style& s = st();
+        s.font_weight = w_;
+        s.font_weight_num = 0.0f;
+        return *this;
+    }
+    // Precise numeric weight (CSS 1..1000: 425, 500, 550, 600...). Keeps
+    // font_weight rounded for code that reads the enum field.
+    Element& font_weight_num(float w_) {
+        if (!(w_ > 0.0f)) w_ = 400.0f;
+        if (w_ < 1.0f) w_ = 1.0f;
+        else if (w_ > 1000.0f) w_ = 1000.0f;
+        Style& s = st();
+        s.font_weight_num = w_;
+        s.font_weight = font_weight_from(w_);
+        return *this;
+    }
+    // Numeric overload: .font_weight(425) / .font_weight(550.5f).
+    Element& font_weight(float w_) { return font_weight_num(w_); }
     Element& font_family(std::string_view name) { st().font_family = std::string(name); return *this; }
     Element& letter_spacing(float v) { st().letter_spacing = v; return *this; }
     Element& leading(float v) { st().line_height = v; return *this; }
@@ -559,6 +667,14 @@ public:
     // here, only store the size / request a repaint for the next frame.
     Element& on_layout(std::function<void(Rect)> fn) {
         detail::frame().node(m_id).on_layout = std::move(fn);
+        return *this;
+    }
+    // Scroll offset changed in place (smooth wheel glide / thumb drag).
+    // Receives y, x, max_y, max_x. Used by followers like the editor minimap
+    // to move existing nodes without rebuilding the tree every scroll frame.
+    // The handler must not rebuild the frame; it runs without a copy.
+    Element& on_scroll(std::function<void(float, float, float, float)> fn) {
+        detail::frame().node(m_id).on_scroll = std::move(fn);
         return *this;
     }
 
@@ -711,6 +827,81 @@ public:
         st().scroll = options;
         return *this;
     }
+    // Scrollbar customization: width/geometry, radius, transparency, solid
+    // colors, linear gradients and liquid glass, all per-viewport.
+    Element& scrollbar_width(float width, float hover_width = -1.0f) {
+        ScrollOptions& sc = st().scroll;
+        sc.width = width;
+        if (hover_width >= 0.0f) sc.hover_width = hover_width;
+        return *this;
+    }
+    Element& scrollbar_radius(float radius) {
+        st().scroll.radius = radius;
+        return *this;
+    }
+    Element& scrollbar_inset(float inset) {
+        st().scroll.inset = inset;
+        return *this;
+    }
+    Element& scrollbar_min_thumb(float min_thumb) {
+        st().scroll.min_thumb = min_thumb;
+        return *this;
+    }
+    Element& scrollbar_style(const ScrollbarStyle& thumb,
+                             const ScrollbarStyle& track = {}) {
+        st().scroll.thumb = thumb;
+        st().scroll.track = track;
+        return *this;
+    }
+    Element& scrollbar_color(Color color, Color hover = colors::transparent) {
+        ScrollOptions& sc = st().scroll;
+        sc.thumb.color = color;
+        sc.thumb_color = color;
+        if (hover.visible()) sc.thumb.hover_color = hover;
+        return *this;
+    }
+    Element& scrollbar_hover_color(Color color) {
+        st().scroll.thumb.hover_color = color;
+        return *this;
+    }
+    Element& scrollbar_opacity(float opacity, float hover_opacity = -1.0f) {
+        ScrollOptions& sc = st().scroll;
+        sc.thumb.opacity = opacity;
+        sc.track.opacity = opacity;
+        if (hover_opacity >= 0.0f) sc.thumb.hover_opacity = hover_opacity;
+        return *this;
+    }
+    Element& scrollbar_gradient(Color from, Color to, float angle = 0.0f) {
+        ScrollbarStyle& style = st().scroll.thumb;
+        style.gradient = Gradient{from, to, angle, true};
+        return *this;
+    }
+    Element& scrollbar_hover_gradient(Color from, Color to, float angle = 0.0f) {
+        st().scroll.thumb.hover_gradient = Gradient{from, to, angle, true};
+        return *this;
+    }
+    Element& scrollbar_liquid_glass(const LiquidGlass& glass = {}) {
+        ScrollbarStyle& style = st().scroll.thumb;
+        style.liquid_glass = true;
+        style.glass = glass;
+        return *this;
+    }
+    Element& scrollbar_track_color(Color color) {
+        ScrollOptions& sc = st().scroll;
+        sc.track.color = color;
+        sc.track_color = color;
+        return *this;
+    }
+    Element& scrollbar_track_gradient(Color from, Color to, float angle = 0.0f) {
+        st().scroll.track.gradient = Gradient{from, to, angle, true};
+        return *this;
+    }
+    Element& scrollbar_track_liquid_glass(const LiquidGlass& glass = {}) {
+        ScrollbarStyle& style = st().scroll.track;
+        style.liquid_glass = true;
+        style.glass = glass;
+        return *this;
+    }
     Element& scroll_reveal(ScrollbarReveal reveal) {
         st().scroll.reveal = reveal;
         return *this;
@@ -760,6 +951,12 @@ public:
         return *this;
     }
 
+    // Pointer moved over this node (window-space converted to local x/y).
+    // Fires for every motion while the node is in the hover chain.
+    Element& on_hover_move(std::function<void(float, float)> fn) {
+        detail::frame().node(m_id).on_hover_move = std::move(fn);
+        return *this;
+    }
     Element& on_hover_enter(std::function<void()> fn) {
         detail::frame().node(m_id).on_hover_enter = std::move(fn);
         return *this;

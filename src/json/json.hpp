@@ -5,8 +5,11 @@
 
 #include <cerrno>
 #include <cstdlib>
+#include <cmath>
+#include <iomanip>
 #include <map>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -307,6 +310,81 @@ private:
 // Parses one complete document. `error` receives a human-readable reason.
 inline std::optional<Value> parse(std::string_view text, std::string* error = nullptr) {
     return Parser(text).parse(error);
+}
+
+// ── Writer ────────────────────────────────────────────────────────────────
+// The parser above is read-only; LSP/JSON-RPC and settings need to serialize
+// the same Value tree back to a valid JSON document.
+
+inline void append_json_string(std::string& out, std::string_view text) {
+    out.push_back('"');
+    for (const unsigned char c : text) {
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\b': out += "\\b"; break;
+            case '\f': out += "\\f"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    static const char* hex = "0123456789abcdef";
+                    out += "\\u00";
+                    out.push_back(hex[(c >> 4) & 0xF]);
+                    out.push_back(hex[c & 0xF]);
+                } else {
+                    out.push_back(static_cast<char>(c));
+                }
+                break;
+        }
+    }
+    out.push_back('"');
+}
+
+inline void append_json(std::string& out, const Value& value) {
+    switch (value.kind) {
+        case Value::Kind::Null: out += "null"; break;
+        case Value::Kind::Bool: out += value.boolean ? "true" : "false"; break;
+        case Value::Kind::Number: {
+            if (!std::isfinite(value.number)) {
+                out += "0";
+                break;
+            }
+            std::ostringstream number;
+            number << std::setprecision(17) << value.number;
+            out += number.str();
+            break;
+        }
+        case Value::Kind::String: append_json_string(out, value.string); break;
+        case Value::Kind::Array:
+            out.push_back('[');
+            for (size_t i = 0; i < value.array.size(); ++i) {
+                if (i > 0) out.push_back(',');
+                append_json(out, value.array[i]);
+            }
+            out.push_back(']');
+            break;
+        case Value::Kind::Object:
+            out.push_back('{');
+            {
+                size_t i = 0;
+                for (const auto& [key, item] : value.object) {
+                    if (i++ > 0) out.push_back(',');
+                    append_json_string(out, key);
+                    out.push_back(':');
+                    append_json(out, item);
+                }
+            }
+            out.push_back('}');
+            break;
+    }
+}
+
+inline std::string stringify(const Value& value) {
+    std::string out;
+    append_json(out, value);
+    return out;
 }
 
 } // namespace bamboo::json

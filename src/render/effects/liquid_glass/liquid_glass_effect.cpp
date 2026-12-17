@@ -143,7 +143,7 @@ void Renderer::execute_liquid_glass_op(const BlurOp& op, wgpu::CommandEncoder& e
     // ── where it draws: the node plus room for its drop shadow, inside the clip
     const RectF node{op.node[0], op.node[1], op.node[0] + w, op.node[1] + h};
     const RectF clip{op.clip[0], op.clip[1], op.clip[0] + op.clip[2], op.clip[1] + op.clip[3]};
-    const RectF view{0.0f, 0.0f, float(m_scene_w) / scale, float(m_scene_h) / scale};
+    const RectF view{0.0f, 0.0f, float(m_target_w) / scale, float(m_target_h) / scale};
     const float side_room = kShadowSoft * 1.5f * unit_css;
     RectF quad{node.x0 - side_room, node.y0 - 4.0f, node.x1 + side_room, node.y1 + shadow_px};
     quad = intersect(intersect(quad, clip), view);
@@ -152,8 +152,8 @@ void Renderer::execute_liquid_glass_op(const BlurOp& op, wgpu::CommandEncoder& e
     // ── the backdrop it reads: the quad plus the bend and the mirror's reach
     const float bend_px = refract * unit_css * (1.0f + 0.35f * std::max(0.0f, g.dispersion));
     const float pad_logical = std::max(2.0f * reached, bend_px) + 8.0f;
-    const int view_w = int(m_scene_w);
-    const int view_h = int(m_scene_h);
+    const int view_w = int(m_target_w);
+    const int view_h = int(m_target_h);
     const int sx0 = std::clamp(int(std::floor((quad.x0 - pad_logical) * scale)), 0, view_w);
     const int sy0 = std::clamp(int(std::floor((quad.y0 - pad_logical) * scale)), 0, view_h);
     const int sx1 = std::clamp(int(std::ceil((quad.x1 + pad_logical) * scale)), 0, view_w);
@@ -250,9 +250,9 @@ void Renderer::execute_liquid_glass_op(const BlurOp& op, wgpu::CommandEncoder& e
         crop_x, crop_y, scale, 0.0f,
         // a19: quad size (device), mask top / bottom
         (quad.x1 - quad.x0) * scale, (quad.y1 - quad.y0) * scale, op.mask_top, op.mask_bottom,
-        // a20: surface the glass lies on (nearest painted ancestor)
+        // a20: surface the glass lies on (nearest painted ancestor), opacity
         float(op.surface.r) / 255.0f, float(op.surface.g) / 255.0f,
-        float(op.surface.b) / 255.0f, 0.0f,
+        float(op.surface.b) / 255.0f, std::clamp(g.opacity, 0.0f, 1.0f),
     };
     m_queue.WriteBuffer(m_effect_params, glass_slot, glass_values, sizeof(glass_values));
 
@@ -286,7 +286,7 @@ void Renderer::execute_liquid_glass_op(const BlurOp& op, wgpu::CommandEncoder& e
 
     const auto begin = std::chrono::steady_clock::now();
     wgpu::RenderPassColorAttachment color{};
-    color.view = m_scene_view;
+    color.view = m_effect_target ? m_effect_target : m_scene_view;
     color.loadOp = wgpu::LoadOp::Load;
     color.storeOp = wgpu::StoreOp::Store;
     wgpu::RenderPassDescriptor pass_desc{};

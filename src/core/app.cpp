@@ -191,12 +191,61 @@ struct AppState final : Ui {
         auto it = m_scroll_offsets_x.find(std::string(key));
         return it == m_scroll_offsets_x.end() ? 0.0f : it->second;
     }
+    float scroll_max(std::string_view key) override {
+        if (frame.root() == kInvalidNode) return 0.0f;
+        for (NodeId id = 0; id < NodeId(frame.node_count()); ++id) {
+            const Node& node = frame.node(id);
+            if (node.style.scroll.enabled && node.scroll_key == key) {
+                return node.scroll_max;
+            }
+        }
+        return 0.0f;
+    }
+    void scroll_to_bottom(std::string_view key) override {
+        if (key.empty()) return;
+        m_scroll_bottom_requests.emplace_back(key);
+        m_dirty = true;
+    }
     void set_scroll_offset(std::string_view key, float y) override {
         const std::string k(key);
-        m_scroll_offsets[k] = y;
-        m_scroll_targets[k] = y;
+        float applied = y;
+        // Apply to the live viewport immediately (rect shift + on_scroll
+        // followers) so callers like minimap drag/wheel and reveal can move
+        // the content without scheduling a full tree rebuild.
+        if (frame.root() != kInvalidNode && !key.empty()) {
+            for (NodeId id = 0; id < NodeId(frame.node_count()); ++id) {
+                Node& node = frame.node(id);
+                if (!node.style.scroll.enabled || node.scroll_key != key) continue;
+                layout::set_scroll_offset(frame, id, y, node.scroll_offset_x);
+                node.scroll_target = node.scroll_offset;
+                node.scroll_animating = false;
+                applied = node.scroll_offset;
+                if (node.virtualized && node.virtual_row_height > 0.0f &&
+                    !node.scroll_key.empty()) {
+                    const auto built_it = m_virtual_built.find(node.scroll_key);
+                    const float built = built_it == m_virtual_built.end()
+                                            ? 0.0f
+                                            : built_it->second;
+                    const float span = node.virtual_row_height *
+                        (node.virtual_overscan_rows > 0.0f
+                             ? node.virtual_overscan_rows
+                             : 12.0f);
+                    if (std::abs(node.scroll_offset - built) > span) {
+                        m_dirty = true;
+                        m_scroll_window_changed = true;
+                    }
+                }
+                break;
+            }
+        }
+        m_scroll_offsets[k] = applied;
+        m_scroll_targets[k] = applied;
+        const double now = glfwGetTime();
+        if (m_scroll_next_time <= 0.0 || m_scroll_last_time <= 0.0) {
+            m_scroll_last_time = now - m_refresh_interval;
+        }
+        m_scroll_next_time = now;
         m_scroll_active = true;
-        m_scroll_last_time = glfwGetTime();
         m_needs_render = true;
     }
     bool scroll_into_view(std::string_view key, float margin) override {
@@ -220,8 +269,7 @@ struct AppState final : Ui {
             vp.scroll_target = std::clamp(vp.scroll_offset + delta, 0.0f, vp.scroll_max);
             vp.scroll_animating = vp.scroll_target != vp.scroll_offset;
             m_scroll_targets[vp.scroll_key] = vp.scroll_target;
-            m_scroll_active = vp.scroll_animating;
-            m_scroll_last_time = glfwGetTime();
+            if (vp.scroll_animating) m_scroll_active = true;
             m_needs_render = true;
             return true;
         }
@@ -611,7 +659,16 @@ struct AppState final : Ui {
     // Smooth scrolling: a wheel gesture sets a target and the loop eases the
     // viewport toward it without rebuilding or re-laying out the tree.
     bool m_scroll_active = false;
+    // A virtualized viewport needs a rebuild when scrolling moves outside the
+    // window it was built around. Regular scrolling defers pending rebuilds
+    // until the glide settles so animation/streaming dirty flags can never
+    // starve the wheel.
+    bool m_scroll_window_changed = false;
+    std::vector<std::string> m_scroll_bottom_requests;
     double m_scroll_last_time = 0.0;
+    // Absolute clock time of the next smooth-scroll step. 0 = idle (the next
+    // gesture steps immediately and starts a fresh display-rate schedule).
+    double m_scroll_next_time = 0.0;
     // Middle-click autoscroll: press the middle button over any scroll
     // viewport, then move away from the anchor to scroll; the distance sets
     // the speed. Any click, Esc or the wheel cancels it.
@@ -639,6 +696,7 @@ struct AppState final : Ui {
     NodeId m_scrollbar_x_hover_node = kInvalidNode;
     NodeId m_scroll_container_hover_node = kInvalidNode;
     NodeId m_scroll_drag_node = kInvalidNode;
+    std::string m_scroll_drag_key{};
     std::map<std::string, float, std::less<>> m_scroll_offsets;
     std::map<std::string, float, std::less<>> m_scroll_offsets_x;
     // Where a smooth scroll is heading. Persisted with the offsets so a rebuild
@@ -678,6 +736,9 @@ struct AppState final : Ui {
     [[nodiscard]] float scale() const override { return m_scale; }
     [[nodiscard]] float width() const override { return m_logical_w; }
     [[nodiscard]] float height() const override { return m_logical_h; }
+    [[nodiscard]] PointerPosition pointer_position() const override {
+        return {m_mouse_x, m_mouse_y, m_pointer_inside};
+    }
     void request_repaint() override { m_dirty = true; }
 
     [[nodiscard]] unsigned long long x11_window() const override { return m_x11_window; }
@@ -891,6 +952,23 @@ void clear_selection(Frame& frame) {
     selection.focus_node = kInvalidNode;
     selection.anchor = 0;
     selection.focus = 0;
+}
+
+// Drops an active edit/selection and asks for a rebuild when anything changed:
+// the focused node's caret/border live in the frame built while it was focused,
+// so a repaint alone leaves the old input looking selected until the next
+// unrelated rebuild.
+bool blur_editing(AppState& state) {
+    const bool changed = !state.m_focused_edit.empty() ||
+                         state.m_focused_node != kInvalidNode ||
+                         state.frame.selection().active ||
+                         state.frame.selection().anchor_node != kInvalidNode ||
+                         state.frame.selection().focus_node != kInvalidNode;
+    clear_selection(state.frame);
+    state.m_focused_edit.clear();
+    state.m_focused_node = kInvalidNode;
+    if (changed) state.m_dirty = true;
+    return changed;
 }
 
 void select_all(AppState& state, NodeId node_id, const AppState::EditState& edit) {
@@ -1240,17 +1318,28 @@ void store_scroll_offsets(AppState& state, NodeId id) {
 }
 
 void clear_surface_focus(AppState& state) {
+    if (state.m_focused_surface != kInvalidNode ||
+        !state.m_focused_surface_key.empty()) {
+        state.m_dirty = true;
+    }
     state.m_focused_surface = kInvalidNode;
     state.m_focused_surface_key.clear();
 }
 
 void focus_surface_node(AppState& state, NodeId id) {
+    const std::string next_key = state.frame.node(id).key;
+    const bool had_edit = !state.m_focused_edit.empty() ||
+                          state.m_focused_node != kInvalidNode ||
+                          state.frame.selection().active ||
+                          state.frame.selection().anchor_node != kInvalidNode;
+    const bool changed = had_edit || state.m_focused_surface_key != next_key;
     state.m_focused_surface = id;
-    state.m_focused_surface_key = state.frame.node(id).key;
+    state.m_focused_surface_key = next_key;
     // Surface focus replaces edit focus and its selection.
     state.m_focused_edit.clear();
     state.m_focused_node = kInvalidNode;
     clear_selection(state.frame);
+    if (changed) state.m_dirty = true;
     // The surface draws its own caret; start it visible and restart the phase.
     reset_caret_blink(state);
 }
@@ -1311,14 +1400,30 @@ void sync_surface_focus(AppState& state) {
         if (node.focusable && node.key == state.m_focused_surface_key) {
             state.m_focused_surface = id;
             node.focused = true;
-            if (!state.m_pointer_surface_key.empty() &&
-                state.m_pointer_surface_key == state.m_focused_surface_key) {
-                state.m_pointer_surface = id;
-            }
             return;
         }
     }
     state.m_focused_surface_key.clear();
+}
+
+// A pointer handler captured on press must survive rebuilds that shift node
+// ids (dragging a resize handle changes layout while the gesture is live).
+// Re-resolve it independently from keyboard/surface focus via its stable key.
+void sync_pointer_surface(AppState& state) {
+    if (state.m_pointer_surface_key.empty()) return;
+    if (state.m_pointer_surface < state.frame.node_count() &&
+        state.frame.node(state.m_pointer_surface).key ==
+            state.m_pointer_surface_key) {
+        return;
+    }
+    state.m_pointer_surface = kInvalidNode;
+    for (NodeId id = 0; id < state.frame.node_count(); ++id) {
+        if (state.frame.node(id).key == state.m_pointer_surface_key) {
+            state.m_pointer_surface = id;
+            return;
+        }
+    }
+    state.m_pointer_surface_key.clear();
 }
 
 // A focus asked for by the app (Ui::focus_edit), applied after the rebuild so
@@ -1660,6 +1765,7 @@ void advance_motion(AppState& state) {
         bool playing = false;
 
         if (!node.motion_key.empty()) {
+            state.anim().touch(node.motion_key);
             const AnimStep step = state.anim().sample(node.motion_key);
             if (step.clip()) {
                 const float t = step.t();
@@ -1678,6 +1784,7 @@ void advance_motion(AppState& state) {
             }
         }
         if (!node.motion_press_key.empty()) {
+            state.anim().touch(node.motion_press_key);
             const AnimStep step = state.anim().sample(node.motion_press_key);
             if (step.clip()) {
                 const float tgt = state.anim().target(node.motion_press_key);
@@ -1713,6 +1820,9 @@ void advance_motion(AppState& state) {
         node.style.anim_offset_y = offset_y;
         node.style.anim_scale = anim_scale;
         if (opacity >= 0.0f) node.style.opacity = opacity;
+        // Paint-only loops keep the frame loop alive while playing; the clip's
+        // paint_hz gate (if any) controls whether the transform actually
+        // changes this frame.
         if (playing) visible = true;
     }
     if (visible) state.m_needs_render = true;
@@ -1794,6 +1904,16 @@ void update_cursor(AppState& state) {
         else kind = 4;                                // vertical
     } else {
         state.m_window_resize_edges = 0;
+        // Scrollbars are painted chrome on top of the scroll viewport; their
+        // lane wins over the content under it so the cursor follows the
+        // scroll node's own Cursor override (Arrow by default) instead of an
+        // I-beam inherited from a focusable editor surface.
+        NodeId scrollbar_hit = input::scrollbar_at(
+            state.frame, state.m_mouse_x, state.m_mouse_y);
+        if (scrollbar_hit == kInvalidNode) {
+            scrollbar_hit = input::scrollbar_x_at(state.frame, state.m_mouse_x,
+                                                 state.m_mouse_y);
+        }
         if (input::resize_grip_at(state.frame, state.m_mouse_x, state.m_mouse_y) !=
                 kInvalidNode) {
             kind = 3;
@@ -1801,6 +1921,8 @@ void update_cursor(AppState& state) {
                                                         state.m_mouse_y);
                    sp != kInvalidNode) {
             kind = (state.frame.node(sp).split_axis == FlexDirection::Row) ? 3 : 4;
+        } else if (scrollbar_hit != kInvalidNode) {
+            kind = 0; // arrow unless the scroll node forces another shape
         } else if (const NodeId shit = input::hit_test(state.frame, state.m_mouse_x,
                                                       state.m_mouse_y);
                    shit != kInvalidNode && surface_ancestor(state, shit) != kInvalidNode) {
@@ -1835,7 +1957,10 @@ void update_cursor(AppState& state) {
                                              Cursor::ResizeV,    Cursor::Crosshair,
                                              Cursor::ResizeNWSE, Cursor::ResizeNESW,
                                              Cursor::Hidden};
-        const NodeId hit = input::hit_test(state.frame, state.m_mouse_x, state.m_mouse_y);
+        const NodeId hit = scrollbar_hit != kInvalidNode
+                               ? scrollbar_hit
+                               : input::hit_test(state.frame, state.m_mouse_x,
+                                                 state.m_mouse_y);
         const Cursor shape = input::resolve_cursor(state.frame, hit, kShapes[kind]);
         for (int i = 0; i < int(std::size(kShapes)); ++i) {
             if (kShapes[i] == shape) kind = i;
@@ -1891,6 +2016,10 @@ void stop_autoscroll(AppState& state) {
     state.m_autoscroll_node = kInvalidNode;
     state.m_autoscroll_scroll_key.clear();
     state.m_cursor_kind = -1;
+    if (!state.m_scroll_active) {
+        state.m_scroll_last_time = 0.0;
+        state.m_scroll_next_time = 0.0;
+    }
     state.m_needs_render = true;
     if (state.m_window) update_cursor(state);
 }
@@ -2032,6 +2161,16 @@ void update_hover(AppState& state) {
         return std::find(chain.begin(), chain.end(), id) != chain.end();
     };
 
+    const auto dispatch_hover_move = [&state, &chain_of, target]() {
+        if (target == kInvalidNode) return;
+        for (const NodeId id : chain_of(target)) {
+            Node& node = state.frame.node(id);
+            if (node.on_hover_move) {
+                auto handler = node.on_hover_move;
+                handler(state.m_mouse_x - node.rect.x, state.m_mouse_y - node.rect.y);
+            }
+        }
+    };
     if (target == state.m_hover_node) {
         // A rebuild recreates the nodes behind the same ids, so the cached
         // target can be a fresh node with its hover state cleared. Re-apply the
@@ -2044,6 +2183,7 @@ void update_hover(AppState& state) {
                 state.m_needs_render = true;
             }
         }
+        dispatch_hover_move();
         return;
     }
 
@@ -2092,6 +2232,7 @@ void update_hover(AppState& state) {
     state.m_needs_render = true;
     for (auto& cb : leaves) cb();
     for (auto& cb : enters) cb();
+    dispatch_hover_move();
 }
 
 void run_scheduled(AppState& state) {
@@ -2210,6 +2351,23 @@ void finish_drag_drop(AppState& state) {
 void draw_frame(AppState& state) {
     apply_drag_offsets(state);
     if (const wgpu::TextureView view = state.m_gpu.begin_frame()) {
+        static const bool frame_log = std::getenv("BAMBOO_FRAME_LOG") != nullptr;
+        static double frame_log_last = 0.0;
+        const double frame_log_now = glfwGetTime();
+        if (frame_log) {
+            static double cpu_last = 0.0;
+            static auto cpu_begin = std::chrono::steady_clock::now();
+            (void)cpu_begin;
+            struct timespec ts {};
+            clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts);
+            const double cpu_now = double(ts.tv_sec) + double(ts.tv_nsec) * 1e-9;
+            std::fprintf(stderr, "[frame] t=%.3f dt=%.2fms cpu=%.2fms nodes=%u gen=%u\n", frame_log_now,
+                         frame_log_last > 0.0 ? (frame_log_now - frame_log_last) * 1000.0 : 0.0,
+                         cpu_last > 0.0 ? (cpu_now - cpu_last) * 1000.0 : 0.0,
+                         unsigned(state.frame.node_count()), state.frame.generation());
+            cpu_last = cpu_now;
+        }
+        frame_log_last = frame_log_now;
         // Real-time FPS/phase logger (BAMBOO_FPS_LOG=1): every 120 presented
         // frames, print sustained fps and per-frame average phase times from
         // the bench counters. Zero cost when disabled (one branch).
@@ -2255,8 +2413,20 @@ void draw_frame(AppState& state) {
                 }
             }
         }
-        state.m_renderer.render(state.frame, Theme::current(), view, state.m_scale,
+        const bool timing_log = std::getenv("BAMBOO_FRAME_LOG") != nullptr;
+        auto t0 = std::chrono::steady_clock::now();
+        struct timespec c0 {}, c1 {};
+        if (timing_log) clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &c0);
+        state.m_renderer.render(state.frame, Theme::current(), view,
+                                state.m_gpu.current_texture(), state.m_scale,
                                 glfwGetTime());
+        auto t1 = std::chrono::steady_clock::now();
+        if (timing_log) {
+            clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &c1);
+            std::fprintf(stderr, "[render] wall=%.2fms cpu=%.2fms\n",
+                         std::chrono::duration<double, std::milli>(t1 - t0).count(),
+                         (double(c1.tv_sec - c0.tv_sec) + double(c1.tv_nsec - c0.tv_nsec) * 1e-9) * 1000.0);
+        }
         state.m_gpu.end_frame();
     }
 }
@@ -2327,6 +2497,7 @@ void refresh_metrics(AppState& state, bool configure_gpu = true) {
         state.m_scrollbar_x_hover_node = kInvalidNode;
         state.m_scroll_container_hover_node = kInvalidNode;
         state.m_scroll_drag_node = kInvalidNode;
+        state.m_scroll_drag_key.clear();
         state.m_scroll_drag_horizontal = false;
         state.m_drag.reset();
 
@@ -2582,6 +2753,22 @@ int App::run(const WindowOptions& options, const Theme& theme,
         }
 
         if (st->m_scroll_drag_node != kInvalidNode) {
+            // A virtualized scrollbar drag can rebuild the frame mid-gesture:
+            // re-resolve the viewport by its stable scroll key when node ids
+            // shift between generations.
+            if (!st->m_scroll_drag_key.empty() &&
+                (st->m_scroll_drag_node >= st->frame.node_count() ||
+                 st->frame.node(st->m_scroll_drag_node).scroll_key != st->m_scroll_drag_key)) {
+                st->m_scroll_drag_node = kInvalidNode;
+                for (NodeId i = 0; i < st->frame.node_count(); ++i) {
+                    if (st->frame.node(i).scroll_key == st->m_scroll_drag_key) {
+                        st->m_scroll_drag_node = i;
+                        break;
+                    }
+                }
+                if (st->m_scroll_drag_node == kInvalidNode) return;
+            }
+            if (st->m_scroll_drag_node >= st->frame.node_count()) return;
             Node& node = st->frame.node(st->m_scroll_drag_node);
             if (st->m_scroll_drag_horizontal) {
                 const float travel = std::max(
@@ -2616,6 +2803,21 @@ int App::run(const WindowOptions& options, const Theme& theme,
                     st->m_scroll_offsets[node.scroll_key] = next;
                     st->m_scroll_targets[node.scroll_key] = next;
                     st->m_needs_render = true;
+                    // Virtualized viewports only build a window of rows around
+                    // the offset they were built at. A thumb drag moves the
+                    // offset directly (no wheel/smooth step), so rebuild once
+                    // it leaves that window or the viewport turns blank.
+                    if (node.virtualized && node.virtual_row_height > 0.0f &&
+                        !node.scroll_key.empty()) {
+                        const float span = node.virtual_row_height *
+                            (node.virtual_overscan_rows > 0.0f
+                                 ? node.virtual_overscan_rows : 12.0f);
+                        const float& built = st->m_virtual_built[node.scroll_key];
+                        if (std::abs(next - built) > span) {
+                            st->m_dirty = true;
+                            st->m_scroll_window_changed = true;
+                        }
+                    }
                 }
             }
             update_hover(*st);
@@ -2759,6 +2961,11 @@ int App::run(const WindowOptions& options, const Theme& theme,
         }
 
         if (action == GLFW_PRESS) {
+            // A fresh press starts a new gesture. Drop any pointer handler still
+            // bound from a previous gesture whose release never arrived (focus
+            // loss or release outside the window), so moves cannot reach it.
+            st->m_pointer_surface = kInvalidNode;
+            st->m_pointer_surface_key.clear();
             // Frameless window edge resize takes precedence over any UI hit.
             // Recompute at the press point instead of trusting cached edges:
             // a stale nonzero value would swallow every press in the window.
@@ -2852,9 +3059,16 @@ int App::run(const WindowOptions& options, const Theme& theme,
                         Node& handler_node = st->frame.node(cur);
                         if (handler_node.on_pointer_down) {
                             auto handler = handler_node.on_pointer_down;
-                            st->m_pointer_surface = cur;
-                            st->m_pointer_surface_key = handler_node.key;
-                            st->m_press_editable = cur;
+                            // Only the focusable surface itself owns the
+                            // press. An ancestor hook (the app root's
+                            // global pointer-down observer) still runs, but
+                            // must not capture the release and swallow every
+                            // child button click inside the surface.
+                            if (cur == surface) {
+                                st->m_pointer_surface = cur;
+                                st->m_pointer_surface_key = handler_node.key;
+                                st->m_press_editable = cur;
+                            }
                             handler(st->m_mouse_x - handler_node.rect.x,
                                     st->m_mouse_y - handler_node.rect.y);
                             break;
@@ -2869,6 +3083,14 @@ int App::run(const WindowOptions& options, const Theme& theme,
             // The right button belongs to whichever node owns a context menu:
             // it never starts a drag, a selection or a click.
             if (button == GLFW_MOUSE_BUTTON_RIGHT) {
+                const NodeId hit =
+                    input::hit_test(st->frame, st->m_mouse_x, st->m_mouse_y);
+                bool on_editable = false;
+                for (NodeId cur = hit; cur != kInvalidNode;
+                     cur = st->frame.node(cur).parent) {
+                    if (st->frame.node(cur).editable) { on_editable = true; break; }
+                }
+                if (!on_editable) blur_editing(*st);
                 st->m_dirty = true;
                 st->m_needs_render = true;
                 const bool handled =
@@ -2904,11 +3126,10 @@ int App::run(const WindowOptions& options, const Theme& theme,
                 st->m_scroll_drag_node = bar;
                 st->m_scroll_drag_horizontal = true;
                 if (click_trace) std::fprintf(stderr, "[click] -> scrollbar-x drag bar=%u\n", bar);
+                st->m_scroll_drag_key = st->frame.node(bar).scroll_key;
                 st->m_scroll_drag_x = st->m_mouse_x;
                 st->m_scroll_drag_offset_x = st->frame.node(bar).scroll_offset_x;
-                clear_selection(st->frame);
-                st->m_focused_edit.clear();
-                st->m_focused_node = kInvalidNode;
+                blur_editing(*st);
                 st->m_needs_render = true;
                 return;
             } else if (const NodeId bar =
@@ -2917,11 +3138,10 @@ int App::run(const WindowOptions& options, const Theme& theme,
                 st->m_scroll_drag_node = bar;
                 st->m_scroll_drag_horizontal = false;
                 if (click_trace) std::fprintf(stderr, "[click] -> scrollbar drag bar=%u\n", bar);
+                st->m_scroll_drag_key = st->frame.node(bar).scroll_key;
                 st->m_scroll_drag_y = st->m_mouse_y;
                 st->m_scroll_drag_offset = st->frame.node(bar).scroll_offset;
-                clear_selection(st->frame);
-                st->m_focused_edit.clear();
-                st->m_focused_node = kInvalidNode;
+                blur_editing(*st);
                 st->m_needs_render = true;
                 return;
             } else if (const NodeId splitter =
@@ -2937,18 +3157,14 @@ int App::run(const WindowOptions& options, const Theme& theme,
                 // the dots/capsule start morphing on the click itself instead
                 // of waiting for the release to reset them.
                 update_motion_press(*st, st->m_hover_node);
-                clear_selection(st->frame);
-                st->m_focused_edit.clear();
-                st->m_focused_node = kInvalidNode;
+                blur_editing(*st);
                 st->m_needs_render = true;
                 return;
             } else if (const NodeId grip =
                            input::resize_grip_at(st->frame, st->m_mouse_x, st->m_mouse_y);
                        grip != kInvalidNode && st->frame.node(grip).parent != kInvalidNode &&
                        st->frame.node(st->frame.node(grip).parent).resizable) {
-                clear_selection(st->frame);
-                st->m_focused_edit.clear();
-                st->m_focused_node = kInvalidNode;
+                blur_editing(*st);
                 const NodeId target = st->frame.node(grip).parent;
                 const Node& node = st->frame.node(target);
                 st->m_resize_grip_node = grip;
@@ -2960,9 +3176,7 @@ int App::run(const WindowOptions& options, const Theme& theme,
                 st->m_resize_start_h = node.rect.h;
                 return;
             } else if (input::link_at(st->frame, st->m_mouse_x, st->m_mouse_y) != nullptr) {
-                clear_selection(st->frame);
-                st->m_focused_edit.clear();
-                st->m_focused_node = kInvalidNode;
+                blur_editing(*st);
             } else if (const NodeId draggable =
                            input::draggable_at(st->frame, st->m_mouse_x, st->m_mouse_y);
                        draggable != kInvalidNode) {
@@ -2970,9 +3184,7 @@ int App::run(const WindowOptions& options, const Theme& theme,
                 // position that sets the first value.
                 st->m_drag_node = draggable;
                 if (click_trace) std::fprintf(stderr, "[click] -> drag surface id=%u\n", draggable);
-                clear_selection(st->frame);
-                st->m_focused_edit.clear();
-                st->m_focused_node = kInvalidNode;
+                blur_editing(*st);
                 input::dispatch_drag(st->frame, draggable, st->m_mouse_x, st->m_mouse_y);
             } else if (const NodeId item =
                            input::drag_source_at(st->frame, st->m_mouse_x, st->m_mouse_y);
@@ -2983,9 +3195,7 @@ int App::run(const WindowOptions& options, const Theme& theme,
                 st->m_drag.begin(st->frame, item, st->m_mouse_x, st->m_mouse_y);
                 if (click_trace) std::fprintf(stderr, "[click] -> drag item id=%u\n", item);
                 auto started = st->frame.node(item).on_drag_start;
-                clear_selection(st->frame);
-                st->m_focused_edit.clear();
-                st->m_focused_node = kInvalidNode;
+                blur_editing(*st);
                 if (started) started();
             } else if (const NodeId text =
                            input::text_at(st->frame, st->m_mouse_x, st->m_mouse_y);
@@ -3005,19 +3215,18 @@ int App::run(const WindowOptions& options, const Theme& theme,
                     st->m_press_editable = text;
                     focus_editable(*st, text, st->m_mouse_x, st->m_mouse_y);
                 } else {
+                    const bool was_editing = !st->m_focused_edit.empty() ||
+                                             st->m_focused_node != kInvalidNode;
                     st->m_focused_edit.clear();
                     st->m_focused_node = kInvalidNode;
+                    if (was_editing) st->m_dirty = true;
                 }
             } else if (input::hover_at(st->frame, st->m_mouse_x,
                                         st->m_mouse_y) != kInvalidNode) {
                 // Interactive surfaces (buttons) own clicks, not text selection.
-                clear_selection(st->frame);
-                st->m_focused_edit.clear();
-                st->m_focused_node = kInvalidNode;
+                blur_editing(*st);
             } else {
-                clear_selection(st->frame);
-                st->m_focused_edit.clear();
-                st->m_focused_node = kInvalidNode;
+                blur_editing(*st);
             }
             st->m_needs_render = true;
         } else if (action == GLFW_RELEASE) {
@@ -3035,6 +3244,7 @@ int App::run(const WindowOptions& options, const Theme& theme,
                 if (st->m_scroll_drag_node != kInvalidNode) {
                     if (click_trace) std::fprintf(stderr, "[click] release: end scrollbar drag\n");
                     st->m_scroll_drag_node = kInvalidNode;
+                    st->m_scroll_drag_key.clear();
                     st->m_pressed = false;
                     st->m_needs_render = true;
                     return;
@@ -3171,8 +3381,9 @@ int App::run(const WindowOptions& options, const Theme& theme,
             node.scroll_target_x = std::clamp(base + delta, 0.0f, node.scroll_max_x);
             node.scroll_animating_x = node.scroll_target_x != node.scroll_offset_x;
             st->m_scroll_targets_x[node.scroll_key] = node.scroll_target_x;
-            st->m_scroll_active = node.scroll_animating_x || node.scroll_animating;
-            st->m_scroll_last_time = glfwGetTime();
+            if (node.scroll_animating_x || node.scroll_animating) {
+                st->m_scroll_active = true;
+            }
             st->m_needs_render = true;
             return;
         }
@@ -3189,24 +3400,13 @@ int App::run(const WindowOptions& options, const Theme& theme,
                          node.scroll_target);
         }
 
-        // A virtualized list renders a window of rows around the offset it was
-        // built at. Rebuild only when the target would leave that window;
-        // inside it, scrolling shifts rects like any other viewport.
-        if (node.virtualized && node.virtual_row_height > 0.0f &&
-            !node.scroll_key.empty()) {
-            float& built = st->m_virtual_built[node.scroll_key];
-            // Rebuild once the target leaves the window the view built
-            // around the last offset (its overscan is 12 rows, same unit).
-            const float span = node.virtual_row_height *
-                    (node.virtual_overscan_rows > 0.0f ? node.virtual_overscan_rows : 12.0f);
-            if (std::abs(node.scroll_target - built) > span) {
-                st->m_dirty = true;
-                built = node.scroll_target;
-            }
-        }
+        // Virtualized windows are rebuilt from the smooth-scroll loop once
+        // the current offset actually leaves the built row span. Checking the
+        // wheel target here rebuilt on every notch (and before the glide even
+        // reached the edge), turning a flick into a full app rebuild per wheel
+        // event instead of a steady glide.
         st->m_scroll_targets[node.scroll_key] = node.scroll_target;
-        st->m_scroll_active = node.scroll_animating;
-        st->m_scroll_last_time = glfwGetTime();
+        if (node.scroll_animating) st->m_scroll_active = true;
         st->m_needs_render = true;
     });
     // Losing focus ends an autoscroll session: the pointer is no longer over
@@ -3321,12 +3521,10 @@ int App::run(const WindowOptions& options, const Theme& theme,
                     break;
                 }
             }
-            clear_selection(st->frame);
-            st->m_focused_edit.clear();
-            st->m_focused_node = kInvalidNode;
+            blur_editing(*st);
+            st->m_dirty = true;
             st->m_needs_render = true;
             if (escape_handler) {
-                st->m_dirty = true;
                 escape_handler();
             }
             return;
@@ -3843,8 +4041,17 @@ int App::run(const WindowOptions& options, const Theme& theme,
 
         if (state.m_resize) refresh_metrics(state);
 
-        if (state.m_dirty) {
+        // While a scroll glide is running, pending rebuilds wait until it
+        // settles unless a virtualized viewport needs a fresh row window.
+        // Streaming/animation repaint requests can arrive every frame; letting
+        // them preempt scrolling would starve the wheel UI-side.
+        const bool scrolling_now =
+            state.m_scroll_active || state.m_autoscroll_active;
+        const bool rebuild_now =
+            state.m_dirty && !(scrolling_now && !state.m_scroll_window_changed);
+        if (rebuild_now) {
             const bool first_frame = !state.m_window_shown;
+            const auto rebuild_begin = std::chrono::steady_clock::now();
 
             // Node ids are recreated by every build; re-resolve hover after layout.
             state.m_hover_node = kInvalidNode;
@@ -3912,6 +4119,7 @@ int App::run(const WindowOptions& options, const Theme& theme,
             apply_focus_request(state);
             apply_surface_focus_request(state);
             sync_surface_focus(state);
+            sync_pointer_surface(state);
 
             const auto layout_begin = std::chrono::steady_clock::now();
             layout::compute(state.frame, state.frame.root(), state.m_logical_w,
@@ -3920,7 +4128,40 @@ int App::run(const WindowOptions& options, const Theme& theme,
                 layout::compute(state.frame, state.frame.root(), state.m_logical_w,
                                 state.m_logical_h, state.m_scale);
             }
+            if (!state.m_scroll_bottom_requests.empty()) {
+                for (const std::string& key : state.m_scroll_bottom_requests) {
+                    for (NodeId id = 0; id < NodeId(state.frame.node_count()); ++id) {
+                        Node& node = state.frame.node(id);
+                        if (!node.style.scroll.enabled || node.scroll_key != key) continue;
+                        layout::set_scroll_offset(state.frame, id, node.scroll_max,
+                                                  node.scroll_offset_x);
+                        node.scroll_target = node.scroll_offset;
+                        node.scroll_target_x = node.scroll_offset_x;
+                        node.scroll_animating = false;
+                        node.scroll_animating_x = false;
+                        state.m_scroll_offsets[key] = node.scroll_offset;
+                        state.m_scroll_targets[key] = node.scroll_offset;
+                        state.m_scroll_offsets_x[key] = node.scroll_offset_x;
+                        state.m_scroll_targets_x[key] = node.scroll_offset_x;
+                        break;
+                    }
+                }
+                state.m_scroll_bottom_requests.clear();
+            }
             if (first_frame) state.m_startup.layout = elapsed_ms(layout_begin);
+            static const bool rebuild_trace =
+                std::getenv("BAMBOO_REBUILD_TRACE") != nullptr;
+            if (rebuild_trace) {
+                const auto now = std::chrono::steady_clock::now();
+                const auto ms = [](auto a, auto b) {
+                    return std::chrono::duration<double, std::milli>(b - a).count();
+                };
+                std::fprintf(stderr,
+                             "[rebuild] gen=%u nodes=%u build=%.2fms layout=%.2fms scroll=%d\n",
+                             state.m_generation, unsigned(state.frame.node_count()),
+                             ms(rebuild_begin, layout_begin), ms(layout_begin, now),
+                             int(scrolling_now));
+            }
 
             // Resolve what the pointer is over against the tree that was just
             // laid out, then hand that same tree to the inspector.
@@ -3958,12 +4199,17 @@ int App::run(const WindowOptions& options, const Theme& theme,
             }
 
             const auto draw_begin = std::chrono::steady_clock::now();
-            draw_frame(state);
+            // A virtualized window that changed mid-glide rebuilds inside the
+            // frame interval; the smooth-scroll branch below draws on the
+            // display cadence. Presenting this partial rebuild as well put two
+            // frames a couple of milliseconds apart and broke the glide pacing.
+            if (!scrolling_now) draw_frame(state);
             if (first_frame) state.m_startup.draw = elapsed_ms(draw_begin);
             // The first frame built by the new generation is on screen, so the
             // previous module can be unmapped and its staged copy deleted.
             if (state.m_hot) state.m_hot->commit();
             state.m_dirty = false;
+            state.m_scroll_window_changed = false;
             state.m_needs_render = false;
             state.m_reflow = false;
             // Moving the highlight rebuilds the chrome, so it needs another
@@ -4016,22 +4262,55 @@ int App::run(const WindowOptions& options, const Theme& theme,
                     state.m_components.preload_parsed();
                 });
             }
-        } else if (state.m_scroll_active || state.m_autoscroll_active) {
+        } else if (scrolling_now) {
             // Smooth scroll: ease the target, shift the rects that already
             // exist and repaint. A wheel gesture never rebuilds, measures or
             // arranges the tree.
-            const double now = glfwGetTime();
-            double elapsed = now - state.m_scroll_last_time;
-            // One step per display refresh: the eased offset must advance
-            // exactly once per presented frame or Mailbox drops/bunches
-            // steps and the glide (and hover under the pointer) judders.
-            const double frame_interval = state.m_refresh_interval;
-            if (elapsed < frame_interval) {
-                glfwWaitEventsTimeout(frame_interval - elapsed);
-                elapsed = glfwGetTime() - state.m_scroll_last_time;
+            const double frame_interval =
+                std::max(1.0 / 240.0, state.m_refresh_interval);
+            double now = glfwGetTime();
+            if (state.m_scroll_next_time <= 0.0) {
+                // Idle -> scrolling: take the first step now (nominal dt) so
+                // the gesture answers immediately, then lock to display rate.
+                state.m_scroll_last_time = now - frame_interval;
+                state.m_scroll_next_time = now;
             }
-            state.m_scroll_last_time = glfwGetTime();
-            const float dt = float(std::clamp(elapsed, 0.001, 0.05));
+            // One step per display refresh. Keep waiting until the deadline
+            // even when input/timer events wake the wait early, and never let
+            // a callback reset the animation clock: an early 1 ms frame plus
+            // the following late one is exactly the wheel-notch hitch.
+            bool interrupted = false;
+            while (true) {
+                now = glfwGetTime();
+                if (now >= state.m_scroll_next_time) break;
+                glfwWaitEventsTimeout(state.m_scroll_next_time - now);
+                if (glfwWindowShouldClose(window)) {
+                    interrupted = true;
+                    break;
+                }
+                if (state.m_dirty && state.m_scroll_window_changed) {
+                    // A virtualized viewport left the window it was built
+                    // around: rebuild before advancing the glide. Other dirty
+                    // sources stay deferred until the glide settles.
+                    interrupted = true;
+                    break;
+                }
+            }
+            if (interrupted) continue;
+            now = glfwGetTime();
+            const double due = now - state.m_scroll_last_time;
+            // Nominal display interval keeps every eased step visually even
+            // despite sleep/draw jitter. Only a genuinely dropped frame
+            // (more than one interval late) catches up with real elapsed time.
+            float dt = float(frame_interval);
+            if (due > frame_interval * 1.6 || due < frame_interval * 0.5) {
+                dt = float(std::clamp(due, 0.001, 0.05));
+            }
+            state.m_scroll_last_time = now;
+            state.m_scroll_next_time += frame_interval;
+            if (state.m_scroll_next_time <= now) {
+                state.m_scroll_next_time = now + frame_interval;
+            }
             apply_autoscroll(state, dt);
             const bool still = layout::step_scroll(state.frame, dt);
             // Content glides under the pointer: keep hover and the scrollbar
@@ -4067,6 +4346,7 @@ int App::run(const WindowOptions& options, const Theme& theme,
                     n.virtual_row_height *
                     (n.virtual_overscan_rows > 0.0f ? n.virtual_overscan_rows : 12.0f)) {
                     state.m_dirty = true;
+                    state.m_scroll_window_changed = true;
                     break;
                 }
             }
@@ -4097,6 +4377,10 @@ int App::run(const WindowOptions& options, const Theme& theme,
             state.m_needs_render = false;
             state.m_reflow = false;
             state.m_scroll_active = still;
+            if (!still && !state.m_autoscroll_active) {
+                state.m_scroll_last_time = 0.0;
+                state.m_scroll_next_time = 0.0;
+            }
         } else if (state.m_reflow) {
             // Live splitter/resize gesture: reuse the existing component tree.
             layout::compute(state.frame, state.frame.root(), state.m_logical_w,
@@ -4157,7 +4441,15 @@ int App::run(const WindowOptions& options, const Theme& theme,
             // instead of the 150 ms idle cadence so it cannot lag behind.
             if (state.m_dragging || state.m_window_resizing)
                 timeout = std::min(timeout, 0.008);
-            glfwWaitEventsTimeout(timeout);
+            // Animation/scheduled-frame deadlines are often a single display
+            // interval away. glfwWaitEventsTimeout rounds the OS poll timeout
+            // and overshoots by ~0.4 ms on X11, which turns a requested 60 Hz
+            // cadence into ~58.5 fps. Wake slightly early: if nothing happened
+            // the next loop iteration consumes the tiny remainder; if input
+            // arrived it is processed immediately.
+            const double wait_timeout =
+                timeout > 0.0015 ? timeout - 0.0010 : 0.0;
+            glfwWaitEventsTimeout(wait_timeout);
         }
     }
 

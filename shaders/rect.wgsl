@@ -29,6 +29,7 @@ struct Instance {
                               // polygon sides / underline pattern
     grad_from: vec4<f32>,     // premultiplied gradient start
     grad_to: vec4<f32>,       // premultiplied gradient end
+    grad_axis: vec4<f32>,     // xy fill axis, zw border-gradient axis
 };
 
 @group(0) @binding(1) var<storage, read> instances: array<Instance>;
@@ -52,6 +53,7 @@ struct VSOut {
     @location(10) @interpolate(flat) simple: u32,
     @location(11) @interpolate(flat) grad_from: vec4<f32>,
     @location(12) @interpolate(flat) grad_to: vec4<f32>,
+    @location(13) @interpolate(flat) grad_axis: vec4<f32>,
 };
 
 const QUAD: array<vec2<f32>, 6> = array<vec2<f32>, 6>(
@@ -115,6 +117,7 @@ fn vs_main(@builtin(vertex_index) vid: u32,
             culled.shapev = inst.shape;
             culled.grad_from = inst.grad_from;
             culled.grad_to = inst.grad_to;
+            culled.grad_axis = inst.grad_axis;
             culled.simple = 0u;
             return culled;
         }
@@ -141,6 +144,7 @@ fn vs_main(@builtin(vertex_index) vid: u32,
     out.shapev = inst.shape;
     out.grad_from = inst.grad_from;
     out.grad_to = inst.grad_to;
+    out.grad_axis = inst.grad_axis;
     out.simple = select(0u, 1u, simple);
     return out;
 }
@@ -272,6 +276,40 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     let half = size * 0.5;
     let p = in.world - vec2<f32>(in.rect.x, in.rect.y) - half;
 
+    // Interior fast path for rounded rectangles: away from the corners and
+    // the border ring the SDF is strictly negative (coverage 1, ring 0).
+    // Large panels spend almost every fragment here, so skipping the SDF,
+    // the two smoothsteps and the border math matters on integrated GPUs.
+    if (in.shapev.x <= 0.5 && in.shapev.y <= 0.5) {
+        let max_radius = max(max(in.radius.x, in.radius.y),
+                             max(in.radius.z, in.radius.w));
+        let border = max(in.params.x, 0.0);
+        let inset = max_radius + border + aa * 2.0 + 0.5;
+        var interior = abs(p.x) <= half.x - inset && abs(p.y) <= half.y - inset;
+        // Rounded-full squares are exact circles. Their large radii defeat
+        // the box inset above, so test the circle directly with a squared
+        // distance (no sqrt/SDF) for the whole opaque disc interior.
+        let min_radius = min(min(in.radius.x, in.radius.y),
+                             min(in.radius.z, in.radius.w));
+        let min_half = min(half.x, half.y);
+        if (!interior && abs(half.x - half.y) <= 0.01 &&
+            min_radius >= min_half - 0.01) {
+            let rr = min_half - (border + aa * 2.0 + 0.5);
+            interior = rr > 0.0 && dot(p, p) <= rr * rr;
+        }
+        if (interior) {
+            var fill_color = in.color;
+            if (in.params.z > 0.0) {
+                let axis = in.grad_axis.xy;
+                let local = (in.world - vec2<f32>(in.rect.x, in.rect.y)) /
+                            max(size, vec2<f32>(0.0001, 0.0001));
+                let t = clamp(dot(local - vec2<f32>(0.5), axis) + 0.5, 0.0, 1.0);
+                fill_color = mix(in.grad_from, in.grad_to, t);
+            }
+            return fill_color;
+        }
+    }
+
     let d = shape_distance(in.shapev.x, in.shapev, in.radius, p, half);
 
     // Kind 4 is a pure shadow instance: coverage only, no fill and no ring.
@@ -308,16 +346,40 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     // rather than the clipped quad.
     var fill_color = in.color;
     if (in.params.z > 0.0) {
-        let axis = vec2<f32>(cos(in.params.y), sin(in.params.y));
+        let axis = in.grad_axis.xy;
         let local = (in.world - vec2<f32>(in.rect.x, in.rect.y)) /
                     max(size, vec2<f32>(0.0001, 0.0001));
         let t = clamp(dot(local - vec2<f32>(0.5), axis) + 0.5, 0.0, 1.0);
         fill_color = mix(in.grad_from, in.grad_to, t);
     }
 
+    // Progressive border paint: when packed (shape.w > 0.5, rect kind only),
+    // the four flat color slots carry stops at 0, p1, p2, 1 and interpolate
+    // premultiplied RGBA along the same box-projected axis as the background
+    // gradient. Alpha ramps naturally because the colors are premultiplied.
+    var border_color = in.border_color;
+    if (in.shapev.x < 0.5 && in.shapev.w > 0.5) {
+        let p2 = clamp(in.shapev.w - 1.0, 0.0, 1.0);
+        let p1 = clamp(in.params.w, 0.0, 1.0);
+        let axis = in.grad_axis.zw;
+        let local = (in.world - vec2<f32>(in.rect.x, in.rect.y)) /
+                    max(size, vec2<f32>(0.0001, 0.0001));
+        let t = clamp(dot(local - vec2<f32>(0.5), axis) + 0.5, 0.0, 1.0);
+        if (t <= p1) {
+            let k = select(0.0, t / max(p1, 0.00001), p1 > 0.00001);
+            border_color = mix(in.shadow, in.shadow2, k);
+        } else if (t <= p2) {
+            border_color = mix(in.shadow2, in.shadow_color,
+                               (t - p1) / max(p2 - p1, 0.00001));
+        } else {
+            border_color = mix(in.shadow_color, in.border_color,
+                               (t - p2) / max(1.0 - p2, 0.00001));
+        }
+    }
+
     let fill = max(inner, 0.0);
-    var rgb = fill_color.rgb * fill + in.border_color.rgb * ring;
-    var a = fill_color.a * fill + in.border_color.a * ring;
+    var rgb = fill_color.rgb * fill + border_color.rgb * ring;
+    var a = fill_color.a * fill + border_color.a * ring;
 
     a = clamp(a, 0.0, 1.0);
     rgb = clamp(rgb, vec3<f32>(0.0), vec3<f32>(a));

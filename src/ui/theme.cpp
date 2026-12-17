@@ -19,7 +19,36 @@ Theme Theme::dark() {
     t.primary_fg = oklch(0.16f, 0.02f, 152.0f);
     t.danger = oklch(0.65f, 0.20f, 25.0f);
     t.success = oklch(0.72f, 0.16f, 150.0f);
+    t.editor_bg = t.surface;
+    t.indent_guide = Color{t.border.r, t.border.g, t.border.b, 110};
+    t.syntax_keyword = t.primary;
+    t.syntax_string = t.success;
+    t.syntax_comment = t.fg_muted;
+    t.syntax_function = t.primary;
+    t.syntax_variable = t.fg;
+    t.syntax_type = t.primary;
+    t.syntax_number = t.danger;
+    t.syntax_operator = t.fg;
+    t.syntax_punctuation = t.fg_muted;
+    t.syntax_property = t.fg;
+    t.syntax_class = t.primary;
+    t.syntax_constant = t.danger;
+    t.syntax_parameter = t.fg;
+    t.syntax_tag = t.primary;
+    t.syntax_attribute = t.primary;
+    t.terminal_ansi = {rgb(0x1B1B1F), rgb(0xE06C75), rgb(0x98C379), rgb(0xE5C07B),
+                       rgb(0x61AFEF), rgb(0xC678DD), rgb(0x56B6C2), rgb(0xD7DAE0),
+                       rgb(0x5C6370), rgb(0xE06C75), rgb(0x98C379), rgb(0xE5C07B),
+                       rgb(0x61AFEF), rgb(0xC678DD), rgb(0x56B6C2), rgb(0xFFFFFF)};
     t.shadow_color = rgba(0x000000, 110);
+    t.scrollbar_thumb = with_alpha(t.fg_muted, 0.65f);
+    t.scrollbar_thumb_hover = with_alpha(t.fg_muted, 0.95f);
+    t.scrollbar_track = colors::transparent;
+    t.minimap_background = with_alpha(t.surface, 0.72f);
+    t.minimap_viewport = with_alpha(t.fg_muted, 0.28f);
+    t.minimap_viewport_hover = with_alpha(t.fg_muted, 0.40f);
+    t.minimap_viewport_active = with_alpha(t.fg_muted, 0.52f);
+    t.minimap_viewport_border = with_alpha(t.fg_muted, 0.45f);
     return t;
 }
 
@@ -35,8 +64,37 @@ Theme Theme::light() {
     t.primary_fg = oklch(0.99f, 0.002f, 152.0f);
     t.danger = oklch(0.58f, 0.20f, 25.0f);
     t.success = oklch(0.60f, 0.15f, 150.0f);
+    t.editor_bg = t.surface;
+    t.indent_guide = Color{t.border.r, t.border.g, t.border.b, 110};
+    t.syntax_keyword = t.primary;
+    t.syntax_string = t.success;
+    t.syntax_comment = t.fg_muted;
+    t.syntax_function = t.primary;
+    t.syntax_variable = t.fg;
+    t.syntax_type = t.primary;
+    t.syntax_number = t.danger;
+    t.syntax_operator = t.fg;
+    t.syntax_punctuation = t.fg_muted;
+    t.syntax_property = t.fg;
+    t.syntax_class = t.primary;
+    t.syntax_constant = t.danger;
+    t.syntax_parameter = t.fg;
+    t.syntax_tag = t.primary;
+    t.syntax_attribute = t.primary;
+    t.terminal_ansi = {rgb(0x1B1B1F), rgb(0xE06C75), rgb(0x98C379), rgb(0xE5C07B),
+                       rgb(0x61AFEF), rgb(0xC678DD), rgb(0x56B6C2), rgb(0xD7DAE0),
+                       rgb(0x5C6370), rgb(0xE06C75), rgb(0x98C379), rgb(0xE5C07B),
+                       rgb(0x61AFEF), rgb(0xC678DD), rgb(0x56B6C2), rgb(0xFFFFFF)};
     // Much lighter: premultiplied black at 110 reads dirty over white.
     t.shadow_color = rgba(0x000000, 45);
+    t.scrollbar_thumb = with_alpha(t.fg_muted, 0.65f);
+    t.scrollbar_thumb_hover = with_alpha(t.fg_muted, 0.95f);
+    t.scrollbar_track = colors::transparent;
+    t.minimap_background = with_alpha(t.surface, 0.72f);
+    t.minimap_viewport = with_alpha(t.fg_muted, 0.28f);
+    t.minimap_viewport_hover = with_alpha(t.fg_muted, 0.40f);
+    t.minimap_viewport_active = with_alpha(t.fg_muted, 0.52f);
+    t.minimap_viewport_border = with_alpha(t.fg_muted, 0.45f);
     return t;
 }
 

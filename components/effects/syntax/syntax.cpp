@@ -49,6 +49,7 @@ EffectProps from_props(const Props& props) {
     out.cursor_light = props.boolean("cursor_light", out.cursor_light);
     out.mirror = static_cast<float>(props.number("mirror", out.mirror));
     out.shadow = static_cast<float>(props.number("shadow", out.shadow));
+    out.opacity = static_cast<float>(props.number("opacity", out.opacity));
     out.intensity = static_cast<float>(props.number("intensity", out.intensity));
     out.grain_scale = static_cast<float>(props.number("grain_scale", out.grain_scale));
     out.dither = static_cast<float>(props.number("dither", out.dither));
@@ -97,6 +98,7 @@ void apply(Element& element, const EffectProps& props) {
         effect.glass.cursor_light = props.cursor_light;
         effect.glass.mirror = props.mirror;
         effect.glass.shadow = props.shadow;
+        effect.glass.opacity = props.opacity;
     } else if (props.kind == "vibrancy" || props.kind == "material") {
         effect.kind = EffectKind::Vibrancy;
         effect.blur = props.blur;

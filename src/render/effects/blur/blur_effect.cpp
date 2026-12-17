@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 
 namespace bamboo::render {
 
@@ -255,7 +256,7 @@ void Renderer::init_blur_pipelines(const wgpu::Device& device,
     pyr_entries[3].binding = 3;
     pyr_entries[3].visibility = wgpu::ShaderStage::Fragment;
     pyr_entries[3].buffer.type = wgpu::BufferBindingType::Uniform;
-    pyr_entries[3].buffer.minBindingSize = 24;
+    pyr_entries[3].buffer.minBindingSize = 32;
     wgpu::BindGroupLayoutDescriptor pyr_layout_desc{};
     pyr_layout_desc.entryCount = 4;
     pyr_layout_desc.entries = pyr_entries;
@@ -355,11 +356,12 @@ void Renderer::ensure_pyr_levels(BlurTarget& target, uint32_t sw, uint32_t sh) {
 void Renderer::pyr_pass(wgpu::CommandEncoder& encoder, const wgpu::RenderPipeline& pipe,
                         const wgpu::TextureView& src_v, const wgpu::TextureView& fine_v,
                         const wgpu::TextureView& dst_v, float weight, float off_u, float off_v,
-                        float scale_u, float scale_v) {
+                        float scale_u, float scale_v, float texel_u, float texel_v) {
         bench::counters().blur_passes += 1;
         const uint32_t slot = effect_param_slot();
-        // WGSL uniform layout pads after the scalar: w, _, off(2), scale(2).
-        const float values[6] = {weight, 0.0f, off_u, off_v, scale_u, scale_v};
+        // WGSL uniform layout: w, pad, off(2), scale(2), texel(2).
+        const float values[8] = {weight, 0.0f, off_u, off_v, scale_u, scale_v, texel_u,
+                                 texel_v};
         m_queue.WriteBuffer(m_effect_params, slot, values, sizeof(values));
         wgpu::BindGroupEntry entries[4]{};
         entries[0].binding = 0;
@@ -371,7 +373,7 @@ void Renderer::pyr_pass(wgpu::CommandEncoder& encoder, const wgpu::RenderPipelin
         entries[3].binding = 3;
         entries[3].buffer = m_effect_params;
         entries[3].offset = slot;
-        entries[3].size = 24;
+        entries[3].size = 32;
         wgpu::BindGroupDescriptor bg_desc{};
         bg_desc.layout = m_pyr_layout;
         bg_desc.entryCount = 4;
@@ -379,9 +381,9 @@ void Renderer::pyr_pass(wgpu::CommandEncoder& encoder, const wgpu::RenderPipelin
         const wgpu::BindGroup bg = m_device.CreateBindGroup(&bg_desc);
         wgpu::RenderPassColorAttachment color{};
         color.view = dst_v;
-        color.loadOp = wgpu::LoadOp::Clear;
+        color.loadOp = m_allow_undefined_load ? wgpu::LoadOp::Undefined
+                                              : wgpu::LoadOp::Load;
         color.storeOp = wgpu::StoreOp::Store;
-        color.clearValue = {0.0f, 0.0f, 0.0f, 0.0f};
         wgpu::RenderPassDescriptor desc{};
         desc.colorAttachmentCount = 1;
         desc.colorAttachments = &color;
@@ -396,8 +398,8 @@ void Renderer::execute_blur_op(const BlurOp& op, wgpu::CommandEncoder& encoder,
                                  const wgpu::BindGroup& globals_bg, float scale) {
     const float sigma = op.sigma * scale;
     if (sigma < 0.05f) return;
-    const int view_w = int(m_scene_w);
-    const int view_h = int(m_scene_h);
+    const int view_w = int(m_target_w);
+    const int view_h = int(m_target_h);
     int x0 = int(std::floor(op.rect[0] * scale));
     int y0 = int(std::floor(op.rect[1] * scale));
     int x1 = int(std::ceil((op.rect[0] + op.rect[2]) * scale));
@@ -457,13 +459,53 @@ void Renderer::execute_blur_op(const BlurOp& op, wgpu::CommandEncoder& encoder,
     BlurTarget& scratch = acquire_blur_target(sw, sh, uint32_t(down));
     const auto blur_begin = std::chrono::steady_clock::now();
 
-    // Cache key: the frame fingerprint plus this barrier's parameters and
+    // Cache key: when the snapshot is current, fingerprint only the nodes
+    // painted before this barrier whose visual bounds intersect the captured
+    // backdrop region. A grain/beam/GIF animation elsewhere in the window no
+    // longer invalidates every blur in the frame. Fall back to the whole-frame
+    // key when partial tracking is disabled.
+    uint64_t backdrop_key = m_frame_key;
+    if (m_snapshot_active && op.node_id < m_current_entry_by_node.size()) {
+        const PrevEntry* owner = m_current_entry_by_node[op.node_id];
+        if (owner) {
+            const float pad_l = sigma / std::max(scale, 1e-6f) + 2.0f;
+            const Rect capture{op.rect[0] - pad_l, op.rect[1] - pad_l,
+                               op.rect[2] + pad_l * 2.0f, op.rect[3] + pad_l * 2.0f};
+            auto intersects = [](const Rect& a, const Rect& b) {
+                return a.w > 0.0f && a.h > 0.0f && b.w > 0.0f && b.h > 0.0f &&
+                       a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h &&
+                       a.y + a.h > b.y;
+            };
+            uint64_t k = 0x243f6a8885a308d3ull;
+            auto kmix = [&k](uint64_t v) {
+                k ^= v + 0x9e3779b97f4a7c15ull + (k << 6) + (k >> 2);
+            };
+            auto kf = [&kmix](float f) {
+                uint32_t u;
+                std::memcpy(&u, &f, sizeof(u));
+                kmix(u);
+            };
+            for (const PrevEntry* e : m_current_entries_dfs) {
+                if (e->dfs_index >= owner->dfs_index) break;
+                if (!intersects(e->sub_rect, capture)) continue;
+                kmix(e->dfs_index);
+                kmix(e->hash);
+                kf(e->sub_rect.x);
+                kf(e->sub_rect.y);
+                kf(e->sub_rect.w);
+                kf(e->sub_rect.h);
+            }
+            backdrop_key = k;
+        }
+    }
+
+    // Cache key: the backdrop fingerprint plus this barrier's parameters and
     // the key of the barrier before it (each layer blurs the composite of
     // the previous ones).
     const uint32_t op_index = m_blur_op_index++;
     if (op_index >= m_blur_cache.size()) m_blur_cache.resize(op_index + 1);
     BlurCacheSlot& cache = m_blur_cache[op_index];
-    uint64_t key = m_frame_key;
+    uint64_t key = backdrop_key;
     {
         auto fold = [&key](const void* data, size_t bytes) {
             const uint8_t* p = static_cast<const uint8_t*>(data);
@@ -493,8 +535,9 @@ void Renderer::execute_blur_op(const BlurOp& op, wgpu::CommandEncoder& encoder,
     if (!cache_hit && (!cache.texture || cache.w != blur_w || cache.h != blur_h)) {
         wgpu::TextureDescriptor cache_desc{};
         cache_desc.label = "bamboo blur cache";
-        cache_desc.usage =
-            wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::CopyDst;
+        cache_desc.usage = wgpu::TextureUsage::TextureBinding |
+                           wgpu::TextureUsage::CopyDst |
+                           wgpu::TextureUsage::RenderAttachment;
         cache_desc.dimension = wgpu::TextureDimension::e2D;
         cache_desc.size = {blur_w, blur_h, 1};
         cache_desc.format = m_format;
@@ -511,7 +554,7 @@ void Renderer::execute_blur_op(const BlurOp& op, wgpu::CommandEncoder& encoder,
     // box/separable paths still need the region copy.
     auto copy_region = [&]() {
         wgpu::TexelCopyTextureInfo copy_src{};
-        copy_src.texture = m_scene;
+        copy_src.texture = m_capture_source;
         copy_src.origin = {uint32_t(sx0), uint32_t(sy0), 0};
         wgpu::TexelCopyTextureInfo copy_dst{};
         copy_dst.texture = scratch.a;
@@ -575,24 +618,47 @@ void Renderer::execute_blur_op(const BlurOp& op, wgpu::CommandEncoder& encoder,
         // Dual-filter pyramid: Jimenez 13-tap downs to the level matching
         // sigma, then 9-tap tent ups; the coarsest up crossfades with the
         // finer down level by the fractional part so radii never step.
-        copy_region();
+        //
+        // The first down samples the capture source directly through its
+        // region UVs, skipping the full-resolution copy into scratch.a. The
+        // final up writes straight into the persistent cache texture.
         ensure_pyr_levels(scratch, sw, sh);
+        const bool direct_first = bool(m_capture_view);
+        if (!direct_first) copy_region();
         for (int m = 0; m <= pyr_n; ++m) {
-            const wgpu::TextureView& src_v =
-                m == 0 ? scratch.a_view : scratch.pyr_down[m - 1].view;
-            // fs_down never reads the fine binding; bind a scratch view that
-            // is never the destination (binding dst as sampled is a feedback loop).
-            pyr_pass(encoder, m_pyr_down_pipeline, src_v, scratch.b_view,
-                     scratch.pyr_down[m].view, 1.0f);
+            if (m == 0) {
+                if (direct_first) {
+                    const float inv_cw = m_capture_w > 0 ? 1.0f / float(m_capture_w) : 0.0f;
+                    const float inv_ch = m_capture_h > 0 ? 1.0f / float(m_capture_h) : 0.0f;
+                    pyr_pass(encoder, m_pyr_down_pipeline, m_capture_view, scratch.b_view,
+                             scratch.pyr_down[0].view, 1.0f,
+                             float(sx0) * inv_cw, float(sy0) * inv_ch,
+                             float(sw) * inv_cw, float(sh) * inv_ch,
+                             1.0f / float(sw), 1.0f / float(sh));
+                } else {
+                    pyr_pass(encoder, m_pyr_down_pipeline, scratch.a_view, scratch.b_view,
+                             scratch.pyr_down[0].view, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f,
+                             1.0f / float(sw), 1.0f / float(sh));
+                }
+            } else {
+                const auto& src_level = scratch.pyr_down[m - 1];
+                pyr_pass(encoder, m_pyr_down_pipeline, src_level.view, scratch.b_view,
+                         scratch.pyr_down[m].view, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f,
+                         src_level.w > 0 ? 1.0f / float(src_level.w) : 1.0f,
+                         src_level.h > 0 ? 1.0f / float(src_level.h) : 1.0f);
+            }
         }
         for (int m = pyr_n - 1; m >= 0; --m) {
             const bool coarsest = (m + 1 == pyr_n);
-            const wgpu::TextureView& src_v =
-                coarsest ? scratch.pyr_down[pyr_n].view : scratch.pyr_up[m + 1].view;
-            pyr_pass(encoder, m_pyr_up_pipeline, src_v, scratch.pyr_down[m].view,
-                     scratch.pyr_up[m].view, coarsest ? pyr_frac : 1.0f);
+            const auto& src_level = coarsest ? scratch.pyr_down[pyr_n] : scratch.pyr_up[m + 1];
+            const wgpu::TextureView& dst_v =
+                (m == 0) ? cache.view : scratch.pyr_up[m].view;
+            pyr_pass(encoder, m_pyr_up_pipeline, src_level.view, scratch.pyr_down[m].view,
+                     dst_v, coarsest ? pyr_frac : 1.0f, 0.0f, 0.0f, 1.0f, 1.0f,
+                     src_level.w > 0 ? 1.0f / float(src_level.w) : 1.0f,
+                     src_level.h > 0 ? 1.0f / float(src_level.h) : 1.0f);
         }
-        pyr_result = &scratch.pyr_up[0].view;
+        pyr_result = &cache.view;
     } else {
         copy_region();
     struct BlurPass {
@@ -648,14 +714,18 @@ void Renderer::execute_blur_op(const BlurOp& op, wgpu::CommandEncoder& encoder,
     }
     } // box_gpu
 
-    // Keep the filtered backdrop for the next frame.
+    // Keep the filtered backdrop for the next frame. The pyramid path wrote
+    // its final up pass directly into cache.texture, so only the legacy
+    // separable/box paths need the texture copy.
     cache.key = key;
-    wgpu::TexelCopyTextureInfo cache_src{};
-    cache_src.texture = use_pyr ? scratch.pyr_up[0].tex : scratch.c;
-    wgpu::TexelCopyTextureInfo cache_dst{};
-    cache_dst.texture = cache.texture;
-    wgpu::Extent3D cache_extent{blur_w, blur_h, 1};
-    encoder.CopyTextureToTexture(&cache_src, &cache_dst, &cache_extent);
+    if (!use_pyr) {
+        wgpu::TexelCopyTextureInfo cache_src{};
+        cache_src.texture = box_gpu ? scratch.e : scratch.c;
+        wgpu::TexelCopyTextureInfo cache_dst{};
+        cache_dst.texture = cache.texture;
+        wgpu::Extent3D cache_extent{blur_w, blur_h, 1};
+        encoder.CopyTextureToTexture(&cache_src, &cache_dst, &cache_extent);
+    }
     } // !cache_hit
 
     const uint32_t slot = effect_param_slot();
@@ -718,7 +788,7 @@ void Renderer::execute_blur_op(const BlurOp& op, wgpu::CommandEncoder& encoder,
             .count();
 
     wgpu::RenderPassColorAttachment color{};
-    color.view = m_scene_view;
+    color.view = m_effect_target ? m_effect_target : m_scene_view;
     color.loadOp = wgpu::LoadOp::Load;
     color.storeOp = wgpu::StoreOp::Store;
     wgpu::RenderPassDescriptor desc{};

@@ -16,6 +16,7 @@ public:
     bool resize(int width, int height);
 
     wgpu::TextureView beginFrame();
+    [[nodiscard]] wgpu::Texture currentTexture() const { return texture_; }
     const wgpu::Instance& instance() const { return instance_; }
     std::vector<std::uint8_t> readback();
 
