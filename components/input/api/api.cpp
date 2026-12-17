@@ -1,6 +1,7 @@
 #include <bamboo/components/input/InputApi.hpp>
 
 #include <bamboo/components/input/InputSyntax.hpp>
+#include <bamboo/components/scroll/ScrollApi.hpp>
 
 #include <string>
 
@@ -10,15 +11,34 @@ namespace bamboo::field {
 
 Element build(const InputProps& props) {
     const InputProps values = logic::resolve(props);
-
-    // One text node owns the whole field: its rect is the I-beam hit area and
-    // its text is what the core edits. Background/border are painted on it too.
     const bool placeholder = values.value.empty();
-    Element root = text(placeholder ? values.placeholder : values.value);
-    syntax::apply(root, values);
-    root.editable();
-    if (placeholder) root.text_placeholder(true);
-    root.key(values.name.empty() ? "input_" + std::to_string(root.id()) : values.name);
+
+    // Surface root + scroll viewport + editable text. The viewport is the real
+    // scroll component, so horizontal overflow follows the caret and vertical
+    // overflow gets the same scrollbars and styling as every other viewport.
+    Element root = div();
+    Element editor = text(placeholder ? values.placeholder : values.value);
+    syntax::apply(root, editor, values);
+    editor.editable();
+    if (placeholder) editor.text_placeholder(true);
+    const std::string key = values.name.empty()
+                                ? "input_" + std::to_string(root.id())
+                                : values.name;
+    editor.key(key);
+
+    bamboo::scroll::ScrollProps scroll = values.scroll;
+    if (scroll.key.empty()) scroll.key = key + "::scroll";
+    scroll.viewport_width = 0.0f;
+    scroll.viewport_height = 0.0f;
+    scroll.padding = 0.0f;
+    scroll.gap = 0.0f;
+    Element viewport = bamboo::scroll::build(scroll);
+    viewport.grow(1.0f).full_width().items_start().clip();
+    // Keep the scrollport pinned to the field height so overflowing content
+    // scrolls instead of stretching the field.
+    if (values.height > 0.0f) viewport.h(pct(100.0f));
+    viewport.child(editor);
+    root.child(viewport);
 
     return root;
 }

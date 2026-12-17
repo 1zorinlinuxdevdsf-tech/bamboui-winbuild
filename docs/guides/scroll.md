@@ -21,6 +21,7 @@ Todo el comportamiento vive en `ScrollOptions`
 | --- | --- | --- |
 | `enabled` | false en el struct; true vía componentes | Activa el viewport |
 | `mode` | Auto | Auto (solo si desborda), Always, Hover o Hidden (rueda sin barra) |
+| `mode_x` | Inherit | Override del modo de la barra horizontal (`Inherit` usa el mismo `mode` que la vertical). En registro se pasa como `scrollbar_x` |
 | `side` | Right | Lado de la barra vertical (Left/Right) |
 | `axis` | Vertical | Vertical, Horizontal o Both |
 | `width` / `hover_width` | 4 / 8 | Barra cápsula fina que engorda al hover |
@@ -59,6 +60,12 @@ comparten el parser `scroll::from_props()`.
 `scroll_axis: "horizontal"` añade la barra inferior en contenedores de
 columna, donde el eje cruzado es el ancho; `"both"` sirve las dos barras.
 El prop `scroll_horizontal: true` es el atajo booleano para lo primero.
+
+`scrollbar_x` (o `ScrollProps::mode_x`) permite un modo distinto para la
+barra horizontal. El componente `input` lo usa para su comportamiento por
+defecto: scroll horizontal automático siguiendo el caret con
+`scrollbar_x: "hidden"`, y barra vertical real (`"auto"`) cuando el
+contenido supera el alto del campo.
 
 ## auto_bottom: logs que siguen solos
 

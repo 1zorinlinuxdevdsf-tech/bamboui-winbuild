@@ -213,8 +213,8 @@ float padding_w(const Style& s) { return s.padding.left + s.padding.right + s.bo
 float padding_h(const Style& s) { return s.padding.top + s.padding.bottom + s.border_width * 2.0f; }
 
 float scroll_gutter(const Style& style) {
-    if (!style.scroll.enabled || style.scroll.mode == ScrollbarMode::Hidden ||
-        !style.scroll.reserve_space) {
+    if (!style.scroll.enabled || style.scroll.axis == ScrollAxis::Horizontal ||
+        style.scroll.mode == ScrollbarMode::Hidden || !style.scroll.reserve_space) {
         return 0.0f;
     }
     // Reserve the expanded width too: hovering the bar must not make it jump
@@ -226,7 +226,8 @@ float scroll_gutter(const Style& style) {
 // reserved like the vertical gutter, so content never sits under the bar.
 float scroll_gutter_x(const Style& style) {
     if (!style.scroll.enabled || style.scroll.axis == ScrollAxis::Vertical ||
-        style.scroll.mode == ScrollbarMode::Hidden || !style.scroll.reserve_space) {
+        bamboo::horizontal_scrollbar_mode(style.scroll) == ScrollbarMode::Hidden ||
+        !style.scroll.reserve_space) {
         return 0.0f;
     }
     return std::max(style.scroll.width, style.scroll.hover_width) + style.scroll.inset + 2.0f;
@@ -1490,13 +1491,14 @@ void arrange(Frame& frame, NodeId id, Rect rect, Rect containing) {
         node.scrollbar_x_thumb = Rect{node.scrollbar_x_track.x + progress_x * travel_x,
                                       node.scrollbar_x_track.y, thumb_w, bar_h};
 
-        switch (style.scroll.mode) {
+        switch (bamboo::horizontal_scrollbar_mode(style.scroll)) {
             case ScrollbarMode::Hidden: node.scrollbar_x_visible = false; break;
             case ScrollbarMode::Always: node.scrollbar_x_visible = true; break;
             case ScrollbarMode::Hover:
                 node.scrollbar_x_visible = node.scroll_max_x > 0.0f;
                 break;
             case ScrollbarMode::Auto:
+            case ScrollbarMode::Inherit:
             default: node.scrollbar_x_visible = node.scroll_max_x > 0.0f; break;
         }
         sync_scroll_targets(node);

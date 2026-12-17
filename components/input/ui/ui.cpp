@@ -2,6 +2,7 @@
 
 #include <bamboo/component/entry.hpp>
 #include <bamboo/components/input/InputApi.hpp>
+#include <bamboo/components/scroll/ScrollApi.hpp>
 
 namespace bamboo::field::ui {
 
@@ -37,6 +38,13 @@ field::InputProps to_input_props(const Props& props) {
     out.enable_copy = props.boolean("enable_copy", out.enable_copy);
     out.enable_cut = props.boolean("enable_cut", out.enable_cut);
     out.enable_paste = props.boolean("enable_paste", out.enable_paste);
+    out.scroll = scroll::from_props(props, out.scroll);
+    // The input owns its viewport dimensions; keep only the shared scroll and
+    // scrollbar behavior from the scroll component's prop names.
+    out.scroll.viewport_width = 0.0f;
+    out.scroll.viewport_height = 0.0f;
+    out.scroll.padding = 0.0f;
+    out.scroll.gap = 0.0f;
     out.shadow = shadow::from_props(props);
     return out;
 }

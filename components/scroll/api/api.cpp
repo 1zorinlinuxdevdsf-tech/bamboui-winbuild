@@ -168,6 +168,15 @@ ScrollProps from_props(const Props& props, ScrollProps fallback) {
     for (char& c : side) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     out.mode = mode_from(mode, out.mode);
     out.side = side_from(side, out.side);
+    {
+        std::string xmode = props.string("scrollbar_x", "inherit");
+        for (char& c : xmode) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (xmode.empty() || xmode == "inherit") {
+            out.mode_x = ScrollbarMode::Inherit;
+        } else {
+            out.mode_x = mode_from(xmode, out.mode_x);
+        }
+    }
 
     std::string axis = props.string("scroll_axis", "vertical");
     for (char& c : axis) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));

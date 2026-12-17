@@ -337,15 +337,16 @@ Rect scrollbar_x_hit_rect(const Node& node) {
 }
 
 bool scrollbar_available_x(const Node& node) {
+    const ScrollbarMode mode_x = bamboo::horizontal_scrollbar_mode(node.style.scroll);
     if (!node.style.scroll.enabled || node.style.scroll.axis == ScrollAxis::Vertical ||
-        node.style.scroll.mode == ScrollbarMode::Hidden) {
+        mode_x == ScrollbarMode::Hidden) {
         return false;
     }
-    if (!node.scrollbar_x_visible && node.style.scroll.mode != ScrollbarMode::Hover) {
+    if (!node.scrollbar_x_visible && mode_x != ScrollbarMode::Hover) {
         return false;
     }
     return node.scrollbar_x_visible || node.scrollbar_x_hovered ||
-           node.style.scroll.mode == ScrollbarMode::Hover;
+           mode_x == ScrollbarMode::Hover;
 }
 
 NodeId scroll_recursive(const Frame& frame, NodeId id, float x, float y, int layer) {

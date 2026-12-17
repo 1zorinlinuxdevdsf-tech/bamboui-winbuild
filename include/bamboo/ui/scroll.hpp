@@ -6,10 +6,11 @@
 namespace bamboo {
 
 enum class ScrollbarMode : uint8_t {
-    Auto,   // visible only while the content overflows
-    Always, // visible even when the content fits
-    Hover,  // visible only while the pointer is over the scrollbar
-    Hidden, // never visible, but wheel scrolling still works
+    Auto,    // visible only while the content overflows
+    Always,  // visible even when the content fits
+    Hover,   // visible only while the pointer is over the scrollbar
+    Hidden,  // never visible, but wheel scrolling still works
+    Inherit, // horizontal override: follow the vertical `mode`
 };
 
 enum class ScrollbarSide : uint8_t { Right, Left };
@@ -67,6 +68,10 @@ struct ScrollbarStyle {
 struct ScrollOptions {
     bool enabled = false;
     ScrollbarMode mode = ScrollbarMode::Auto;
+    // Optional override for the horizontal bar. Inherit uses `mode` for both
+    // axes; input fields set it to Hidden so horizontal overflow follows the
+    // caret without drawing a bar while the vertical bar stays visible.
+    ScrollbarMode mode_x = ScrollbarMode::Inherit;
     ScrollbarSide side = ScrollbarSide::Right;
     ScrollAxis axis = ScrollAxis::Vertical;
 
@@ -99,5 +104,12 @@ struct ScrollOptions {
     // Scrollbar reveal behavior. Inherit uses the app default.
     ScrollbarReveal reveal = ScrollbarReveal::Inherit;
 };
+
+// Mode that governs the horizontal scrollbar. By default it mirrors the
+// vertical mode; a viewport can hide/dim the horizontal bar independently.
+[[nodiscard]] inline ScrollbarMode horizontal_scrollbar_mode(
+    const ScrollOptions& options) {
+    return options.mode_x == ScrollbarMode::Inherit ? options.mode : options.mode_x;
+}
 
 } // namespace bamboo

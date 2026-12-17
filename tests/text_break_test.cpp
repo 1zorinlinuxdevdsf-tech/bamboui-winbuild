@@ -7,6 +7,7 @@
 #include <bamboo/components/base/BaseApi.hpp>
 #include <bamboo/components/button/ButtonApi.hpp>
 #include <bamboo/components/button/ButtonLogic.hpp>
+#include <bamboo/components/input/InputApi.hpp>
 #include <bamboo/components/checkbox/CheckboxApi.hpp>
 #include <bamboo/components/containers/ContainersApi.hpp>
 #include <bamboo/components/icon/IconApi.hpp>
@@ -175,6 +176,15 @@ int main() {
           "scrollbar is automatic by default");
     check(components.defaults("scroll").number("scrollbar_width") == 4.0,
           "scrollbar is thin by default");
+    check(components.defaults("input").boolean("scroll", false),
+          "input scrolls by default");
+    check(components.defaults("input").string("scroll_axis") == "both",
+          "input scrolls on both axes by default");
+    check(components.defaults("input").string("scrollbar") == "auto" &&
+              components.defaults("input").string("scrollbar_x") == "hidden",
+          "input shows vertical bars automatically and hides the horizontal bar");
+    check(!components.defaults("input").boolean("scrollbar_reserve", true),
+          "input scrollbars are overlays by default");
     check(components.defaults("base").boolean("scroll", false),
           "base scrolls by default");
     check(components.defaults("containers").boolean("scroll", false),
@@ -2182,6 +2192,134 @@ int main() {
               "the nested viewport moves its own content");
         check(std::abs(nested.node(outer_row).rect.y - outer_row_y) < 0.01f,
               "the nested viewport leaves the outer rows alone");
+    }
+
+    // Input: real scroll viewport around editable text. Horizontal overflow
+    // follows the caret with no horizontal bar by default, vertical overflow
+    // renders a real BamboUI scrollbar, and scroll can be disabled/changed via
+    // the shared ScrollProps API.
+    {
+        auto find_scroll_child = [](const bamboo::Frame& f, bamboo::NodeId root) {
+            for (const bamboo::NodeId child : f.node(root).children) {
+                if (f.node(child).style.scroll.enabled) return child;
+            }
+            return bamboo::kInvalidNode;
+        };
+
+        bamboo::Frame long_frame;
+        long_frame.begin(400.0f, 200.0f, 424201);
+        bamboo::detail::set_frame(&long_frame);
+        bamboo::field::InputProps long_props;
+        long_props.name = "long_input";
+        long_props.value =
+            "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789";
+        long_props.width = 120.0f;
+        long_props.height = 32.0f;
+        long_props.size = 14.0f;
+        bamboo::Element long_input = bamboo::field::build(long_props);
+        long_frame.append(long_frame.root(), long_input.id());
+        bamboo::layout::compute(long_frame, long_frame.root(), 400.0f, 200.0f, 1.0f);
+        const bamboo::NodeId viewport_id =
+            find_scroll_child(long_frame, long_input.id());
+        check(viewport_id != bamboo::kInvalidNode,
+              "input wraps its editor in a real scroll viewport");
+        if (viewport_id != bamboo::kInvalidNode) {
+            const bamboo::Node& viewport = long_frame.node(viewport_id);
+            check(viewport.style.scroll.axis == bamboo::ScrollAxis::Both &&
+                      viewport.style.scroll.mode == bamboo::ScrollbarMode::Auto &&
+                      viewport.style.scroll.mode_x == bamboo::ScrollbarMode::Hidden &&
+                      !viewport.style.scroll.reserve_space,
+                  "input defaults: horizontal auto, hidden x bar, auto y bar");
+            check(viewport.scroll_max_x > 0.0f,
+                  "input content wider than the field gets horizontal scroll range");
+            check(!viewport.scrollbar_x_visible,
+                  "input horizontal scrollbar stays hidden by default");
+            check(viewport.scroll_content_h <= viewport.rect.h + 0.05f,
+                  "a fitting input line does not trigger vertical overflow");
+            check(!viewport.children.empty(), "input viewport owns the editable editor");
+            if (!viewport.children.empty()) {
+                const bamboo::Node& editor = long_frame.node(viewport.children.front());
+                check(editor.editable && editor.key == "long_input" &&
+                          editor.style.text_wrap == bamboo::TextWrap::NoWrap &&
+                          editor.style.line_clamp == 0,
+                      "input editor keeps its full editable text key and no ellipsis clamp");
+            }
+        }
+        bamboo::detail::set_frame(nullptr);
+
+        bamboo::Frame vertical_frame;
+        vertical_frame.begin(400.0f, 200.0f, 424202);
+        bamboo::detail::set_frame(&vertical_frame);
+        bamboo::field::InputProps vertical_props;
+        vertical_props.name = "vertical_input";
+        vertical_props.value = "primera linea\nsegunda linea\ntercera linea\ncuarta linea";
+        vertical_props.width = 160.0f;
+        vertical_props.height = 30.0f;
+        vertical_props.size = 15.0f;
+        bamboo::Element vertical_input = bamboo::field::build(vertical_props);
+        vertical_frame.append(vertical_frame.root(), vertical_input.id());
+        bamboo::layout::compute(vertical_frame, vertical_frame.root(), 400.0f, 200.0f, 1.0f);
+        const bamboo::NodeId vertical_vp_id =
+            find_scroll_child(vertical_frame, vertical_input.id());
+        check(vertical_vp_id != bamboo::kInvalidNode,
+              "vertical input still builds a scroll viewport");
+        if (vertical_vp_id != bamboo::kInvalidNode) {
+            const bamboo::Node& viewport = vertical_frame.node(vertical_vp_id);
+            check(viewport.scroll_max > 0.0f,
+                  "input content taller than the field gets vertical scroll range");
+            check(viewport.scrollbar_visible,
+                  "vertical overflow shows a real BamboUI scrollbar");
+            check(viewport.scrollbar_thumb.h > 0.0f &&
+                      viewport.scrollbar_thumb.h < viewport.scrollbar_track.h,
+                  "input vertical scrollbar has a proportional thumb");
+        }
+        bamboo::detail::set_frame(nullptr);
+
+        bamboo::Frame xbar_frame;
+        xbar_frame.begin(400.0f, 200.0f, 424203);
+        bamboo::detail::set_frame(&xbar_frame);
+        bamboo::field::InputProps xbar_props = long_props;
+        xbar_props.name = "xbar_input";
+        xbar_props.scroll.mode_x = bamboo::ScrollbarMode::Auto;
+        bamboo::Element xbar_input = bamboo::field::build(xbar_props);
+        xbar_frame.append(xbar_frame.root(), xbar_input.id());
+        bamboo::layout::compute(xbar_frame, xbar_frame.root(), 400.0f, 200.0f, 1.0f);
+        const bamboo::NodeId xbar_vp_id = find_scroll_child(xbar_frame, xbar_input.id());
+        check(xbar_vp_id != bamboo::kInvalidNode &&
+                  xbar_frame.node(xbar_vp_id).scrollbar_x_visible,
+              "input horizontal bar can be enabled with scroll mode_x");
+        bamboo::detail::set_frame(nullptr);
+
+        bamboo::Frame off_frame;
+        off_frame.begin(400.0f, 200.0f, 424204);
+        bamboo::detail::set_frame(&off_frame);
+        bamboo::field::InputProps off_props = long_props;
+        off_props.name = "off_input";
+        off_props.scroll.enabled = false;
+        bamboo::Element off_input = bamboo::field::build(off_props);
+        off_frame.append(off_frame.root(), off_input.id());
+        bamboo::layout::compute(off_frame, off_frame.root(), 400.0f, 200.0f, 1.0f);
+        const bamboo::NodeId off_vp_id = find_scroll_child(off_frame, off_input.id());
+        check(off_vp_id == bamboo::kInvalidNode,
+              "scroll.enabled = false disables the input scroll viewport");
+        if (!off_frame.node(off_input.id()).children.empty()) {
+            const bamboo::Node& viewport =
+                off_frame.node(off_frame.node(off_input.id()).children.front());
+            check(viewport.style.scroll.enabled == false &&
+                      viewport.scroll_max_x == 0.0f && !viewport.scrollbar_visible,
+                  "disabled input scroll clips instead of scrolling");
+        }
+        bamboo::detail::set_frame(nullptr);
+
+        const bamboo::scroll::ScrollProps parsed = bamboo::scroll::from_props(
+            bamboo::Props{}
+                .set("scrollbar", "always")
+                .set("scrollbar_x", "auto")
+                .set("scroll_axis", "both"));
+        check(parsed.mode == bamboo::ScrollbarMode::Always &&
+                  parsed.mode_x == bamboo::ScrollbarMode::Auto &&
+                  parsed.axis == bamboo::ScrollAxis::Both,
+              "scroll props parse per-axis bar mode and axis");
     }
 
     // Lazy component load: install() stores the manifest without calling

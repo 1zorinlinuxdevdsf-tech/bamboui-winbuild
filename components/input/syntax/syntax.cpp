@@ -80,7 +80,7 @@ FontWeight weight_from(std::string_view name) {
 
 } // namespace
 
-void apply(Element& el, const InputProps& props) {
+void apply(Element& root, Element& editor, const InputProps& props) {
     const Theme& theme = Theme::current();
     const float border_width =
         props.border_width >= 0.0f ? props.border_width : props.border;
@@ -98,31 +98,41 @@ void apply(Element& el, const InputProps& props) {
                                          props.value.empty() ? theme.fg_muted : theme.fg);
     const float radius = props.radius < 0.0f ? theme.radius_input : props.radius;
     const float line_height = props.size * 1.2f;
+    const float inner_height =
+        props.height > 0.0f ? std::max(0.0f, props.height - border_width * 2.0f) : 0.0f;
+    // Leave a hair of slack so a fitting single line never reports a tiny
+    // vertical overflow (and never pops in a vertical scrollbar by accident).
     const float padding_y =
-        props.height > 0.0f ? std::max(0.0f, (props.height - line_height) * 0.5f) : 0.0f;
+        inner_height > 0.0f
+            ? std::max(0.0f, (inner_height - line_height) * 0.5f - 0.01f)
+            : 0.0f;
 
-    el.text_size(props.size)
-        .font_weight(weight_from(props.weight))
-        .text_color(text)
-        .leading(1.2f)
-        .line_clamp(1)
-        .text_wrap(TextWrap::NoWrap)
-        .px(props.padding_x)
-        .pt(padding_y)
-        .pb(padding_y)
+    root.flex_col()
         .bg(background)
         .border(border_width, border)
         .rounded(radius)
-        .opacity(props.disabled ? 0.55f : 1.0f)
+        .opacity(props.disabled ? 0.55f : 1.0f);
+    if (props.width > 0.0f) root.w(px(props.width));
+    if (props.height > 0.0f) root.h(px(props.height));
+    shadow::apply(root, props.shadow);
+
+    // The editable text keeps the natural width of the string so the scroll
+    // viewport can pan it horizontally; line_clamp stays off to avoid the
+    // ellipsis truncation that made long values unreadable/unscrollable.
+    editor.text_size(props.size)
+        .font_weight(weight_from(props.weight))
+        .text_color(text)
+        .leading(1.2f)
+        .text_wrap(TextWrap::NoWrap)
+        .line_clamp(0)
+        .px(props.padding_x)
+        .pt(padding_y)
+        .pb(padding_y)
+        .min_w(pct(100.0f))
         .shortcut_enabled(Shortcut::SelectAll, props.enable_select_all)
         .shortcut_enabled(Shortcut::Copy, props.enable_copy)
         .shortcut_enabled(Shortcut::Cut, props.enable_cut)
         .shortcut_enabled(Shortcut::Paste, props.enable_paste);
-
-    shadow::apply(el, props.shadow);
-
-    if (props.width > 0.0f) el.w(px(props.width));
-    if (props.height > 0.0f) el.h(px(props.height));
 }
 
 } // namespace bamboo::field::syntax

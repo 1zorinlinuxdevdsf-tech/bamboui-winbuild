@@ -171,7 +171,10 @@ field.on_enter([&ui] { submit(ui); });        // Enter consume, no inserta salto
 field.on_escape([&ui] { ui.state().set_string("search", ""); });
 ```
 
-- `on_text_change` recibe el buffer UTF-8 completo ya actualizado.
+- `on_text_change` recibe el buffer UTF-8 completo ya actualizado. Si el
+  campo es un componente compuesto (`input`, `multilineinput`), el evento
+  sube desde el nodo editable interno hasta el `Element` que devuelve el
+  builder, así que adjuntarlo a ese `Element` funciona igual.
 - `on_enter` corre cuando Enter se pulsa con foco en este nodo o en un
   descendiente suyo (el editor de un campo, por ejemplo).
 - `on_escape` corre con Escape y foco aquí: el host lo ofrece al nodo

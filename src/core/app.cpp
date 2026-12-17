@@ -1474,8 +1474,17 @@ void focus_editable(AppState& state, NodeId id, float x, float y) {
 
 void notify_text_change(AppState& state, NodeId id, const std::string& text) {
     if (id == kInvalidNode || id >= state.frame.node_count()) return;
-    auto callback = state.frame.node(id).on_text_change;
-    if (callback) callback(text);
+    // Callbacks attached to the editable node AND to any wrapper around it
+    // (composite inputs such as field::build or multilineinput) run here:
+    // the event bubbles like on_enter/on_escape do for keyboard handlers.
+    std::vector<std::function<void(const std::string&)>> handlers;
+    for (NodeId cur = id; cur != kInvalidNode && cur < state.frame.node_count();
+         cur = state.frame.node(cur).parent) {
+        if (state.frame.node(cur).on_text_change) {
+            handlers.push_back(state.frame.node(cur).on_text_change);
+        }
+    }
+    for (auto& handler : handlers) handler(text);
 }
 
 std::string extract_selection_text(const Frame& frame, const TextSelection& sel) {
@@ -1601,7 +1610,8 @@ void sync_editable(AppState& state, NodeId id) {
 
 // Keep the caret inside its nearest scroll viewport after a text edit. The
 // component deliberately edits a text child inside a scroll container, so this
-// is what turns a fixed-height multiline field into a real text area.
+// is what turns a fixed-height multiline field into a real text area and makes
+// a single-line input follow horizontal overflow automatically.
 bool ensure_caret_visible(AppState& state, NodeId id) {
     Node& node = state.frame.node(id);
     bool scrolled = false;
@@ -1614,7 +1624,10 @@ bool ensure_caret_visible(AppState& state, NodeId id) {
         }
         if (scroll_id != kInvalidNode) {
             Node& view = state.frame.node(scroll_id);
-            if (view.scroll_max > 0.0f) {
+            const ScrollAxis axis = view.style.scroll.axis;
+            const bool can_y = axis != ScrollAxis::Horizontal && view.scroll_max > 0.0f;
+            const bool can_x = axis != ScrollAxis::Vertical && view.scroll_max_x > 0.0f;
+            if (can_y || can_x) {
                 const float inner_w =
                     std::max(0.0f, node.rect.w - node.style.padding.left -
                                        node.style.padding.right -
@@ -1627,26 +1640,63 @@ bool ensure_caret_visible(AppState& state, NodeId id) {
                 if (layout.line_height > 0.0f) {
                     const txt::CaretPosition caret =
                         txt::caret_position(layout, node.caret);
+                    const float base_x = node.rect.x + node.style.padding.left +
+                                         node.style.border_width + node.style.text_offset_x;
                     const float base_y = node.rect.y + node.style.padding.top +
                                          node.style.border_width + node.style.text_offset_y;
-                    const float caret_top = base_y + caret.y;
-                    const float caret_bottom = caret_top + layout.line_height;
-                    const float view_top = view.rect.y + view.style.padding.top +
-                                           view.style.border_width;
-                    const float view_bottom = view.rect.y + view.rect.h -
-                                              view.style.padding.bottom -
-                                              view.style.border_width;
-                    float next = view.scroll_offset;
-                    if (caret_top < view_top) {
-                        next -= view_top - caret_top;
-                    } else if (caret_bottom > view_bottom) {
-                        next += caret_bottom - view_bottom;
+                    if (can_y) {
+                        const float caret_top = base_y + caret.y;
+                        const float caret_bottom = caret_top + layout.line_height;
+                        const float view_top = view.rect.y + view.style.padding.top +
+                                               view.style.border_width;
+                        const float view_bottom = view.rect.y + view.rect.h -
+                                                  view.style.padding.bottom -
+                                                  view.style.border_width;
+                        float next = view.scroll_offset;
+                        if (caret_top < view_top) {
+                            next -= view_top - caret_top;
+                        } else if (caret_bottom > view_bottom) {
+                            next += caret_bottom - view_bottom;
+                        }
+                        next = std::clamp(next, 0.0f, view.scroll_max);
+                        if (std::fabs(next - view.scroll_offset) > 0.01f) {
+                            view.scroll_offset = next;
+                            state.m_scroll_offsets[view.scroll_key] = next;
+                            scrolled = true;
+                        }
                     }
-                    next = std::clamp(next, 0.0f, view.scroll_max);
-                    if (std::fabs(next - view.scroll_offset) > 0.01f) {
-                        view.scroll_offset = next;
-                        state.m_scroll_offsets[view.scroll_key] = next;
-                        scrolled = true;
+                    if (can_x) {
+                        const float caret_left = base_x + caret.x;
+                        const float caret_right = caret_left + 1.0f;
+                        const float view_left = view.rect.x + view.style.padding.left +
+                                                view.style.border_width;
+                        float gutter = 0.0f;
+                        if (view.style.scroll.reserve_space &&
+                            view.style.scroll.axis != ScrollAxis::Horizontal &&
+                            view.style.scroll.mode != ScrollbarMode::Hidden) {
+                            gutter = std::max(view.style.scroll.width,
+                                              view.style.scroll.hover_width) +
+                                     view.style.scroll.inset + 2.0f;
+                        }
+                        const float view_right = view.rect.x + view.rect.w -
+                                                 view.style.padding.right -
+                                                 view.style.border_width - gutter;
+                        // Keep the same horizontal padding when the view pans,
+                        // like a native input caret keeping its edge margin.
+                        const float margin_l = node.style.padding.left;
+                        const float margin_r = node.style.padding.right;
+                        float next_x = view.scroll_offset_x;
+                        if (caret_left < view_left + margin_l) {
+                            next_x -= (view_left + margin_l) - caret_left;
+                        } else if (caret_right > view_right - margin_r) {
+                            next_x += caret_right - (view_right - margin_r);
+                        }
+                        next_x = std::clamp(next_x, 0.0f, view.scroll_max_x);
+                        if (std::fabs(next_x - view.scroll_offset_x) > 0.01f) {
+                            view.scroll_offset_x = next_x;
+                            state.m_scroll_offsets_x[view.scroll_key] = next_x;
+                            scrolled = true;
+                        }
                     }
                 }
             }
@@ -3700,6 +3750,18 @@ int App::run(const WindowOptions& options, const Theme& theme,
             if (text_changed) {
                 notify_text_change(*st, node_id, edit.text);
                 st->m_dirty = true;
+            } else {
+                // Caret/selection moved inside a scrollable field: rebuild so
+                // ensure_caret_visible can pan horizontally/vertically.
+                for (NodeId cur = node_id; cur != kInvalidNode;
+                     cur = st->frame.node(cur).parent) {
+                    const Node& ancestor = st->frame.node(cur);
+                    if (ancestor.style.scroll.enabled &&
+                        (ancestor.scroll_max > 0.0f || ancestor.scroll_max_x > 0.0f)) {
+                        st->m_dirty = true;
+                        break;
+                    }
+                }
             }
             reset_caret_blink(*st);
         }

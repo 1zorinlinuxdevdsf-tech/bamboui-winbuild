@@ -10,6 +10,8 @@ namespace bamboo::scroll {
 struct ScrollProps {
     bool enabled = true;
     ScrollbarMode mode = ScrollbarMode::Auto;
+    // Optional horizontal bar mode (Hidden/Always/Auto/Hover, Inherit = mode).
+    ScrollbarMode mode_x = ScrollbarMode::Inherit;
     ScrollbarSide side = ScrollbarSide::Right;
     // Vertical by default. Horizontal adds a bar at the bottom, so wide content
     // inside a fixed-width panel stays reachable instead of being clipped.

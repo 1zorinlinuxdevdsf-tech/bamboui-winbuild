@@ -4,7 +4,8 @@
 
 namespace bamboo::field::syntax {
 
-// Applies the field surface and its single-line text style.
-void apply(Element& el, const InputProps& props);
+// Applies the field surface to `root` and the single-line text style and
+// padding to the editable `editor` child.
+void apply(Element& root, Element& editor, const InputProps& props);
 
 } // namespace bamboo::field::syntax

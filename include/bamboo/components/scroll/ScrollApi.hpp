@@ -13,6 +13,7 @@ inline ScrollOptions to_options(const ScrollProps& props) {
     ScrollOptions o;
     o.enabled = props.enabled;
     o.mode = props.mode;
+    o.mode_x = props.mode_x;
     o.side = props.side;
     o.axis = props.axis;
     o.width = props.width < 1.0f ? 1.0f : props.width;

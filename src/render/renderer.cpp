@@ -2103,7 +2103,8 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
         const bool reveal_hover_x =
             bamboo::scroll::resolve_reveal_on_container_hover(sc.reveal);
         if (sc.enabled && node.scrollbar_x_visible &&
-            (sc.mode != ScrollbarMode::Hover || node.scrollbar_x_hovered) &&
+            (bamboo::horizontal_scrollbar_mode(sc) != ScrollbarMode::Hover ||
+             node.scrollbar_x_hovered) &&
             (!reveal_hover_x || node.scroll_container_hovered || node.scrollbar_x_hovered) &&
             node.scrollbar_x_track.w > 0.0f) {
             const Rect& track = node.scrollbar_x_track;

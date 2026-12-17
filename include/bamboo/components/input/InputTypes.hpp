@@ -1,4 +1,5 @@
 #pragma once
+#include <bamboo/components/scroll/ScrollTypes.hpp>
 #include <bamboo/components/shadow/ShadowProps.hpp>
 
 #include <string>
@@ -39,6 +40,20 @@ struct InputProps {
     bool enable_copy = true;
     bool enable_cut = true;
     bool enable_paste = true;
+
+    // Scroll behavior, sharing the scroll component's ScrollProps API.
+    // Defaults: the text auto-scrolls horizontally to keep the caret visible
+    // when it overflows (without a horizontal bar), and any vertical overflow
+    // shows a real BamboUI scrollbar. Set scroll.enabled = false (or the
+    // registry prop scroll=false) to disable scrolling entirely.
+    bamboo::scroll::ScrollProps scroll = [] {
+        bamboo::scroll::ScrollProps s;
+        s.axis = ScrollAxis::Both;
+        s.mode = ScrollbarMode::Auto;
+        s.mode_x = ScrollbarMode::Hidden;
+        s.reserve_space = false;
+        return s;
+    }();
 
     // The field's shadow follows its own box and radius.
     shadow::ShadowProps shadow{};
