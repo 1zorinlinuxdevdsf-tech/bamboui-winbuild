@@ -199,6 +199,8 @@ private:
     // Backdrop effect backends (src/render/effects): one execute_*_op per
     // EffectKind, dispatched generically at encode time by execute_effect_op.
     void init_blur_pipelines(const wgpu::Device& device, wgpu::TextureFormat format);
+    void ensure_effect_pipelines();
+    bool m_effect_pipelines_ready = false;
     void execute_effect_op(const BlurOp& op, wgpu::CommandEncoder& encoder,
                            const wgpu::BindGroup& globals_bg, float scale);
     void execute_blur_op(const BlurOp& op, wgpu::CommandEncoder& encoder,

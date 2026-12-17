@@ -2603,24 +2603,9 @@ int App::run(const WindowOptions& options, const Theme& theme,
     state.m_x11_display = native.display;
     gpu_native_ready.release();
 
-    // CPU-first: make the window visible with a plain background before the
-    // GPU worker finishes, so the user is not staring at nothing for ~70 ms.
-#if defined(__linux__)
-    if (native_ok && !native.wayland && native.display && native.x11_window) {
-        using SetBgFn = int (*)(void*, unsigned long, unsigned long);
-        using ClearFn = int (*)(void*, unsigned long);
-        using FlushFn = int (*)(void*);
-        auto* set_bg = reinterpret_cast<SetBgFn>(state.x11_symbol("XSetWindowBackground"));
-        auto* clear = reinterpret_cast<ClearFn>(state.x11_symbol("XClearWindow"));
-        auto* flush = reinterpret_cast<FlushFn>(state.x11_symbol("XFlush"));
-        if (set_bg && clear && flush) {
-            set_bg(native.display, native.x11_window, 0x111111ul);
-            clear(native.display, native.x11_window);
-            flush(native.display);
-        }
-    }
-#endif
-    glfwShowWindow(window);
+    // Keep the window hidden until the first frame is built, laid out and
+    // presented (glfwShowWindow at the end of the first frame) so the user
+    // never sees an empty/theme-colored surface while startup work runs.
     // Standard cursors are now created on first use (see standard_cursor):
     // at startup the window is hidden and the cursor is the default one.
     state.m_startup.glfw = elapsed_ms(startup_begin);

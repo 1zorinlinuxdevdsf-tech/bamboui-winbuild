@@ -8,6 +8,7 @@ namespace bamboo::render {
 // own folder under src/render/effects/, and one case below.
 void Renderer::execute_effect_op(const BlurOp& op, wgpu::CommandEncoder& encoder,
                                  const wgpu::BindGroup& globals_bg, float scale) {
+    ensure_effect_pipelines();
     switch (op.kind) {
         case EffectKind::Blur:
             execute_blur_op(op, encoder, globals_bg, scale);

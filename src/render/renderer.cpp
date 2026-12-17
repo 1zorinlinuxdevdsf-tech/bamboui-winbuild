@@ -660,7 +660,6 @@ bool Renderer::init(wgpu::Device device, wgpu::Queue queue, wgpu::TextureFormat 
         m_tri_pipeline = device.CreateRenderPipeline(&desc);
     }
 
-    init_blur_pipelines(device, format);
 
     m_rect_pipeline = make_pipeline(device, rect_vs, rect_fs, m_rect_pipeline_layout, format,
                                     true, "bamboo rect pipeline");
@@ -716,9 +715,11 @@ bool Renderer::init(wgpu::Device device, wgpu::Queue queue, wgpu::TextureFormat 
     m_rasters.reserve(64);
     m_raster_images.reserve(64);
 
+    // Effect pipelines (blur/vibrancy/grain/beam/pyramid/composite) are
+    // created lazily by ensure_effect_pipelines() on the first effect or
+    // partial-blit fallback, so a plain app start does not compile them.
     return bool(m_rect_pipeline) && bool(m_rect_opaque_pipeline) && bool(m_text_pipeline) &&
-           bool(m_image_pipeline) && bool(m_tri_pipeline) && bool(m_blur_pipeline) &&
-           bool(m_composite_pipeline) && bool(m_blit_pipeline);
+           bool(m_image_pipeline) && bool(m_tri_pipeline);
 }
 
 bool Renderer::ensure_icon_atlas() {
@@ -4086,6 +4087,7 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
         }
     }
     if (blit_source) {
+        ensure_effect_pipelines();
         // The source holds the whole frame: blit it onto the real target.
         const uint32_t slot = effect_param_slot();
         const float values[20] = {

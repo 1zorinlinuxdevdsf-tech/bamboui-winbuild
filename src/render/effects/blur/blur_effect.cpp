@@ -325,6 +325,12 @@ void Renderer::init_blur_pipelines(const wgpu::Device& device,
     m_effect_params_capacity = effect_params_desc.size;
 }
 
+void Renderer::ensure_effect_pipelines() {
+    if (m_effect_pipelines_ready) return;
+    m_effect_pipelines_ready = true;
+    init_blur_pipelines(m_device, m_format);
+}
+
 void Renderer::ensure_pyr_levels(BlurTarget& target, uint32_t sw, uint32_t sh) {
     if (target.pyr_w == sw && target.pyr_h == sh) return;
     target.pyr_w = sw;
