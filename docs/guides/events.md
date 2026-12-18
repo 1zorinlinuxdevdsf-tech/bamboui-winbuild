@@ -119,6 +119,28 @@ sidebar.disable_cursors({Cursor::Hand, Cursor::IBeam});
 `text_selectable(false)` sigue controlando la **selección**; el cursor es
 independiente. Los bordes de resize de una ventana sin titlebar nativo y el
 selector de devtools conservan su cursor: son del host, no del árbol.
+
+## Modificadores en gestos de puntero
+
+`Ui::held_modifiers()` devuelve el bitmask `KeyMod` de los modificadores
+mantenidos en este momento (Shift/Control/Alt/Super). Sirve para gestos que no
+son teclas: un `Ctrl+clic` en una lista o un arrastre aditivo. El mapa de
+modificadores a acciones sigue siendo del host (por ejemplo el sistema de
+keybindings de la app), no del componente:
+
+```cpp
+ui.add_global_key_handler([&ui](const GlobalKeyEvent&) { /* atajos */ });
+
+// Dentro de on_click / on_pointer_*:
+const int held = ui.held_modifiers();
+const bool additive = (held & int(KeyMod::Control)) != 0;
+```
+
+En una superficie `focusable()`, un press sobre un ancestro con
+`on_pointer_down` se observa sin capturar el clic; solo el nodo focusable que
+es a su vez la superficie más profunda captura el puntero hasta el release.
+Eso permite distinguir «clic en una fila» de «arrastre en el área vacía»
+teniendo ambos handlers en el mismo árbol.
 ## Arrastrar un control
 
 `on_drag` entrega una coordenada normalizada (0..1) sobre el nodo; es

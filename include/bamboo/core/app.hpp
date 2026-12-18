@@ -48,6 +48,10 @@ public:
     // Last pointer position in window-space logical pixels. `inside` is false
     // while the pointer is outside the window.
     [[nodiscard]] virtual PointerPosition pointer_position() const { return {}; }
+    // Modifier keys held right now as a KeyMod bitmask (useful for pointer
+    // gestures such as modifier+click or additive marquee selection). Hosts
+    // without live input can leave the empty default.
+    [[nodiscard]] virtual int held_modifiers() const { return 0; }
     virtual void request_repaint() = 0;
 
     // Focuses the editable node whose edit key is `key` on the next frame (for

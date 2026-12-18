@@ -763,6 +763,26 @@ struct AppState final : Ui {
     [[nodiscard]] PointerPosition pointer_position() const override {
         return {m_mouse_x, m_mouse_y, m_pointer_inside};
     }
+    [[nodiscard]] int held_modifiers() const override {
+        if (!m_window) return 0;
+        const auto down = [this](int key) {
+            return glfwGetKey(m_window, key) == GLFW_PRESS;
+        };
+        int mods = 0;
+        if (down(GLFW_KEY_LEFT_SHIFT) || down(GLFW_KEY_RIGHT_SHIFT)) {
+            mods |= int(KeyMod::Shift);
+        }
+        if (down(GLFW_KEY_LEFT_CONTROL) || down(GLFW_KEY_RIGHT_CONTROL)) {
+            mods |= int(KeyMod::Control);
+        }
+        if (down(GLFW_KEY_LEFT_ALT) || down(GLFW_KEY_RIGHT_ALT)) {
+            mods |= int(KeyMod::Alt);
+        }
+        if (down(GLFW_KEY_LEFT_SUPER) || down(GLFW_KEY_RIGHT_SUPER)) {
+            mods |= int(KeyMod::Super);
+        }
+        return mods;
+    }
     void request_repaint() override { m_dirty = true; }
 
     [[nodiscard]] unsigned long long x11_window() const override { return m_x11_window; }
