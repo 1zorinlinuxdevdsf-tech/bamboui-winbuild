@@ -155,6 +155,8 @@ public:
     virtual float scroll_offset_x(std::string_view key) { return 0.0f; }
     // Sets a scroll viewport's offset + smooth-scroll target (reveal).
     virtual void set_scroll_offset(std::string_view /*key*/, float /*y*/) {}
+    // Horizontal counterpart of set_scroll_offset for two-axis viewports.
+    virtual void set_scroll_offset_x(std::string_view /*key*/, float /*x*/) {}
     // Scrolls the nearest scrolling ancestor of the node keyed `key`
     // (Element::key) so the node's top sits `margin` px below the viewport
     // top, with the usual smooth easing. False when no such node or viewport

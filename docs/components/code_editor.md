@@ -251,10 +251,32 @@ Para añadir otro tipo en el futuro: un valor nuevo en el enum, su rol en
 ## Scroll automático del caret
 
 Independientemente de las animaciones, tras cada movimiento o edición el
-editor comprueba la línea del caret contra el viewport de scroll y ajusta el
-offset si quedó fuera (Enter al final del viewport, flechas, PageDown, pegar,
-undo…). El cálculo usa las métricas del último frame ya colocado, así que no
+editor comprueba el caret contra el viewport de scroll y ajusta los offsets
+si quedó fuera (Enter al final del viewport, flechas, PageDown, pegar, undo…).
+El cálculo usa las métricas del último frame ya colocado, así que no
 necesita esperar a otro build ni que el host llame a `reveal_offset`.
+
+**Eje horizontal:** cuando una línea desborda el ancho visible, el mismo
+reveal hace pan horizontal siguiendo el caret al escribir, al hacer clic,
+con flechas y con Home/End (incluido Ctrl+Home/End), sin depender de que la
+barra horizontal esté visible. El contenido mantiene su ancho natural
+(intrínseco) para que el viewport calcule `scroll_max_x` real; las líneas
+largas también aceptan Shift+rueda / trackpad horizontal.
+
+Al **cambiar de línea** (flechas verticales, PageUp/PageDown, clic en otra
+fila, etc.) el offset horizontal vuelve a la izquierda: se elige el menor
+pan válido para mostrar el caret. Si la nueva línea es normal, el scroll
+queda en 0; si el caret está realmente lejos por sangría anidada (`{ }`) o
+una línea muy larga, panea solo lo necesario para que el caret entre en el
+viewport.
+
+El ámbito horizontal usa el mismo viewport y la misma barra de BambooUI que
+el vertical (mismo ancho, hover, radio, thumb proporcional, drag y lane
+hit-testable, ahora rotada abajo en lugar de a la derecha). Se configura con
+`CodeEditorProps::scroll` / `set_editor_scroll_options()` igual que la
+vertical; `mode_x = ScrollbarMode::Hidden` (o `scrollbar_x: "hidden"` en el
+manifiesto) oculta solo la barra horizontal manteniendo el pan automático
+del caret.
 
 El contenido reserva además **ocho líneas en blanco por debajo de la última
 línea**, como cualquier editor: se puede seguir desplazando bastante más y el

@@ -15,6 +15,7 @@
 #include "../components/code_editor/logic/selection/selection.hpp"
 #include "../components/code_editor/logic/syntax_client/syntax_engine.hpp"
 #include "../components/code_editor/logic/syntax_style.hpp"
+#include "../components/code_editor/ui/input/commands.hpp"
 #include "../components/code_editor/ui/viewport/viewport.hpp"
 #include "../src/input/input.hpp"
 #include "../src/layout/layout.hpp"
@@ -63,6 +64,9 @@ struct TestUi final : bamboo::Ui {
     }
     void set_scroll_offset(std::string_view key, float y) override {
         scroll_y[std::string(key)] = y;
+    }
+    void set_scroll_offset_x(std::string_view key, float x) override {
+        scroll_x[std::string(key)] = x;
     }
     void request_repaint() override { ++repaint_requests; }
     void show_overlay(std::string, const bamboo::Props&, float, float) override {}
@@ -1216,6 +1220,69 @@ int main() {
                   "a 200k-column underline does not build a giant polygon");
             check(nodes < 2000, "a 200k-column underline does not explode the tree");
             code_editor::clear_editor_underlines(ui, props.name);
+        }
+
+        // ── Horizontal scroll: intrinsic width, bar, caret auto-pan ────────
+        {
+            TestUi hs_ui;
+            Frame hs_frame;
+            code_editor::CodeEditorProps props;
+            props.name = "hscroll_editor";
+            props.value = std::string(240, 'x') + "\nshort\n";
+            props.size = 12.0f;
+            hs_frame.begin(600.0f, 400.0f, 1);
+            detail::set_frame(&hs_frame);
+            Element root = code_editor::build(hs_ui, props);
+            hs_frame.append(hs_frame.root(), root.id());
+            layout::compute(hs_frame, hs_frame.root(), 600.0f, 400.0f, 1.0f);
+            const std::string key = props.name + "::scroll";
+            const NodeId vp = find_scroll_node(hs_frame, root.id(), key);
+            check(vp != kInvalidNode, "code editor has a scroll viewport");
+            if (vp != kInvalidNode) {
+                const Node& v = hs_frame.node(vp);
+                check(v.scroll_max_x > 0.0f,
+                      "long line gives the code editor horizontal scroll range");
+                check(v.scrollbar_x_visible && v.scrollbar_x_track.w > 0.0f &&
+                          v.scrollbar_x_thumb.w > 0.0f &&
+                          v.scrollbar_x_thumb.w < v.scrollbar_x_track.w,
+                      "horizontal scrollbar thumb and track mirror the vertical bar");
+                const Rect track = v.scrollbar_x_track;
+                const float hx = track.x + track.w * 0.5f;
+                const float hy = track.y + track.h * 0.5f;
+                check(bamboo::input::scrollbar_x_at(hs_frame, hx, hy) == vp,
+                      "horizontal scrollbar lane is hit-testable");
+            }
+
+            auto& state = logic::editor_state_for(props.name);
+            state.selection.collapse(240);
+            code_editor::ui::input::reveal_caret(hs_ui, props, state);
+            const float revealed = hs_ui.scroll_offset_x(key);
+            check(revealed > 0.0f,
+                  "caret reveal pans the code editor horizontally");
+
+            // Vertical line jump returns the horizontal pan to the left
+            // (the short second line fits from offset 0).
+            state.selection.collapse(241);
+            code_editor::ui::input::reveal_caret(hs_ui, props, state);
+            check(hs_ui.scroll_offset_x(key) < 0.5f,
+                  "changing lines resets the code editor horizontal pan");
+
+            hs_frame.begin(600.0f, 400.0f, 2);
+            detail::set_frame(&hs_frame);
+            Element rebuilt = code_editor::build(hs_ui, props);
+            hs_frame.append(hs_frame.root(), rebuilt.id());
+            layout::compute(hs_frame, hs_frame.root(), 600.0f, 400.0f, 1.0f);
+            check(find_scroll_node(hs_frame, rebuilt.id(), key) != kInvalidNode,
+                  "editor rebuilds with the horizontal offset persisted");
+            const Node& rebuilt_root = hs_frame.node(rebuilt.id());
+            if (rebuilt_root.on_key) {
+                rebuilt_root.on_key(268 /* GLFW_KEY_HOME */, 1 /* press */, 0);
+            }
+            const float after_home = hs_ui.scroll_offset_x(key);
+            check(after_home < revealed && after_home <= 80.0f,
+                  "Home pans the code editor horizontally back to line start");
+            code_editor::close_editor(props.name);
+            detail::set_frame(&frame);
         }
 
         detail::set_frame(nullptr);

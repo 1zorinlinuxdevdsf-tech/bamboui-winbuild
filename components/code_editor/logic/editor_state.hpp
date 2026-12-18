@@ -136,6 +136,11 @@ struct EditorState {
     // document reload, animation toggled on) snaps both players.
     uint32_t caret_anim_line = UINT32_MAX;
     bool caret_anim_valid = false;
+    // Last line seen by reveal_caret. A vertical jump (line change) lets the
+    // horizontal reveal return to the left margin instead of keeping the old
+    // line's pan offset when the new caret happens to be inside the viewport.
+    uint32_t reveal_line = UINT32_MAX;
+    bool reveal_line_valid = false;
     // Single-entry cache for pointer hit-testing: char stops + prefix widths
     // of one line (the line under the pointer during a drag). Keyed by
     // buffer revision + line + size + family; avoids re-measuring the line

@@ -6,6 +6,7 @@
 
 #include <bamboo/core/app.hpp>
 #include <bamboo/core/frame.hpp>
+#include <bamboo/ui/theme.hpp>
 
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
@@ -359,7 +360,7 @@ bool handle_char(EditorState& state, Ui& ui, const CodeEditorProps& props,
 
 void reveal_caret(Ui& ui, const CodeEditorProps& props, EditorState& state) {
     const std::string scroll_key = props.name + "::scroll";
-    const Frame& frame = detail::frame();
+    Frame& frame = detail::frame();
     NodeId view = kInvalidNode;
     for (NodeId i = 0; i < frame.node_count(); ++i) {
         const Node& node = frame.node(i);
@@ -369,39 +370,131 @@ void reveal_caret(Ui& ui, const CodeEditorProps& props, EditorState& state) {
         }
     }
     if (view == kInvalidNode) return;
-    const Node& vp = frame.node(view);
-    const float view_h = vp.rect.h - vp.style.padding.top - vp.style.padding.bottom -
-                         vp.style.border_width * 2.0f;
-    if (view_h <= 0.0f || vp.scroll_max <= 0.0f) return;
+    Node& vp = frame.node(view);
+    const float inner_h = vp.rect.h - vp.style.padding.top - vp.style.padding.bottom -
+                          vp.style.border_width * 2.0f;
+    const float inner_w = vp.rect.w - vp.style.padding.left - vp.style.padding.right -
+                          vp.style.border_width * 2.0f;
+    if (inner_h <= 0.0f && inner_w <= 0.0f) return;
 
-    const float line_h = viewport::line_height_for(props.size);
-    const uint32_t caret_line = state.buffer.line_of_offset(state.selection.caret());
+    const viewport::Geometry geometry = viewport::geometry_for(ui, props, state);
+    const float line_h = geometry.line_height;
+    const uint32_t caret = state.selection.caret();
+    const uint32_t caret_line = state.buffer.line_of_offset(caret);
     const float line = float(caret_line);
-    const float top = viewport::kTopPad + line * line_h;
-    const float bottom = top + line_h;
-    const float offset = ui.scroll_offset(scroll_key);
-    const float margin = 2.0f;
-    float next = offset;
-    if (top < offset + margin) {
-        next = top - margin;
-    } else if (bottom > offset + view_h - margin) {
-        next = bottom + margin - view_h;
+
+    // Vertical reveal (unchanged): keeps the caret line inside the lane and
+    // derives the post-edit document height because the frame metrics predate
+    // the keystroke that just grew the buffer.
+    const float offset_y = ui.scroll_offset(scroll_key);
+    if (inner_h > 0.0f && vp.scroll_max > 0.0f) {
+        const float top = viewport::kTopPad + line * line_h;
+        const float bottom = top + line_h;
+        const float margin = 2.0f;
+        float next = offset_y;
+        if (top < offset_y + margin) {
+            next = top - margin;
+        } else if (bottom > offset_y + inner_h - margin) {
+            next = bottom + margin - inner_h;
+        }
+        const float doc_height =
+            viewport::kTopPad +
+            (float(state.buffer.line_count()) + viewport::kBottomPadLines) * line_h;
+        const float max_offset = std::max(vp.scroll_max, doc_height - inner_h);
+        if (line + viewport::kBottomPadLines >= float(state.buffer.line_count())) {
+            next = max_offset;
+        }
+        next = std::clamp(next, 0.0f, max_offset);
+        if (std::fabs(next - offset_y) > 0.5f) ui.set_scroll_offset(scroll_key, next);
     }
-    // The frame still has the pre-edit content height; when Enter adds a line
-    // at the very bottom the stored scroll_max is one line short. Derive the
-    // new maximum from the buffer so the last line can still be revealed.
-    const float doc_height =
-        viewport::kTopPad +
-        (float(state.buffer.line_count()) + viewport::kBottomPadLines) * line_h;
-    const float max_offset = std::max(vp.scroll_max, doc_height - view_h);
-    // Inside the reserved bottom area, reveal by scrolling all the way to the
-    // end: the blank block below the last line stays whole instead of being
-    // eaten one line at a time when Enter adds rows.
-    if (line + viewport::kBottomPadLines >= float(state.buffer.line_count())) {
-        next = max_offset;
+
+    // Horizontal reveal: same caret-follow behaviour as the single-line input,
+    // without requiring a horizontal scrollbar to be drawn. The caret keeps a
+    // small margin inside the lane; Home/End/arrows/clicks/typing all arrive
+    // here after changing the selection.
+    if (inner_w > 0.0f) {
+        const float offset_x = ui.scroll_offset_x(scroll_key);
+        const uint32_t line_start = state.buffer.line_start(caret_line);
+        const uint32_t caret_col = caret >= line_start ? caret - line_start : 0;
+        const std::string line_text = state.buffer.line_text(caret_line);
+        const float caret_in_line =
+            viewport::measure_prefix(line_text, caret_col, props.size, props.font_family);
+        const float caret_content_x = geometry.gutter_width + geometry.pad_x + caret_in_line;
+        const float margin = 8.0f;
+        // Valid horizontal offsets that keep the whole caret inside
+        // [margin, inner_w - margin]. Jumping to another line resets the
+        // offset to the leftmost valid value (usually 0); it only stays
+        // panned when the new caret really sits beyond the viewport (nested
+        // braces/indentation or a long line), in which case it pans just
+        // enough to show it from the left.
+        const float caret_right_at_zero = caret_content_x + 2.0f;
+        const float min_offset = std::max(0.0f, caret_right_at_zero + margin - inner_w);
+        const float max_offset = std::max(0.0f, caret_content_x - margin);
+        const bool line_changed =
+            state.reveal_line_valid && state.reveal_line != caret_line;
+        state.reveal_line = caret_line;
+        state.reveal_line_valid = true;
+        float next_x = offset_x;
+        if (line_changed) {
+            next_x = min_offset;
+        } else if (offset_x < min_offset) {
+            next_x = min_offset;
+        } else if (offset_x > max_offset) {
+            next_x = max_offset;
+        }
+
+        // The frame still has the pre-edit line width; derive the new content
+        // width from this line so typing at the end can pan immediately.
+        const float line_width = viewport::measure_prefix(
+            line_text, uint32_t(line_text.size()), props.size, props.font_family);
+        const Theme& theme = Theme::current();
+        const float base_radius = props.radius < 0.0f ? theme.radius_input : props.radius;
+        const auto corner = [base_radius](float value) {
+            return value < 0.0f ? base_radius : value;
+        };
+        const float right_corner =
+            std::max(corner(props.radius_tr), corner(props.radius_br));
+        const float doc_width =
+            geometry.gutter_width + geometry.pad_x + line_width + right_corner;
+        const float needed_max_x = std::max(0.0f, doc_width - inner_w);
+        if (needed_max_x > vp.scroll_max_x) {
+            vp.scroll_max_x = needed_max_x;
+            vp.scroll_content_w = std::max(vp.scroll_content_w, inner_w + needed_max_x);
+        }
+        next_x = std::clamp(next_x, 0.0f, vp.scroll_max_x);
+        if (std::fabs(next_x - offset_x) > 0.5f) {
+            ui.set_scroll_offset_x(scroll_key, next_x);
+        }
     }
-    next = std::clamp(next, 0.0f, max_offset);
-    if (std::fabs(next - offset) > 0.5f) ui.set_scroll_offset(scroll_key, next);
+}
+
+bool point_on_scrollbar(const Element& root, const CodeEditorProps& props, float x,
+                        float y) {
+    const Frame& frame = detail::frame();
+    const Rect rr = root.rect();
+    const float px = rr.x + x;
+    const float py = rr.y + y;
+    const std::string scroll_key = props.name + "::scroll";
+    for (NodeId i = 0; i < frame.node_count(); ++i) {
+        const Node& node = frame.node(i);
+        if (!node.style.scroll.enabled || node.scroll_key != scroll_key) continue;
+        if (node.scrollbar_visible) {
+            const Rect& t = node.scrollbar_track;
+            if (px >= t.x - 2.0f && px <= t.x + t.w + 2.0f && py >= t.y - 2.0f &&
+                py <= t.y + t.h + 2.0f) {
+                return true;
+            }
+        }
+        if (node.scrollbar_x_visible) {
+            const Rect& t = node.scrollbar_x_track;
+            if (px >= t.x - 2.0f && px <= t.x + t.w + 2.0f && py >= t.y - 2.0f &&
+                py <= t.y + t.h + 2.0f) {
+                return true;
+            }
+        }
+        break;
+    }
+    return false;
 }
 
 void attach_pointer(Element& root, EditorState& state, Ui& ui,
@@ -449,7 +542,12 @@ void attach_pointer(Element& root, EditorState& state, Ui& ui,
         return state.buffer.offset_of(line, state.measure_stops[lo]);
     };
 
-    root.on_pointer_down([&state, &ui, props, position_from_local](float x, float y) {
+    root.on_pointer_down([&state, &ui, props, position_from_local,
+                          self = root](float x, float y) {
+        // The scrollbar lanes are overlays on the editor surface: pressing
+        // them must not place the caret or start a text selection before the
+        // host begins dragging the bar.
+        if (point_on_scrollbar(self, props, x, y)) return;
         if (props.on_pointer_down) props.on_pointer_down();
         if (minimap::pointer_down(ui, props, state, x, y)) return;
         const uint32_t pos = position_from_local(x, y);
@@ -457,6 +555,7 @@ void attach_pointer(Element& root, EditorState& state, Ui& ui,
         state.motion.goal_valid = false;
         state.pointer_dragging = true;
         input::touch(ui, props, state, false);
+        reveal_caret(ui, props, state);
     });
     root.on_hover_move([&state, &ui, props, position_from_local](float x, float y) {
         if (minimap::hover_move(ui, props, state, x, y)) return;

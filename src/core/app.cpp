@@ -248,6 +248,30 @@ struct AppState final : Ui {
         m_scroll_active = true;
         m_needs_render = true;
     }
+    void set_scroll_offset_x(std::string_view key, float x) override {
+        const std::string k(key);
+        float applied = x;
+        if (frame.root() != kInvalidNode && !key.empty()) {
+            for (NodeId id = 0; id < NodeId(frame.node_count()); ++id) {
+                Node& node = frame.node(id);
+                if (!node.style.scroll.enabled || node.scroll_key != key) continue;
+                layout::set_scroll_offset(frame, id, node.scroll_offset, x);
+                node.scroll_target_x = node.scroll_offset_x;
+                node.scroll_animating_x = false;
+                applied = node.scroll_offset_x;
+                break;
+            }
+        }
+        m_scroll_offsets_x[k] = applied;
+        m_scroll_targets_x[k] = applied;
+        const double now = glfwGetTime();
+        if (m_scroll_next_time <= 0.0 || m_scroll_last_time <= 0.0) {
+            m_scroll_last_time = now - m_refresh_interval;
+        }
+        m_scroll_next_time = now;
+        m_scroll_active = true;
+        m_needs_render = true;
+    }
     bool scroll_into_view(std::string_view key, float margin) override {
         if (key.empty() || frame.root() == kInvalidNode) return false;
         NodeId target = kInvalidNode;

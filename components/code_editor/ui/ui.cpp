@@ -200,7 +200,13 @@ Element build(Ui& ui, const CodeEditorProps& props_in) {
     // Pointer zones via BambooUI's cursor API: the code body is an I-beam,
     // the gutter forces the arrow, and the scroll viewport (whose scrollbar
     // lane is hit-tested as the viewport itself) forces the arrow too.
+    // Horizontal scrolling needs the content at its natural width: the
+    // viewport is a column scroll container, so align_self Start opts out of
+    // cross-axis stretch and min_w 100% keeps short documents filling the
+    // lane while long lines contribute their real width to scroll_max_x.
     Element content = div().flex_row().cursor(Cursor::IBeam);
+    content.style().align_self = Align::Start;
+    content.min_w(pct(100.0f));
     content.child(gutter);
     content.child(lines);
 

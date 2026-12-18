@@ -119,6 +119,24 @@ struct EmbeddedState final : Ui {
         m_scrollAnimating = false;
         m_needsRender = true;
     }
+    void set_scroll_offset_x(std::string_view key, float x) override {
+        const std::string k(key);
+        float applied = x;
+        if (frame.root() != kInvalidNode && !key.empty()) {
+            for (NodeId id = 0; id < NodeId(frame.node_count()); ++id) {
+                Node& node = frame.node(id);
+                if (!node.style.scroll.enabled || node.scroll_key != key) continue;
+                layout::set_scroll_offset(frame, id, node.scroll_offset, x);
+                node.scroll_target_x = node.scroll_offset_x;
+                node.scroll_animating_x = false;
+                applied = node.scroll_offset_x;
+                break;
+            }
+        }
+        m_scroll_offsets_x[k] = applied;
+        m_scroll_targets_x[k] = applied;
+        m_needsRender = true;
+    }
 
     void show_overlay(std::string id, const Props& props, float x, float y) override {
         m_overlay.visible = true;
