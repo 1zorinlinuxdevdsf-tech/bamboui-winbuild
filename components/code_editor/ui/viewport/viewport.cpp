@@ -73,6 +73,53 @@ float measure_prefix_runs(std::string_view line, uint32_t byte_col,
     return width;
 }
 
+// Widest line of the whole document, independent of which virtual rows are
+// currently built. In the mono editor the widest line wins on display
+// columns; measure that line in the real font so proportional overrides stay
+// close. Cached per revision + size + family so vertical scrolling / hover /
+// caret repaints do no document scan.
+float document_max_line_width(logic::EditorState& state, const CodeEditorProps& props) {
+    const uint32_t rev = state.buffer.revision();
+    if (state.doc_width_rev == rev && state.doc_width_size == props.size &&
+        state.doc_width_family == props.font_family) {
+        return state.doc_max_line_width;
+    }
+    const std::string& text = state.buffer.text();
+    size_t best_start = 0, best_len = 0;
+    uint32_t best_cols = 0;
+    auto consider = [&](size_t start, size_t len) {
+        uint32_t cols = 0;
+        for (size_t i = start; i < start + len; ++i) {
+            const unsigned char c = static_cast<unsigned char>(text[i]);
+            if (c == '\t') cols += 4;
+            else if ((c & 0xC0) != 0x80) ++cols;
+        }
+        if (cols > best_cols || (cols == best_cols && len > best_len)) {
+            best_cols = cols;
+            best_start = start;
+            best_len = len;
+        }
+    };
+    size_t line_start = 0;
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '\n') {
+            consider(line_start, i - line_start);
+            line_start = i + 1;
+        }
+    }
+    if (line_start < text.size() || text.empty()) consider(line_start, text.size() - line_start);
+    float width = 0.0f;
+    if (best_len > 0) {
+        width = measure_prefix(std::string_view(text).substr(best_start, best_len), best_len,
+                               props.size, props.font_family);
+    }
+    state.doc_width_rev = rev;
+    state.doc_width_size = props.size;
+    state.doc_width_family = props.font_family;
+    state.doc_max_line_width = width;
+    return width;
+}
+
 std::pair<Element, Element> build_columns(Ui& ui, const CodeEditorProps& props,
                                           logic::EditorState& state, const Theme& theme) {
     const Geometry geometry = geometry_for(ui, props, state);
@@ -171,6 +218,12 @@ std::pair<Element, Element> build_columns(Ui& ui, const CodeEditorProps& props,
         std::max(corner_radius(props.radius_tr), corner_radius(props.radius_br));
     Element lines = div().flex_col().pl(geometry.pad_x).pr(right_corner);
     lines.style().position = PositionMode::Relative;
+    // Keep the horizontal scroll extent pinned to the whole document even
+    // though only the visible virtual rows are built. Otherwise scrolling
+    // vertically changes the built window's widest line and the horizontal
+    // scrollbar thumb visibly stretches/shrinks as lines enter/leave it.
+    lines.min_w(px(geometry.pad_x + document_max_line_width(state, props) +
+                   right_corner));
 
     // Bezier (Monaco-style) selection: one smoothed polygon over every
     // visible band, painted under the glyphs. Bands are collected here in

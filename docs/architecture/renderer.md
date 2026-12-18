@@ -156,6 +156,13 @@ fontanería y estado redundante:
   `DawnAllowUndefinedLoadStoreOp` (con fallback a `Load` cuando la feature
   no está); el clear parcial se salta si el daño ya queda cubierto por el
   frame completo, y el damage se recorta por nodo/viewport antes del pase.
+- **Scroll por traslación:** un viewport que solo cambia de offset reutiliza
+  la región retenida desplazada y repinta los bordes expuestos. Las
+  scrollbars viven en espacio de ventana (no se mueven con el contenido):
+  además de dañar su track actual, se daña el track desplazado por delta,
+  porque la copia trasladada arrastra sus píxeles viejos y dejaría un rastro
+  al scrollear en el otro eje (la barra horizontal estirada al scrollear
+  verticalmente, o la vertical al scrollear en horizontal).
 - **Rect shader:** fast path de círculos en `shaders/rect.wgsl` para no
   evaluar el SDF genérico de rect redondeado en formas circulares.
 - **Escena de estrés:** `examples/effects_lab` pone todo junto (liquid

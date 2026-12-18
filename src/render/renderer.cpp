@@ -3172,11 +3172,37 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                                 }
                             }
                             if (cn.scrollbar_track.w > 0.0f &&
-                                cn.scrollbar_track.h > 0.0f)
+                                cn.scrollbar_track.h > 0.0f) {
                                 translation_damage.push_back(cn.scrollbar_track);
+                                // Scrollbars stay fixed in window space; the
+                                // shifted copy drags their old pixels along
+                                // with the content. Clear the shifted ghost
+                                // as well as the real track or vertical
+                                // scrolling smears the horizontal bar (and
+                                // horizontal scrolling smears the vertical).
+                                if (std::fabs(udx) > 1e-4f || std::fabs(udy) > 1e-4f) {
+                                    Rect ghost{cn.scrollbar_track.x + udx,
+                                               cn.scrollbar_track.y + udy,
+                                               cn.scrollbar_track.w,
+                                               cn.scrollbar_track.h};
+                                    ghost = intersect_rect(inflate1(ghost), region);
+                                    if (ghost.w > 0.0f && ghost.h > 0.0f)
+                                        translation_damage.push_back(ghost);
+                                }
+                            }
                             if (cn.scrollbar_x_track.w > 0.0f &&
-                                cn.scrollbar_x_track.h > 0.0f)
+                                cn.scrollbar_x_track.h > 0.0f) {
                                 translation_damage.push_back(cn.scrollbar_x_track);
+                                if (std::fabs(udx) > 1e-4f || std::fabs(udy) > 1e-4f) {
+                                    Rect ghost{cn.scrollbar_x_track.x + udx,
+                                               cn.scrollbar_x_track.y + udy,
+                                               cn.scrollbar_x_track.w,
+                                               cn.scrollbar_x_track.h};
+                                    ghost = intersect_rect(inflate1(ghost), region);
+                                    if (ghost.w > 0.0f && ghost.h > 0.0f)
+                                        translation_damage.push_back(ghost);
+                                }
+                            }
                             for (const Rect& r : later_overlap)
                                 if (r.w > 0.0f && r.h > 0.0f)
                                     translation_damage.push_back(r);

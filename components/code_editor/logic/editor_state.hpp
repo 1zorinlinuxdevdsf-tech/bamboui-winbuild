@@ -151,6 +151,14 @@ struct EditorState {
     std::string measure_family;
     std::vector<uint32_t> measure_stops;
     std::vector<float> measure_widths;
+    // Full-document horizontal extent, cached per buffer revision + font.
+    // The viewport children are virtualized to the visible window; without
+    // this the scrollbar thumb width would change while scrolling vertically
+    // whenever a longer/shorter line enters the built window.
+    uint32_t doc_width_rev = UINT32_MAX;
+    float doc_width_size = -1.0f;
+    std::string doc_width_family;
+    float doc_max_line_width = 0.0f;
 };
 
 EditorState& editor_state_for(std::string_view name);

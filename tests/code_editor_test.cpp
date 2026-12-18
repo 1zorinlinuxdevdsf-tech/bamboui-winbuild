@@ -1285,6 +1285,46 @@ int main() {
             detail::set_frame(&frame);
         }
 
+        // ── Horizontal extent stays fixed while vertical window changes ─────
+        {
+            TestUi vw_ui;
+            Frame vw_frame;
+            code_editor::CodeEditorProps props;
+            props.name = "vwidth_stable";
+            props.size = 12.0f;
+            props.minimap = code_editor::MinimapOptions{};
+            props.minimap->enabled = false;
+            std::string text;
+            for (uint32_t i = 0; i < 260; ++i) {
+                if (i == 2) text += std::string(300, 'a') + "\n";
+                else if (i == 200) text += std::string(420, 'b') + "\n";
+                else text += "short line " + std::to_string(i) + "\n";
+            }
+            props.value = text;
+            const std::string key = props.name + "::scroll";
+            const float line_h = ui::viewport::line_height_for(props.size);
+            auto metrics_at = [&](uint32_t first_line, uint32_t gen) {
+                vw_ui.scroll_y[key] = float(first_line) * line_h;
+                vw_frame.begin(600.0f, 400.0f, gen);
+                detail::set_frame(&vw_frame);
+                Element root = code_editor::build(vw_ui, props);
+                vw_frame.append(vw_frame.root(), root.id());
+                layout::compute(vw_frame, vw_frame.root(), 600.0f, 400.0f, 1.0f);
+                const NodeId vp = find_scroll_node(vw_frame, root.id(), key);
+                check(vp != kInvalidNode, "virtualized editor viewport exists");
+                if (vp == kInvalidNode) return std::pair<float, float>{0.0f, 0.0f};
+                const Node& n = vw_frame.node(vp);
+                return std::pair<float, float>{n.scroll_max_x, n.scrollbar_x_thumb.w};
+            };
+            const auto top = metrics_at(0, 1);
+            const auto mid = metrics_at(100, 2);
+            check(top.first > 0.0f && near(top.first, mid.first, 0.01f) &&
+                      near(top.second, mid.second, 0.01f),
+                  "horizontal scrollbar extent stays fixed while vertical scroll swaps the built window");
+            code_editor::close_editor(props.name);
+            detail::set_frame(&frame);
+        }
+
         detail::set_frame(nullptr);
     }
 

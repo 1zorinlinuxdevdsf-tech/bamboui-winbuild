@@ -278,6 +278,12 @@ vertical; `mode_x = ScrollbarMode::Hidden` (o `scrollbar_x: "hidden"` en el
 manifiesto) oculta solo la barra horizontal manteniendo el pan automático
 del caret.
 
+El ancho de scroll horizontal cubre el **documento completo** (cacheado por
+revisión del buffer + tamaño/familia de fuente), no solo las filas de la
+ventana virtualizada: al scrollear verticalmente la barra horizontal mantiene
+su thumb y su rango aunque entren o salgan líneas más largas o más cortas en
+la ventana construida.
+
 El contenido reserva además **ocho líneas en blanco por debajo de la última
 línea**, como cualquier editor: se puede seguir desplazando bastante más y el
 caret nunca queda pegado al borde inferior. Cuando el caret entra en esa zona,
