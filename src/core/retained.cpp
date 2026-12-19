@@ -239,7 +239,7 @@ uint64_t hash_key(std::string_view key) {
     return h.h;
 }
 
-uint64_t node_layout_hash(const Node& n) {
+uint64_t node_layout_hash_impl(const Node& n, bool include_text) {
     Hasher h;
     hash_style_layout(h, n.style);
     h.u8(uint8_t(n.kind));
@@ -249,13 +249,17 @@ uint64_t node_layout_hash(const Node& n) {
     h.boolean(n.splitter);
     h.boolean(n.split_style_panels);
     h.str(n.split_key);
-    if (n.kind != NodeKind::Text) h.str(n.text);
+    if (include_text && n.kind != NodeKind::Text) h.str(n.text);
     h.str(n.image_path);
     h.u8(uint8_t(n.image_fit));
     h.str(n.icon_svg);
     h.scalar(n.font);
     h.f(n.resolved_font_size);
     return h.h;
+}
+
+uint64_t node_layout_hash(const Node& n) {
+    return node_layout_hash_impl(n, true);
 }
 
 float text_inner_width(const Node& n) {
@@ -273,20 +277,21 @@ float text_inner_width(const Node& n) {
     return std::max(0.0f, inner);
 }
 
-bool text_change_is_paint_only(const Frame& frame, NodeId id, const Node& n,
-                                  const Entry& prev) {
+bool text_change_is_paint_only_fields(const Frame& frame, const Node& n,
+                                      float prev_inner_w, float prev_w,
+                                      float prev_h, int prev_lines) {
     if (n.kind != NodeKind::Text) return false;
     for (const TextRun& r : n.runs) {
         if (r.link) return false;
     }
     txt::TextProps props = txt::props_from_style(n.style, n.resolved_font_size, n.text);
     props.runs = n.runs;
-    const txt::Metrics m = txt::measure(n.font, props, n.text, prev.text_inner_w);
+    const txt::Metrics m = txt::measure(n.font, props, n.text, prev_inner_w);
     constexpr float eps = 0.02f;
-    const bool same_height = std::fabs(m.height - prev.measured_text_h) <= eps &&
-                             m.lines == prev.text_lines;
+    const bool same_height = std::fabs(m.height - prev_h) <= eps &&
+                             m.lines == prev_lines;
     if (!same_height) return false;
-    if (std::fabs(m.width - prev.measured_text_w) <= eps) return true;
+    if (std::fabs(m.width - prev_w) <= eps) return true;
     // Width changed: safe only when the layout constrains this box's width, so
     // the intrinsic width cannot move ancestors/siblings. Parent column stretch
     // and block flow constrain the cross width; an explicit width does too.
@@ -301,8 +306,15 @@ bool text_change_is_paint_only(const Frame& frame, NodeId id, const Node& n,
             if (align == Align::Stretch || align == Align::Auto) return true;
         }
     }
-    (void)id;
     return false;
+}
+
+bool text_change_is_paint_only(const Frame& frame, NodeId id, const Node& n,
+                                  const Entry& prev) {
+    (void)id;
+    return text_change_is_paint_only_fields(frame, n, prev.text_inner_w,
+                                            prev.measured_text_w,
+                                            prev.measured_text_h, prev.text_lines);
 }
 
 void refresh_text_layout(Frame& frame, NodeId id) {
@@ -790,6 +802,186 @@ void RetainedScene::finalize(const Frame& frame, NodeId root, const LayoutContex
     m_text_hashes.clear();
     m_path_hashes.clear();
     m_child_hashes.clear();
+}
+
+namespace {
+
+uint64_t audit_structure_hash(const Frame& frame, NodeId id) {
+    const Node& n = frame.node(id);
+    Hasher h;
+    h.str(n.key);
+    h.mix(uint64_t(n.parent == kInvalidNode ? 0xFFFFFFFFu : n.parent));
+    h.mix(uint64_t(n.children.size()));
+    for (NodeId c : n.children) {
+        h.mix(uint64_t(c));
+        if (c < frame.node_count()) h.str(frame.node(c).key);
+    }
+    return h.h;
+}
+
+uint64_t audit_issue_signature(uint64_t generation, NodeId id, uint64_t issue) {
+    Hasher h;
+    h.mix(generation);
+    h.mix(id);
+    h.mix(issue);
+    return h.h;
+}
+
+bool audit_rect_near(const Rect& a, const Rect& b, float eps = 1e-3f) {
+    return std::fabs(a.x - b.x) <= eps && std::fabs(a.y - b.y) <= eps &&
+           std::fabs(a.w - b.w) <= eps && std::fabs(a.h - b.h) <= eps;
+}
+
+} // namespace
+
+void PaintAudit::reset() {
+    m_saved.clear();
+    m_seen.clear();
+    m_generation = 0;
+    m_emitted = 0;
+    m_valid = false;
+}
+
+void PaintAudit::capture(const Frame& frame, NodeId root, uint64_t generation) {
+    if (generation != m_generation) {
+        m_seen.clear();
+        m_emitted = 0;
+        m_generation = generation;
+    }
+    m_saved.clear();
+    m_valid = false;
+    if (root == kInvalidNode || root >= frame.node_count()) return;
+    m_saved.assign(frame.node_count(), Saved{});
+    std::vector<NodeId> stack;
+    stack.push_back(root);
+    while (!stack.empty()) {
+        const NodeId id = stack.back();
+        stack.pop_back();
+        if (id >= frame.node_count() || m_saved[id].present) continue;
+        const Node& n = frame.node(id);
+        Saved sv;
+        sv.present = true;
+        sv.parent = n.parent;
+        sv.layout_core_hash = node_layout_hash_impl(n, false);
+        sv.text_hash = hash_text(n.text);
+        sv.structure_hash = audit_structure_hash(frame, id);
+        sv.child_count = uint32_t(n.children.size());
+        sv.measured_text_w = n.measured_text_w;
+        sv.measured_text_h = n.measured_text_h;
+        sv.text_lines = n.text_lines;
+        sv.text_inner_w = text_inner_width(n);
+        sv.rect = n.rect;
+        m_saved[id] = sv;
+        for (auto it = n.children.rbegin(); it != n.children.rend(); ++it) {
+            stack.push_back(*it);
+        }
+    }
+    m_valid = true;
+}
+
+size_t PaintAudit::check(const Frame& frame, NodeId root, uint64_t generation,
+                         bool emit) {
+    (void)root;
+    if (!m_valid) return 0;
+    if (generation != m_generation) {
+        m_seen.clear();
+        m_emitted = 0;
+        m_generation = generation;
+    }
+    size_t issues = 0;
+    auto report = [&](NodeId id, uint64_t issue, std::string_view detail) {
+        ++issues;
+        const uint64_t sig = audit_issue_signature(generation, id, issue);
+        for (uint64_t seen : m_seen) {
+            if (seen == sig) return;
+        }
+        if (m_seen.size() < 256) m_seen.push_back(sig);
+        if (!emit || m_emitted >= 64) return;
+        ++m_emitted;
+        if (id < frame.node_count()) {
+            const Node& n = frame.node(id);
+            std::fprintf(stderr, "[paint-audit] gen=%llu node=%u key=\"%s\": %.*s\n",
+                         static_cast<unsigned long long>(generation), unsigned(id),
+                         n.key.c_str(), int(detail.size()), detail.data());
+        } else {
+            std::fprintf(stderr, "[paint-audit] gen=%llu: %.*s\n",
+                         static_cast<unsigned long long>(generation),
+                         int(detail.size()), detail.data());
+        }
+    };
+
+    if (frame.node_count() != m_saved.size()) {
+        char msg[160];
+        std::snprintf(msg, sizeof(msg),
+                      "structural change: node count %zu -> %zu (manual paint-only must not alter the tree)",
+                      m_saved.size(), frame.node_count());
+        report(kInvalidNode, 0, msg);
+    }
+    const size_t limit = std::min<size_t>(m_saved.size(), frame.node_count());
+    for (size_t i = 0; i < limit; ++i) {
+        const NodeId id = NodeId(i);
+        const Node& n = frame.node(id);
+        const Saved& prev = m_saved[i];
+        if (prev.present != true) continue;
+        if (audit_structure_hash(frame, id) != prev.structure_hash) {
+            report(id, 1,
+                   "structural change (parent/children/key/order); paint-only callbacks must not edit the tree");
+        }
+        const bool layout_fields_changed =
+            node_layout_hash_impl(n, false) != prev.layout_core_hash;
+        if (layout_fields_changed) {
+            report(id, 2,
+                   "layout-affecting style/node fields changed (use a binding/default rebuild or request_repaint)");
+        }
+        if (hash_text(n.text) != prev.text_hash && !layout_fields_changed) {
+            const bool safe_text = text_change_is_paint_only_fields(
+                frame, n, prev.text_inner_w, prev.measured_text_w,
+                prev.measured_text_h, prev.text_lines);
+            if (!safe_text) {
+                report(id, 3,
+                       "text change alters metrics outside a constrained/fixed box (layout and hitboxes stay stale)");
+            }
+        }
+        if (!audit_rect_near(prev.rect, n.rect)) {
+            bool in_fixed = false;
+            // A fixed leaf may resize/position itself; a leaf with definite
+            // width+height is its own fixed box, otherwise it needs an
+            // unchanged fixed-size ancestor (the viewport root is a wrapper,
+            // not a content box, so it does not whitelist every change).
+            if (n.children.empty() && n.style.width.is_definite() &&
+                n.style.height.is_definite() && id != frame.root()) {
+                in_fixed = true;
+            }
+            int guard = 0;
+            for (NodeId cur = n.parent; !in_fixed && cur != kInvalidNode &&
+                                             cur < frame.node_count() && guard++ < 256;
+                 cur = frame.node(cur).parent) {
+                if (cur == frame.root()) break;
+                const Node& anc = frame.node(cur);
+                if (!anc.style.width.is_definite() ||
+                    !anc.style.height.is_definite()) {
+                    continue;
+                }
+                if (cur >= m_saved.size() || !m_saved[cur].present) continue;
+                const Saved& as = m_saved[cur];
+                if (!audit_rect_near(as.rect, anc.rect, 0.5f)) continue;
+                if (node_layout_hash_impl(anc, false) != as.layout_core_hash) continue;
+                if (audit_structure_hash(frame, cur) != as.structure_hash) continue;
+                constexpr float eps = 0.5f;
+                if (n.rect.x >= anc.rect.x - eps && n.rect.y >= anc.rect.y - eps &&
+                    n.rect.x + n.rect.w <= anc.rect.x + anc.rect.w + eps &&
+                    n.rect.y + n.rect.h <= anc.rect.y + anc.rect.h + eps) {
+                    in_fixed = true;
+                    break;
+                }
+            }
+            if (!in_fixed) {
+                report(id, 4,
+                       "geometry changed outside an unchanged fixed-size box (set_bounds/bind_bounds require a fixed box)");
+            }
+        }
+    }
+    return issues;
 }
 
 } // namespace bamboo::retained

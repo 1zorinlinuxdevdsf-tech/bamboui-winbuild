@@ -54,15 +54,22 @@ public:
     [[nodiscard]] virtual int held_modifiers() const { return 0; }
     virtual void request_repaint() = 0;
 
-    // Paint-only repaint: renders the existing tree again without rebuilding or
-    // running layout. Use it together with set_paint_update() to animate nodes
-    // in place. Hosts without a retained tree fall back to request_repaint().
+    // ADVANCED/LEGACY escape hatch for manual paint-only updates. Normal apps
+    // do not need it: write a Signal/State value and attach Element::bind_*
+    // (the default automatic path classifies paint/layout and damages only
+    // the changed rects). Use request_paint() together with set_paint_update()
+    // only after profiling a hot path whose layout is static. Hosts without a
+    // retained tree fall back to request_repaint().
     virtual void request_paint() { request_repaint(); }
 
-    // Registers a callback run before every rendered frame (both rebuild and
-    // paint-only frames) after layout. Mutate nodes through find(key) to update
-    // their paint state in place. Rebuilds replace the callback. Hosts without
-    // retained rendering may ignore it.
+    // ADVANCED/LEGACY escape hatch (prefer Element::bind_style/bind_text/
+    // bind_bounds). Registers a callback run before every rendered frame (both
+    // rebuild and paint-only frames) after layout; mutate nodes through
+    // find(key) to update paint-only state in place inside a fixed box. Do not
+    // change layout-affecting fields, text metrics outside constrained boxes,
+    // geometry outside a fixed box or the tree structure: use
+    // request_repaint()/bindings for that. Rebuilds replace the callback.
+    // BAMBOO_PAINT_AUDIT=1 warns about those violations in debug runs.
     virtual void set_paint_update(std::function<void()> /*update*/) {}
 
     // Re-evaluates every retained Element::bind_* callback on the next frame
@@ -71,9 +78,10 @@ public:
     // changed). Hosts without retained bindings may ignore it.
     virtual void refresh_bindings() {}
 
-    // Returns the node carrying the given Element::key() in the current frame,
-    // or an invalid Element when no node has that key. Handles stay valid until
-    // the next rebuild; resolving by key is O(log keys).
+    // ADVANCED helper for the manual set_paint_update() escape hatch: returns
+    // the node carrying Element::key() in the current frame, or invalid when
+    // absent. Handles stay valid until the next rebuild; resolving by key is
+    // O(log keys). Prefer Element::bind_* callbacks, which do not need find().
     [[nodiscard]] virtual Element find(std::string_view /*key*/) { return {}; }
 
     // Focuses the editable node whose edit key is `key` on the next frame (for

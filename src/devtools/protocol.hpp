@@ -121,6 +121,9 @@ struct DevSnapshot {
     float w = 0.0f;
     float h = 0.0f;
     float scale = 1.0f;
+    // Update that produced this frame: global / structural /
+    // layout-incremental / paint(bindings) / manual.
+    std::string update{};
     // What the picker is over and has selected in the app, or -1.
     int hover = -1;
     int selected = -1;

@@ -2,6 +2,7 @@
 // bindings — all headless, exercising the same modules App::run() uses.
 
 #include <bamboo/bamboo.hpp>
+#include <bamboo/core/inspector.hpp>
 #include <bamboo/core/state.hpp>
 #include <bamboo/ui/signal.hpp>
 
@@ -399,6 +400,64 @@ void test_incremental_fuzz() {
     (void)same_text_w;
 }
 
+void test_update_mode_and_paint_audit() {
+    Frame f;
+    f.begin(300.0f, 200.0f, 77);
+    detail::set_frame(&f);
+    Element root = div().w(px(200.0f)).h(px(100.0f)).flex_col().gap(2.0f).key("root");
+    Element header = div().w(pct(100.0f)).h(px(30.0f)).key("header");
+    Element pill = div().w(px(20.0f)).h(px(10.0f)).key("pill");
+    header.child(pill);
+    root.child(header);
+    Element label = text("A").text_size(12.0f).key("label");
+    root.child(label);
+    f.append(f.root(), root.id());
+    layout::resolve_inheritance(f, f.root());
+    layout::compute(f, f.root(), 300.0f, 200.0f, 1.0f);
+    const NodeId root_element = root.id();
+    const NodeId header_id = header.id();
+    const NodeId pill_id = pill.id();
+
+    retained::PaintAudit audit;
+    audit.capture(f, f.root(), f.generation());
+    f.node(pill_id).style.bg = rgb(0x123456);
+    check(audit.check(f, f.root(), f.generation(), false) == 0,
+          "paint-only manual change passes audit");
+
+    audit.capture(f, f.root(), f.generation());
+    Rect moved = f.node(pill_id).rect;
+    moved.x += 5.0f;
+    f.node(pill_id).rect = moved;
+    check(audit.check(f, f.root(), f.generation(), false) == 0,
+          "geometry inside fixed ancestor passes audit");
+
+    audit.capture(f, f.root(), f.generation());
+    Rect root_rect = f.node(root_element).rect;
+    root_rect.x += 8.0f;
+    f.node(root_element).rect = root_rect;
+    check(audit.check(f, f.root(), f.generation(), false) >= 1,
+          "geometry outside fixed box is flagged");
+
+    audit.capture(f, f.root(), f.generation());
+    f.node(header_id).style.gap = 6.0f;
+    check(audit.check(f, f.root(), f.generation(), false) >= 1,
+          "layout-affecting manual change is flagged");
+
+    f.set_update_mode(UpdateMode::PaintBindings);
+    check(std::string(update_mode_name(f.update_mode())) == "paint(bindings)",
+          "frame update mode name");
+    check(inspect_update_mode(f) == "update=paint(bindings)",
+          "inspector exposes update mode");
+    InspectOptions opts;
+    opts.show_update_mode = true;
+    const std::string dump = inspect_tree(f, opts);
+    check(dump.rfind("update=paint(bindings)\n", 0) == 0,
+          "inspect_tree can prepend update mode");
+    f.set_update_mode(UpdateMode::LayoutIncremental);
+    check(std::string(update_mode_name(f.update_mode())) == "layout-incremental",
+          "incremental update mode name");
+}
+
 } // namespace
 
 int main() {
@@ -411,6 +470,7 @@ int main() {
     test_bindings();
     test_state_binding();
     test_incremental_fuzz();
+    test_update_mode_and_paint_audit();
     if (g_failures == 0) {
         std::printf("retained tests passed\n");
         return 0;

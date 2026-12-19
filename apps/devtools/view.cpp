@@ -254,6 +254,7 @@ Element canvas_panel(Ui& ui, const Theme& t, const protocol::DevSnapshot& snapsh
     std::string caption_text = "Layout · " + std::to_string(int(std::lround(app_w))) +
                                "×" + std::to_string(int(std::lround(app_h))) + " · " +
                                std::to_string(snapshot.nodes.size()) + " nodos";
+    if (!snapshot.update.empty()) caption_text += " · update=" + snapshot.update;
     if (const protocol::DevNode* node = find_node(snapshot, selected)) {
         caption_text += "   ·   " + describe_node(*node);
     }

@@ -123,6 +123,7 @@ void Client::run(int port) {
                 pending.title = fields.text("title");
                 pending.hover = fields.integer("hover", -1);
                 pending.selected = fields.integer("sel", -1);
+                pending.update = fields.text("update");
                 pending.valid = true;
             } else if (fields.type == "node") {
                 protocol::DevNode node;

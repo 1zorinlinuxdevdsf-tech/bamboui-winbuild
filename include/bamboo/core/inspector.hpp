@@ -16,12 +16,18 @@ struct InspectOptions {
     size_t max_text = 48;
     // Print nodes with a zero-sized rect too.
     bool include_collapsed = true;
+    // Prepend one `update=<mode>` line (global/structural/layout-incremental/
+    // paint(bindings)/manual) describing how the frame was produced.
+    bool show_update_mode = false;
 };
 
 // One line per node, indented by depth:
 //   id=12 div (0,0,200,100) bg=#221111 text="Hola"
 std::string inspect_tree(const Frame& frame, InspectOptions options = {},
                          NodeId root = kInvalidNode);
+
+// Header describing the update mode of the frame ("update=<mode>").
+std::string inspect_update_mode(const Frame& frame);
 
 // Root-to-leaf path of the deepest node whose rect contains (x, y), paint
 // order applied (later siblings win). Empty when nothing contains the point.

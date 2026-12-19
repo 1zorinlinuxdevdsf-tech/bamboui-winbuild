@@ -207,6 +207,7 @@ void publish(const Frame& frame, std::string_view title, float scale) {
     // window always needs both, and one line keeps them consistent.
     field_int(out, "hover", int(detail::hovered()));
     field_int(out, "sel", int(detail::selected()));
+    field_text(out, "update", update_mode_name(frame.update_mode()));
     out += '\n';
 
     for (NodeId id = 0; id < frame.node_count(); ++id) {

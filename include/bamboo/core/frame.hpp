@@ -403,6 +403,30 @@ struct Node {
     float baseline = 0.0f;
 };
 
+// How the frame currently held in the Frame was produced. This is diagnostic
+// state (shown by devtools/inspector and BAMBOO_DAMAGE_DEBUG), not an input to
+// rendering; hosts update it as they classify each update.
+enum class UpdateMode : uint8_t {
+    None,
+    Global,          // rebuild with full layout (viewport/font/theme/layout full)
+    Structural,      // rebuild that changed nodes/keys/order
+    LayoutIncremental, // retained fixed-box relayout, no full build
+    PaintBindings,   // default retained paint path (bindings or paint-only frame)
+    Manual,          // legacy Ui::set_paint_update paint-only callback
+};
+
+[[nodiscard]] inline constexpr const char* update_mode_name(UpdateMode mode) {
+    switch (mode) {
+        case UpdateMode::Global: return "global";
+        case UpdateMode::Structural: return "structural";
+        case UpdateMode::LayoutIncremental: return "layout-incremental";
+        case UpdateMode::PaintBindings: return "paint(bindings)";
+        case UpdateMode::Manual: return "manual";
+        case UpdateMode::None: break;
+    }
+    return "none";
+}
+
 // Per-frame element storage. Nodes are recycled between frames: capacity is
 // retained, so steady-state frames do not allocate.
 class Frame {
@@ -461,6 +485,10 @@ public:
     [[nodiscard]] uint32_t measured_node_count() const { return m_measured_node_count; }
     void set_measured_node_count(uint32_t count) { m_measured_node_count = count; }
 
+    // Diagnostic classification of the update that produced this frame.
+    [[nodiscard]] UpdateMode update_mode() const { return m_update_mode; }
+    void set_update_mode(UpdateMode mode) { m_update_mode = mode; }
+
 private:
     std::vector<Node> m_nodes;
     size_t m_next = 0;
@@ -474,6 +502,7 @@ private:
     uint32_t m_layout_epoch = 0;
     uint32_t m_measured_generation = 0xFFFFFFFFu;
     uint32_t m_measured_node_count = 0xFFFFFFFFu;
+    UpdateMode m_update_mode = UpdateMode::None;
     std::vector<PendingBinding> m_pending_bindings{};
 };
 

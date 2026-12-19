@@ -136,6 +136,7 @@ struct AppState final : Ui {
     std::map<std::string, NodeId, std::less<>> m_key_index;
     // Retained scene + live bindings: the default automatic update path.
     retained::RetainedScene m_retained;
+    retained::PaintAudit m_paint_audit;
     bindings::BindingEngine m_bindings;
     std::vector<const SignalBase*> m_pending_signals;
     std::vector<std::string> m_pending_state_keys;
@@ -2500,10 +2501,22 @@ void rebuild_key_index(AppState& state) {
     }
 }
 
-void run_paint_update(AppState& state) {
+bool paint_audit_enabled() {
+    static const bool enabled = [] {
+        const char* e = std::getenv("BAMBOO_PAINT_AUDIT");
+        return e && std::atoi(e) != 0;
+    }();
+    return enabled;
+}
+
+void run_paint_update(AppState& state, bool mark_manual = true) {
     if (!state.m_paint_update) return;
+    const bool audit = paint_audit_enabled();
+    if (audit) state.m_paint_audit.capture(state.frame, state.frame.root(), state.m_generation);
     detail::set_frame(&state.frame);
     state.m_paint_update();
+    if (audit) (void)state.m_paint_audit.check(state.frame, state.frame.root(), state.m_generation, true);
+    if (mark_manual) state.frame.set_update_mode(UpdateMode::Manual);
 }
 
 void draw_frame(AppState& state, bool allow_partial = true,
@@ -2682,6 +2695,7 @@ void process_pending_bindings(AppState& state) {
                      total.damage.size(), total.layout_changed ? 1 : 0);
     }
     if (total.layout_changed) {
+        state.frame.set_update_mode(UpdateMode::Global);
         layout::compute(state.frame, state.frame.root(), state.m_logical_w,
                         state.m_logical_h, state.m_scale);
         if (!state.m_bindings.empty()) state.m_bindings.apply_all(state.frame, true, false);
@@ -2693,6 +2707,7 @@ void process_pending_bindings(AppState& state) {
         state.m_explicit_damage.clear();
         state.m_needs_render = true;
     } else if (!total.damage.empty() || total.full) {
+        state.frame.set_update_mode(UpdateMode::PaintBindings);
         state.m_explicit_damage = std::move(total.damage);
         state.m_explicit_damage_full = total.full;
         state.m_has_explicit_damage = true;
@@ -2760,6 +2775,7 @@ void refresh_metrics(AppState& state, bool configure_gpu = true) {
         state.m_key_index.clear();
         state.m_bindings.reset();
         state.m_retained.reset();
+        state.m_paint_audit.reset();
         state.m_pending_signals.clear();
         state.m_pending_state_keys.clear();
         state.m_pending_all_bindings = false;
@@ -4321,6 +4337,7 @@ int App::run(const WindowOptions& options, const Theme& theme,
         }
 
         if (state.m_resize) refresh_metrics(state);
+        state.frame.set_update_mode(UpdateMode::None);
         process_pending_bindings(state);
 
         // While a scroll glide is running, pending rebuilds wait until it
@@ -4431,6 +4448,19 @@ int App::run(const WindowOptions& options, const Theme& theme,
                 return !e || std::atoi(e) != 0;
             }();
             if (!layout_reuse_env) retained_analysis.mode = retained::LayoutMode::Full;
+            {
+                UpdateMode mode = UpdateMode::Global;
+                if (retained_analysis.change == retained::ChangeClass::Global) {
+                    mode = UpdateMode::Global;
+                } else if (retained_analysis.change == retained::ChangeClass::Structural) {
+                    mode = UpdateMode::Structural;
+                } else if (retained_analysis.mode == retained::LayoutMode::Incremental) {
+                    mode = UpdateMode::LayoutIncremental;
+                } else if (retained_analysis.mode == retained::LayoutMode::Skip) {
+                    mode = UpdateMode::PaintBindings;
+                }
+                state.frame.set_update_mode(mode);
+            }
             bool full_layout_done = false;
             if (retained_analysis.mode == retained::LayoutMode::Full) {
                 layout::compute(state.frame, state.frame.root(), state.m_logical_w,
@@ -4516,7 +4546,7 @@ int App::run(const WindowOptions& options, const Theme& theme,
 
             if (!scrolling_now) {
                 state.m_needs_render = false;
-                run_paint_update(state);
+                run_paint_update(state, false);
             }
 
             // Resolve what the pointer is over against the tree that was just
@@ -4717,6 +4747,7 @@ int App::run(const WindowOptions& options, const Theme& theme,
                 state.m_dirty = true;
             }
             state.m_needs_render = false;
+            state.frame.set_update_mode(UpdateMode::PaintBindings);
             run_paint_update(state);
             devtools::publish(state.frame, options.title, state.m_scale);
             const auto draw_begin = std::chrono::steady_clock::now();
@@ -4754,7 +4785,8 @@ int App::run(const WindowOptions& options, const Theme& theme,
             state.m_needs_render = false;
             state.m_has_explicit_damage = false;
             state.m_explicit_damage.clear();
-            run_paint_update(state);
+            state.frame.set_update_mode(UpdateMode::Global);
+            run_paint_update(state, false);
             if (devtools::detail::track(state.frame, state.m_mouse_x, state.m_mouse_y,
                                         state.m_pointer_inside)) {
                 state.m_dirty = true;
@@ -4767,6 +4799,9 @@ int App::run(const WindowOptions& options, const Theme& theme,
             // pixels only (or run layout in place when a binding asks for it):
             // re-render the existing laid-out frame instead of rebuilding.
             state.m_needs_render = false;
+            if (state.frame.update_mode() == UpdateMode::None) {
+                state.frame.set_update_mode(UpdateMode::PaintBindings);
+            }
             run_paint_update(state);
             render::Renderer::DamageHint hint;
             const render::Renderer::DamageHint* hint_ptr = nullptr;

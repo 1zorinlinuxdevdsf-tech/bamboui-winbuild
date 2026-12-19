@@ -24,6 +24,7 @@ void Frame::begin(float width, float height, uint32_t generation) {
     m_generation = generation;
     m_viewport = Rect{0.0f, 0.0f, width, height};
     m_root = create(NodeKind::Container);
+    m_update_mode = UpdateMode::None;
     m_pending_bindings.clear();
 }
 
@@ -35,6 +36,7 @@ void Frame::reset() {
     m_prev_count = 0;
     m_root = kInvalidNode;
     m_selection = TextSelection{};
+    m_update_mode = UpdateMode::None;
 }
 
 NodeId Frame::create(NodeKind kind, std::string_view text) {

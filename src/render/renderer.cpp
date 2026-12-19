@@ -3491,13 +3491,13 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
             float area = 0.0f;
             for (const Rect& r : m_damage) area += r.w * r.h;
             std::fprintf(stderr,
-                         "[dmg] f=%llu partial=%d full=%d reason=%d rects=%zu area=%.3fm phys=%ux%u ret=%ux%u valid=%d nodes=%u vp=%.0fx%.0f\n",
+                         "[dmg] f=%llu partial=%d full=%d reason=%d rects=%zu area=%.3fm phys=%ux%u ret=%ux%u valid=%d nodes=%u vp=%.0fx%.0f update=%s\n",
                          static_cast<unsigned long long>(++dbg_frame),
                          m_partial ? 1 : 0, m_damage_full ? 1 : 0, full_reason, m_damage.size(),
                          double(area) / 1.0e6, phys_w, phys_h, m_retained_w,
                          m_retained_h, m_retained_valid ? 1 : 0,
                          unsigned(frame.node_count()), frame.viewport().w,
-                         frame.viewport().h);
+                         frame.viewport().h, update_mode_name(frame.update_mode()));
             for (size_t i = 0; i < m_damage.size() && i < 6; ++i) {
                 const Rect& r = m_damage[i];
                 std::fprintf(stderr, "[dmg]   rect%zu %.0f,%.0f %.0fx%.0f\n", i,

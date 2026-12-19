@@ -65,8 +65,15 @@ bool contains_point(const Node& node, float x, float y) {
 
 } // namespace
 
+std::string inspect_update_mode(const Frame& frame) {
+    std::string out = "update=";
+    out += update_mode_name(frame.update_mode());
+    return out;
+}
+
 std::string inspect_tree(const Frame& frame, InspectOptions options, NodeId root) {
     std::string out;
+    if (options.show_update_mode) out += inspect_update_mode(frame) + "\n";
     if (root == kInvalidNode) root = frame.root();
     if (root == kInvalidNode || root >= frame.node_count()) return out;
     dump_node(frame, root, 0, options, out);

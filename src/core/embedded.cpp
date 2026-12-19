@@ -12,6 +12,7 @@
 #include "../layout/layout.hpp"
 #include "../render/renderer.hpp"
 #include "../text/text_internal.hpp"
+#include "retained.hpp"
 
 #include <GLFW/glfw3.h>
 
@@ -34,6 +35,7 @@ struct EmbeddedState final : Ui {
     render::Renderer m_renderer;
     std::function<Element(Ui&)> m_build;
     std::function<void()> m_paintUpdate;
+    retained::PaintAudit m_paintAudit;
     std::map<std::string, NodeId, std::less<>> m_keyIndex;
     GLFWwindow* m_window = nullptr;
 
@@ -317,13 +319,28 @@ void rebuild(EmbeddedState& s) {
             .count();
     s.m_dirty = false;
     s.m_needsRender = true;
+    s.frame.set_update_mode(UpdateMode::Global);
+}
+
+bool embedded_paint_audit_enabled() {
+    static const bool enabled = [] {
+        const char* e = std::getenv("BAMBOO_PAINT_AUDIT");
+        return e && std::atoi(e) != 0;
+    }();
+    return enabled;
 }
 
 void draw(EmbeddedState& s) {
     s.m_needsRender = false;
     if (s.m_paintUpdate) {
+        const bool audit = embedded_paint_audit_enabled();
+        if (audit) s.m_paintAudit.capture(s.frame, s.frame.root(), s.m_generation);
         detail::set_frame(&s.frame);
         s.m_paintUpdate();
+        if (audit) (void)s.m_paintAudit.check(s.frame, s.frame.root(), s.m_generation, true);
+        s.frame.set_update_mode(UpdateMode::Manual);
+    } else if (s.frame.update_mode() == UpdateMode::None) {
+        s.frame.set_update_mode(UpdateMode::PaintBindings);
     }
     if (wgpu::TextureView view = s.m_gpu.begin_frame()) {
         s.m_renderer.render(s.frame, Theme::current(), view,
@@ -459,12 +476,16 @@ std::vector<std::uint8_t> Embedded::render(int width, int height) {
     s.m_logicalW = static_cast<float>(width);
     s.m_logicalH = static_cast<float>(height);
     s.m_scale = 1.0f;
+    bool rebuilt = false;
     if (s.m_dirty) {
         rebuild(s);
+        rebuilt = true;
         // BAMBOO_INSPECT dumps the laid-out tree once per rebuild: the same
         // inspector developers get in the windowed app, usable headless.
         if (std::getenv("BAMBOO_INSPECT")) {
-            std::fputs(inspect_tree(s.frame).c_str(), stderr);
+            InspectOptions opts;
+            opts.show_update_mode = true;
+            std::fputs(inspect_tree(s.frame, opts).c_str(), stderr);
             const std::vector<NodeId> path =
                 inspect_path_at(s.frame, s.m_mouseX, s.m_mouseY);
             std::fputs("[hit path] ", stderr);
@@ -477,11 +498,14 @@ std::vector<std::uint8_t> Embedded::render(int width, int height) {
         // it out instead of rebuilding every component.
         layout::compute(s.frame, s.frame.root(), s.m_logicalW, s.m_logicalH, s.m_scale);
         s.m_reflow = false;
+        s.frame.set_update_mode(UpdateMode::Global);
         // Inspectors that follow an interactive gesture (wheel, splitter) need
         // the post-reflow tree too, not only the one from the last rebuild.
         if (std::getenv("BAMBOO_INSPECT")) {
             std::fputs("[reflow]\n", stderr);
-            std::fputs(inspect_tree(s.frame).c_str(), stderr);
+            InspectOptions opts;
+            opts.show_update_mode = true;
+            std::fputs(inspect_tree(s.frame, opts).c_str(), stderr);
         }
     }
 
@@ -504,8 +528,14 @@ std::vector<std::uint8_t> Embedded::render(int width, int height) {
 
     s.m_needsRender = false;
     if (s.m_paintUpdate) {
+        const bool audit = embedded_paint_audit_enabled();
+        if (audit) s.m_paintAudit.capture(s.frame, s.frame.root(), s.m_generation);
         detail::set_frame(&s.frame);
         s.m_paintUpdate();
+        if (audit) (void)s.m_paintAudit.check(s.frame, s.frame.root(), s.m_generation, true);
+        if (!rebuilt) s.frame.set_update_mode(UpdateMode::Manual);
+    } else if (!rebuilt && s.frame.update_mode() == UpdateMode::None) {
+        s.frame.set_update_mode(UpdateMode::PaintBindings);
     }
     if (wgpu::TextureView view = impl.offscreen.beginFrame()) {
         s.m_renderer.render(s.frame, Theme::current(), view,

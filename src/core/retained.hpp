@@ -45,6 +45,43 @@ struct Analysis {
     size_t paint_dirty = 0;
 };
 
+// Debug-only checker for the legacy manual Ui::set_paint_update() callback.
+// It captures layout signatures/geometry before the callback and reports
+// mutations that break paint-only assumptions: layout-affecting fields or
+// structure changed, text metrics changed outside a constrained/fixed box, or
+// geometry changed outside an unchanged fixed-size ancestor. Uses the same
+// retained signatures/classification as RetainedScene; generic, no keys or
+// scene names are special-cased. Only called when BAMBOO_PAINT_AUDIT is on.
+class PaintAudit {
+public:
+    void capture(const Frame& frame, NodeId root, uint64_t generation);
+    // Returns the number of paint-only violations found. When emit=true each
+    // unique (generation, node, issue) is printed to stderr once (capped).
+    [[nodiscard]] size_t check(const Frame& frame, NodeId root, uint64_t generation,
+                               bool emit = true);
+    void reset();
+
+private:
+    struct Saved {
+        bool present = false;
+        NodeId parent = kInvalidNode;
+        uint64_t layout_core_hash = 0;
+        uint64_t text_hash = 0;
+        uint64_t structure_hash = 0;
+        uint32_t child_count = 0;
+        float measured_text_w = 0.0f;
+        float measured_text_h = 0.0f;
+        int text_lines = 0;
+        float text_inner_w = 0.0f;
+        Rect rect{};
+    };
+    std::vector<Saved> m_saved{};
+    std::vector<uint64_t> m_seen{};
+    uint64_t m_generation = 0;
+    size_t m_emitted = 0;
+    bool m_valid = false;
+};
+
 // Hash of the style fields that influence measure/arrange. Paint-only fields
 // (colors, radii, shadows, opacity, transforms, effects...) are excluded.
 [[nodiscard]] uint64_t layout_style_hash(const Style& style);

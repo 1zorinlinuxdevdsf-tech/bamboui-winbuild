@@ -972,12 +972,18 @@ public:
         return *this;
     }
 
-    // ── retained bindings (live values) ───────────────────────────────────
+    // ── retained bindings (live values) — RECOMMENDED DEFAULT ─────────────
     // Declarative hot values evaluated in place on the retained tree without
     // rebuilding or re-laying out. Bindings are re-created by every build and
     // take effect immediately; when a dependency changes (a Signal write or a
     // State key write that the view did not read during build) the engine
     // applies the callback, diffs the node and repaints only the damage.
+    //
+    // Normal apps use these for labels, counters, progress bars and animated
+    // values; the automatic engine chooses paint-only, retained geometry,
+    // incremental layout or full layout as needed. The manual
+    // set_paint_update/request_paint/find/text_value/set_bounds path below is
+    // an advanced escape hatch for profiled hot paths with static layout.
     //
     // bind_style mutates a copy of the node Style; layout-affecting fields
     // (width/height/font/gap/...) automatically trigger a layout pass instead
@@ -988,7 +994,8 @@ public:
     // fixed container): the callback receives the current node box and the
     // parent box and must keep the result inside the parent when it wants a
     // paint-only update. The classic Ui::set_paint_update/request_paint pair
-    // stays available as a low-level escape hatch.
+    // stays available only as an advanced/legacy escape hatch for static-
+    // layout hot paths (see BAMBOO_PAINT_AUDIT).
     Element& bind_style(std::function<void(Style&)> fn,
                         std::initializer_list<const SignalBase*> signals = {},
                         std::initializer_list<std::string_view> state_keys = {}) {
@@ -1045,10 +1052,14 @@ public:
         return *this;
     }
 
-    // Paint-only helpers (pair with Ui::set_paint_update): replace the text of
-    // a plain label or override a node's painted box in place. Layout and hit
-    // testing are not updated; use request_repaint() when structure/size of
-    // other nodes must change. The renderer re-measures changed text on paint.
+    // ADVANCED/LEGACY paint-only helpers (pair with Ui::set_paint_update and
+    // Ui::find): only for hot paths with static layout; prefer bind_text() /
+    // bind_bounds(). Replace the text of a plain label or override a node's
+    // painted box in place inside a fixed box. Layout and hit testing are not
+    // updated; use request_repaint()/bindings when structure, sizes, text
+    // metrics or children must change. The renderer re-measures changed text
+    // on paint. BAMBOO_PAINT_AUDIT=1 warns on layout-affecting or unfixed-box
+    // mutations.
     Element& text_value(std::string_view value) {
         detail::frame().node(m_id).text.assign(value);
         return *this;
@@ -1083,8 +1094,9 @@ inline Element text(std::string_view value) {
 inline Element spacer() { return div().grow(); }
 
 // Width of a single-line plain label with the default font, matching the
-// layout used by text(...) nodes. Useful for paint-only updates that resize a
-// pill/card around changing text without a full rebuild.
+// layout used by text(...) nodes. Useful inside bind_bounds() callbacks (or
+// the advanced manual paint-only escape hatch) that resize a pill/card around
+// changing text without a full rebuild.
 float measure_text_width(std::string_view text, float size,
                          FontWeight weight = FontWeight::Regular);
 
