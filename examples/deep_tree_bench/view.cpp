@@ -42,6 +42,11 @@ struct BenchState {
     uint64_t frame = 0;
     bool armed = false;
     bool animate = true;
+    // Paint-only experiment: static layout + in-place updates of bars, active
+    // leaf texts and the frame pill. Default (false) keeps the v3 dynamic
+    // layout rebuild path.
+    bool paint_only = false;
+    bool static_layout = false;
     bool log_fps = false;
     uint64_t fps_frames = 0;
     std::chrono::steady_clock::time_point fps_start{};
@@ -68,6 +73,10 @@ BenchState& state() {
         }
         const char* anim = std::getenv("BENCH_ANIM");
         out.animate = !anim || std::string(anim) != "0";
+        const char* po = std::getenv("BENCH_PAINT_ONLY");
+        out.paint_only = po && std::string(po) != "0";
+        const char* sl = std::getenv("BENCH_STATIC_LAYOUT");
+        out.static_layout = out.paint_only || (sl && std::string(sl) != "0");
         const char* fps = std::getenv("BENCH_FPS");
         out.log_fps = fps && std::string(fps) != "0";
         out.fps_start = std::chrono::steady_clock::now();
@@ -102,13 +111,19 @@ void arm_tick(Ui& ui) {
         st.armed = false;
         st.frame += 1;
         advance_leaves(st);
-        // Normal path: request a full rebuild + layout on the next frame.
-        ui.request_repaint();
+        if (st.paint_only) {
+            ui.request_paint();
+            arm_tick(ui);
+        } else {
+            // Normal path: request a full rebuild + layout on the next frame.
+            ui.request_repaint();
+        }
     });
 }
 
 Element make_leaf(int index, uint64_t frame) {
     BenchState& s = state();
+    char key_buf[48];
     const LeafData& data = s.leaves[size_t(index)];
     const uint32_t value = data.value;
     const uint32_t progress =
@@ -120,10 +135,17 @@ Element make_leaf(int index, uint64_t frame) {
 
     Element card = div().flex_col().gap(1.0f).p(1.0f).rounded(4.0f)
                        .bg(kSurface).border(1.0f, accent);
-    card.child(label(text_buf, 8.5f, kFg, FontWeight::Bold));
+    Element leaf_text = label(text_buf, 8.5f, kFg, FontWeight::Bold);
+    std::snprintf(key_buf, sizeof(key_buf), "deep.leaf_text.%d", index);
+    leaf_text.key(key_buf);
+    card.child(leaf_text);
 
     Element track = div().w(pct(100.0f)).h(px(3.0f)).bg(kSurfaceAlt);
+    std::snprintf(key_buf, sizeof(key_buf), "deep.track.%d", index);
+    track.key(key_buf);
     Element fill = div().h(pct(100.0f)).w(pct(float(progress))).bg(accent);
+    std::snprintf(key_buf, sizeof(key_buf), "deep.fill.%d", index);
+    fill.key(key_buf);
     track.child(fill);
     card.child(track);
     return card;
@@ -137,7 +159,8 @@ Element make_node(int depth, int& leaf_index, uint64_t frame, float grow_weight)
         return leaf;
     }
 
-    const float gap = 2.0f + float((frame + uint64_t(depth)) % 3u);
+    const uint64_t lf = state().static_layout ? 0u : frame;
+    const float gap = 2.0f + float((lf + uint64_t(depth)) % 3u);
     const bool horizontal = (depth % 2) == 0;
 
     Element node = div().p(1.0f).gap(gap);
@@ -151,8 +174,8 @@ Element make_node(int depth, int& leaf_index, uint64_t frame, float grow_weight)
     }
 
     if (depth < kSplitLevels) {
-        const float w0 = float(5 + ((frame + uint64_t(depth)) % 2u));
-        const float w1 = float(5 + ((frame + uint64_t(depth) + 1u) % 2u));
+        const float w0 = float(5 + ((lf + uint64_t(depth)) % 2u));
+        const float w1 = float(5 + ((lf + uint64_t(depth) + 1u) % 2u));
         node.child(make_node(depth + 1, leaf_index, frame, w0));
         node.child(make_node(depth + 1, leaf_index, frame, w1));
     } else {
@@ -160,6 +183,69 @@ Element make_node(int depth, int& leaf_index, uint64_t frame, float grow_weight)
     }
     node.grow(grow_weight).basis(px(0.0f));
     return node;
+}
+
+// Paint-only update for the static-layout mode: each tick changes 32 bar
+// widths, 4 active leaf labels and the header frame pill without rebuilding
+// or re-laying out the 383-node tree.
+void paint_update(Ui& ui) {
+    BenchState& s = state();
+    if (!s.paint_only) return;
+
+    char frame_text[32];
+    std::snprintf(frame_text, sizeof(frame_text), "FRAME %04llu",
+                  static_cast<unsigned long long>(s.frame));
+    const float frame_w =
+        measure_text_width(frame_text, 11.0f, FontWeight::SemiBold);
+    Element pill = ui.find("deep.frame_pill");
+    Element pill_label = ui.find("deep.frame_pill_text");
+    if (pill.valid() && pill_label.valid()) {
+        Rect pr = pill.rect();
+        const Rect tr = pill_label.rect();
+        const float chrome = pr.w - tr.w;
+        const float new_w = frame_w + chrome;
+        const float right = pr.x + pr.w;
+        const float dx = new_w - pr.w;
+        pr.x = right - new_w;
+        pr.w = new_w;
+        pill.set_bounds(pr);
+        Rect nr = tr;
+        nr.x += dx;
+        nr.w = frame_w;
+        pill_label.set_bounds(nr).text_value(frame_text);
+    }
+
+    for (int i = 0; i < kLeaves; ++i) {
+        const LeafData& data = s.leaves[size_t(i)];
+        char key[48];
+        std::snprintf(key, sizeof(key), "deep.track.%d", i);
+        Element track = ui.find(key);
+        std::snprintf(key, sizeof(key), "deep.fill.%d", i);
+        Element fill = ui.find(key);
+        if (track.valid() && fill.valid()) {
+            const uint32_t progress =
+                uint32_t((uint64_t(data.progress) +
+                          s.frame * uint64_t(1 + i % 5)) % 101u);
+            const Rect tr = track.rect();
+            Rect fr = fill.rect();
+            fr.x = tr.x;
+            fr.y = tr.y;
+            fr.w = tr.w * (float(progress) / 100.0f);
+            fr.h = tr.h;
+            fill.set_bounds(fr).w(pct(float(progress)));
+        }
+        if ((i % 8) == int(s.frame % 8u)) {
+            char text[24];
+            std::snprintf(text, sizeof(text), "L%03d %03u", i, data.value);
+            std::snprintf(key, sizeof(key), "deep.leaf_text.%d", i);
+            Element leaf_text = ui.find(key);
+            if (leaf_text.valid()) {
+                Rect lr = leaf_text.rect();
+                lr.w = measure_text_width(text, 8.5f, FontWeight::Bold);
+                leaf_text.set_bounds(lr).text_value(text);
+            }
+        }
+    }
 }
 
 } // namespace
@@ -210,13 +296,20 @@ Element build(Ui& ui) {
     std::snprintf(frame_text, sizeof(frame_text), "FRAME %04llu",
                   static_cast<unsigned long long>(s.frame));
     Element pill = div().flex().items_center().h(px(26.0f)).px(10.0f)
-                       .rounded(8.0f).bg(kPillBg).border(1.0f, kPillBorder);
-    pill.child(label(frame_text, 11.0f, kPillFg, FontWeight::SemiBold));
+                       .rounded(8.0f).bg(kPillBg).border(1.0f, kPillBorder)
+                       .key("deep.frame_pill");
+    Element frame_label = label(frame_text, 11.0f, kPillFg, FontWeight::SemiBold);
+    frame_label.key("deep.frame_pill_text");
+    pill.child(frame_label);
     header.child(pill);
     root.child(header);
 
     int leaf_index = 0;
     root.child(make_node(0, leaf_index, s.frame, 1.0f));
+
+    if (s.paint_only) {
+        ui.set_paint_update([&ui]() { paint_update(ui); });
+    }
     return root;
 }
 
