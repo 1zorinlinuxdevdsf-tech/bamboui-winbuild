@@ -540,6 +540,19 @@ add_custom_command(TARGET bamboo_random_bench_example POST_BUILD
         "$<TARGET_FILE_DIR:bamboo_random_bench_example>/assets"
     COMMENT "Copying BamboUI assets")
 
+# ── Deep tree benchmark scene (paired with egui/iced/GPUI/Rune) ──────────
+add_executable(bamboo_deep_tree_bench_example
+    examples/deep_tree_bench/main.cpp
+    examples/deep_tree_bench/view.cpp)
+target_link_libraries(bamboo_deep_tree_bench_example PRIVATE bamboo)
+target_include_directories(bamboo_deep_tree_bench_example PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/examples/deep_tree_bench")
+add_custom_command(TARGET bamboo_deep_tree_bench_example POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets"
+        "$<TARGET_FILE_DIR:bamboo_deep_tree_bench_example>/assets"
+    COMMENT "Copying BamboUI assets")
+
 # ── Snake example (playable game with public APIs) ───────────────────────
 add_executable(bamboo_snake_example
     examples/snake/main.cpp
