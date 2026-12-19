@@ -100,9 +100,17 @@ paint-only, override de geometría o layout. No hace falta llamar a
 `set_paint_update`/`request_paint`. Detalle y ejemplos en
 [Actualizaciones retenidas y bindings](../guides/retained-updates.md).
 
-Escape hatch de bajo nivel: `text_value(s)`, `set_bounds(rect)` y
-`Ui::find(key)` (pensados para `Ui::set_paint_update`), más
-`Ui::refresh_bindings()`.
+**Camino recomendado:** los bindings son el default automático para toda app
+normal (labels, contadores, barras, listas, valores animados); el motor elige
+paint-only, geometría retenida, layout incremental o full según corresponda.
+Ver [guía de decisión](../guides/paint-only-guide.md).
+
+**Avanzado/legacy (escape hatch):** `Element::text_value(s)`,
+`Element::set_bounds(rect)`, `Ui::find(key)`, `Ui::set_paint_update()` y
+`Ui::request_paint()`. Solo para hot paths perfilados con layout estático y
+caja fija; no actualizan layout/hit-testing/foco/scroll/hijos y pueden dejar
+la UI incoherente si se usan mal. Verificá con `BAMBOO_PAINT_AUDIT=1`.
+`Ui::refresh_bindings()` reevalúa todos los bindings en el próximo frame.
 
 ## Composición
 

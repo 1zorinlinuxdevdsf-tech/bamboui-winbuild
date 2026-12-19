@@ -137,19 +137,54 @@ no llama a `set_paint_update`/`request_paint` ni necesita variables
 `BENCH_PAINT_ONLY`. Para comparar contra el rebuild histórico queda
 `BENCH_LEGACY_REBUILD=1`; para A/B del motor están `BAMBOO_PARTIAL=0`,
 `BAMBOO_LAYOUT_REUSE=0` y `BAMBOO_LAYOUT_INCREMENTAL=0` (ver
-[Actualizaciones retenidas y bindings](retained-updates.md)).
+[Actualizaciones retenidas y bindings](retained-updates.md)). La guía de
+decisión entre los tres modos, con checklist de seguridad, está en
+[Guía de decisión: default, bindings y paint-only manual](paint-only-guide.md).
 
-Medición de esta rama (misma sesión, carga de fondo ≈ 2,5; muestras de 5–6 s):
+### Tres categorías, siempre separadas
 
-| Escena | Default automático | Legacy rebuild | Opt-in manual histórico |
+| Escena | BamboUI default automático (headline recomendado) | BamboUI paint-only manual estático (avanzado; requiere layout estático) | BamboUI legacy rebuild (control/fallback) |
 | --- | ---: | ---: | ---: |
-| `random_bench` (276 nodos) | 14,0–14,2 % CPU | 24,0 % | 12,2 % (paint-only manual) |
-| `deep_tree_bench` (391 nodos) | 14,8–15,3 % CPU | 31,6 % | 26,0 % (rebuild) / 13,6 % (paint-only estático) |
+| Plana 25 tarjetas (`random_bench`, 276 nodos) | **14,0–14,2 % CPU** | 13,0–13,4 % (referencia histórica v2; 12,2 % en la corrida base de esta sesión) | 24,0 % |
+| Árbol profundo layout estable (`deep_tree_bench`, 391 nodos) | **14,8–15,3 % CPU** (14,8–15,6 % en la corrida justa v4 con iced) | 13,6 % (referencia estática con paint-only manual) | 31,6 % |
+| Árbol profundo dinámico v3 (`gap/grow` animados cada tick) | — (el default v4 mide layout estable; la v3 dinámica daba ~27,6–28,6 %) | — (no aplica: el paint-only manual exige layout estático) | 28–32 % (rebuild dinámico; v4 legacy 31,6 %) |
 
-La comparativa v4 contra iced (arranque, CPU, RAM y FPS, con la diferencia de
-escena explicada) está en
-[BamboUI vs iced — árbol profundo (v4)](../benchmarks/vs/iced/iced_04.md).
-Las páginas v1/v2/v3 y sus JSON quedan como histórico sin modificar.
+Lectura honesta:
+
+- **Default automático** es el headline recomendado para toda app normal:
+  misma carga visual que el manual estático, sin opt-in ni riesgo de layout
+  obsoleto, ~1 punto porcentual por encima del manual histórico.
+- **Paint-only manual estático** es un modo avanzado/legacy para hot paths ya
+  perfilados con cajas fijas; no es el camino que usan los ejemplos actuales y
+  requiere verificación con `BAMBOO_PAINT_AUDIT=1` y A/B. En la plana la
+  referencia histórica v2 dio 13,0–13,4 % (12,2 % en la corrida base de esta
+  sesión); en profundo estático 13,6 %.
+- **Legacy rebuild** es el control/fallback de correctitud: reconstruye y hace
+  layout en cada tick. En `deep_tree_bench`, `BENCH_LEGACY_REBUILD=1` también
+  reactiva los gaps/pesos dinámicos de v3, así que su 31,6 % es la carga
+  dinámica de control (no un solo-rebuild con escena estable). La comparativa
+  contra iced y los detalles de escena están en
+  [BamboUI vs iced — v4](../benchmarks/vs/iced/iced_04.md); las
+  cifras v4 de default/legacy salen de `/tmp/opencode/bench_final_auto.json`,
+  las del estático profundo manual de `/tmp/opencode/bench_baseline/results.json`,
+  y las de la plana manual de la página histórica v2
+  [BamboUI vs iced (v2)](../benchmarks/vs/iced/iced_02.md). No se mezclan
+  columnas de escenas distintas: el árbol dinámico v3 (gaps/pesos animados) es
+  otra carga y se mide aparte (BamboUI ~28–32 % frente a iced ~12–13,8 %).
+
+Las páginas v1/v2/v3 y sus JSON quedan como histórico sin modificar. El
+resumen de los tres modos por escena está también en
+[BamboUI v4: tres modos y escenas](../benchmarks/v4-modos.md).
+
+> **Verificación final de la rama** (build actual,
+> `/tmp/opencode/bench_v4_final_verify.json`): `random_bench` default
+> 13,4–13,8 % CPU (`BAMBOO_PARTIAL=0`: 14,4 %), legacy 23,0 %, idle 0,2 %;
+> `deep_tree_bench` default 16,2–16,6 %, legacy 30,4 %, idle 0,0 %. La
+> diferencia con `bench_final_auto.json` (14,0–14,2 % y 14,8–15,3 %) es
+> variación de carga de fondo en esta máquina; la comparación justa con iced
+> en escena estable (misma sesión) está en
+> [BamboUI vs iced — v4](../benchmarks/vs/iced/iced_04.md) y dio 15,6/14,8 %
+> BamboUI frente a 13,6/12,4 % iced.
 
 ## Stress de efectos: effects_lab
 

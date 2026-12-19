@@ -15,6 +15,14 @@ normal no llama a `set_paint_update()` ni a `request_paint()`: si escribe un
 estado o un `Signal` que alimenta un binding de pintura, el motor actualiza
 solo esos nodos y repinta solo el daño.
 
+> **Nivel recomendado por defecto:** este camino automático es el que debería
+> usar toda app normal. La API manual de paint-only (`set_paint_update`,
+> `request_paint`, `find`, `text_value`, `set_bounds`) y el rebuild legacy
+> (`request_repaint`) siguen disponibles como escape hatch avanzado y
+> fallback de correctitud; la guía de decisión con checklist de seguridad,
+> modos expuestos y qué cifras son comparables está en
+> [Guía de decisión: default, bindings y paint-only manual](paint-only-guide.md).
+
 ## El ciclo de actualización por defecto
 
 ```text
@@ -95,7 +103,7 @@ API disponible en `include/bamboo/ui/element.hpp`:
 | `bind_style(fn( Style& ), {&señales}, {"claves"})` | Muta una copia del estilo; si toca un campo de layout el motor hace layout solo, si no repinta daño. |
 | `bind_bg(fn()->Color)`, `bind_opacity`, `bind_text_color`, `bind_border_color` | Atajos de pintura sobre `bind_style`. |
 | `bind_text(fn()->std::string)` | Cambia el texto; clasifica paint-only si las métricas de layout se conservan. |
-| `bind_bounds(fn(Rect actual, Rect padre)->Rect)` | Override de geometría retenida para barras de progreso, pills, sliders, etc. dentro de una caja fija. No mueve los hijos del nodo por sí solo. |
+| `bind_bounds(fn(Rect actual, Rect padre)->Rect)` | Override de geometría retenida para barras de progreso, pills, sliders, etc. dentro de una caja fija. No recalcula el flujo flex ni mueve los hijos del nodo; debe quedar dentro de la caja padre/fija y usarse en hojas o indicadores cuyos hijos también se actualicen. |
 
 Las fuentes se declaran como punteros a `Signal<T>` (base `SignalBase`) y como
 claves de `State`. Un binding sin fuentes se re-evalúa con
@@ -174,27 +182,51 @@ de 64 MiB.
 
 ## Escape hatches y depuración
 
+El modo de update del frame (`global`, `structural`, `layout-incremental`,
+`paint(bindings)`, `manual`) se expone en devtools, en el inspector textual
+(`inspect_update_mode` / `InspectOptions::show_update_mode`) y en
+`BAMBOO_DAMAGE_DEBUG=1` (`update=...`). No cambia el formato existente: es un
+campo/línea adicional.
+
 | API / variable | Uso |
 | --- | --- |
-| `Ui::set_paint_update(cb)` + `Ui::request_paint()` / `Element::find` | Escape hatch manual de bajo nivel; se conserva por compatibilidad. |
+| `Ui::set_paint_update(cb)` + `Ui::request_paint()` / `Element::find` / `text_value` / `set_bounds` | **Avanzado/legacy:** escape hatch manual de bajo nivel solo para hot paths perfilados con layout estático y caja fija. Preferí bindings; leé la [guía de decisión](paint-only-guide.md). |
 | `Ui::refresh_bindings()` | Re-evalúa todos los bindings en el siguiente frame. |
 | `BAMBOO_REBUILD_TRACE=1` | Añade `mode=skip/incremental/full class=paint/layout/structural/global roots=N dirty=N` a la línea `[rebuild]`. |
 | `BAMBOO_UPDATE_TRACE=1` | Tiempos de evaluación de bindings + resolución de herencia y daño por tick. |
 | `BAMBOO_BINDING_TRACE=1` | Desglose por tipo (text/bounds/style) de la evaluación de bindings. |
+| `BAMBOO_PAINT_AUDIT=1` | Verificación debug del escape hatch manual: avisa `[paint-audit]` si cambia campos de layout, estructura, métricas de texto fuera de caja o geometría fuera de una caja fija. Apagado: sin coste en régimen. |
 | `BAMBOO_LAYOUT_INCREMENTAL=0` | Desactiva el relayout incremental (siempre full si hay layout). |
 | `BAMBOO_LAYOUT_REUSE=0` | Fuerza layout completo en cada rebuild (verificación A/B). |
 | `BAMBOO_PARTIAL=0` | Fuerza redraw completo directo (verificación A/B). |
-| `BAMBOO_DAMAGE_DEBUG=1` | Vuelca rects de daño y si el frame fue partial/full. |
+| `BAMBOO_DAMAGE_DEBUG=1` | Vuelca rects de daño, partial/full y `update=<modo>`. |
 
 ## Límites conocidos
 
-- `bind_bounds` es un override explícito: no recalcula el flujo flex ni mueve
-  hijos; úsalo en hojas/indicadores dentro de una caja cuyo padre ya coloca.
+- `bind_bounds` es un override explícito de geometría: no recalcula el flujo
+  flex ni mueve los hijos del nodo por sí solo. Debe quedar dentro del padre o
+  de la caja fija del indicador; úsalo en hojas/indicadores cuyos hijos también
+  se actualicen (p. ej. el pill y su label en el benchmark) y no para cambiar
+  el layout de un contenedor con hijos. `set_bounds` manual tiene exactamente
+  la misma limitación más el aviso de `BAMBOO_PAINT_AUDIT=1`.
 - El layout incremental solo se aplica cuando el cambio queda dentro de una
-  caja con `width` y `height` definidos y sus propiedades externas no cambiaron.
-  Un cambio de gap/fuente en un contenedor auto-sized hace layout completo.
+  caja con `width` y `height` definidos (`px`/`pct`, no `auto`), su firma de
+  layout externa no cambió, el scroll no cambió y hay como máximo 16 raíces a
+  recolocar (si hay más, se hace layout completo). Un cambio de gap/fuente en
+  un contenedor auto-sized hace layout completo. En un tick de binding que
+  cambia layout, el motor actual hace `layout::compute()` completo (no
+  incremental) y lo expone como `global`.
 - La reconciliación estructural keyed reutiliza ramas dentro de cajas fijas; un
-  alta/baja fuera de ellas hace layout completo (seguro).
+  alta/baja que cruza un contenedor auto-sized hace layout completo (seguro).
+- Los frames con efectos de backdrop/blur/vibrancy/liquid glass usan el
+  snapshot clásico por ruta estructural y redibujo completo seguro; un
+  `DamageHint` explícito no se usa en esos frames.
+- Los clips de estado de componentes que se muestrean durante `build()`
+  (p. ej. `switch` y `checkbox`) siguen pidiendo rebuild mientras están
+  activos: es un límite conocido, no se migraron a bindings en esta rama.
+- El escape hatch manual de paint-only no actualiza layout, hitboxes, foco,
+  scroll ni hijos; la auditoría `BAMBOO_PAINT_AUDIT=1` ayuda a detectar malos
+  usos pero no reemplaza el default con bindings.
 - Los bindings se destruyen en cada rebuild y en hot reload; no capturen
   punteros a nodos (`Element`) ni a estado del módulo descargado.
 - Los benches rivales v1–v3 se conservaron tal cual; la comparativa v4 y sus
@@ -202,6 +234,7 @@ de 64 MiB.
 
 ## Siguientes pasos
 
+- [Guía de decisión: default, bindings y paint-only manual](paint-only-guide.md) — tres niveles, checklist y comparabilidad.
 - [Estado](state.md) — `Ui::state()` frente a `Signal<T>`.
 - [Animaciones](animations.md) — clips y motion paint-only.
-- [Benchmarks](benchmarks.md) — medir el antes/después.
+- [Benchmarks](benchmarks.md) — medir el antes/después y las tres categorías.

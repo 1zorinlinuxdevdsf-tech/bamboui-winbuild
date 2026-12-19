@@ -185,7 +185,12 @@ calculados por el motor de bindings. Con un hint:
   tamaño de la textura retenida cambiaron, se fuerza un frame completo.
 - Si hay efectos de backdrop, o no hay hint (rebuild, hover, caret, scroll,
   efectos), se usa el camino clásico de snapshot por ruta estructural y la
-  reutilización por traslación del scroll.
+  reutilización por traslación del scroll. Los frames con cualquier efecto
+  habilitado (`frame_has_any_effect`) ignoran el hint explícito y van por el
+  camino clásico/full seguro.
+- `BAMBOO_DAMAGE_DEBUG=1` incluye `update=<global|structural|layout-incremental|
+paint(bindings)|manual>` en la línea `[dmg]`, leído de `Frame::update_mode()`;
+  el formato previo se conserva y el campo es aditivo.
 
 Los rects del hint se expanden con `style_visual_bounds` (sombras y border
 beam), la misma regla que usa el snapshot. Cualquier animación de textura/

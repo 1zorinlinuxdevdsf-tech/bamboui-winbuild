@@ -9,8 +9,10 @@ summary: "El inspector es una segunda ventana BamboUI que corre como proceso pro
 
 El inspector es una segunda ventana, construida con BamboUI, que corre como
 su propio proceso. Muestra el árbol que la app realmente colocó — ids,
-rectángulos, dirección, padding, gap, texto y tipo de forma — más una consola
-que espeja la salida `BAMBOO_*` de la app.
+rectángulos, dirección, padding, gap, texto y tipo de forma — más el modo de
+update del frame (`global`, `structural`, `layout-incremental`,
+`paint(bindings)` o `manual`) y una consola que espeja la salida `BAMBOO_*` de
+la app.
 
 Nada en la app necesita saber cómo viajan los datos: el core publica el frame
 tras el layout y el inspector lo lee por un socket loopback.
@@ -75,7 +77,7 @@ Un mensaje por línea, campos separados por tabuladores, pares clave=valor:
 
 | Mensaje | Campos |
 | --- | --- |
-| frame | seq w h scale title hover sel |
+| frame | seq w h scale title hover sel update |
 | node | id parent kind x y w h dir gap pad shape caret focused key text |
 | end | cierra un frame |
 | log | level text |
@@ -84,14 +86,20 @@ Un mensaje por línea, campos separados por tabuladores, pares clave=valor:
 Los frames se estrangulan a ~25 por segundo: un inspector lee un árbol, no
 una tasa de frames, y publicar más lento que el paint mantiene la
 serialización fuera del camino caliente. Los frames no leídos se reemplazan,
-no se encolan; las líneas de log sí se encolan (con cota).
+no se encolan; las líneas de log sí se encolan (con cota). El campo `update`
+del mensaje `frame` es aditivo y los campos previos conservan su orden; el
+valor sale de `Frame::update_mode()` y se muestra en la cabecera del canvas.
 
 ## La ventana
 
 - **Inspector** — izquierda: cada nodo, indentado por profundidad, con su
   clave o texto; derecha: el viewport de la app escalado para caber, con un
   rectángulo por nodo dibujado por el componente shapes. El nodo seleccionado
-  se contornea en color de acento.
+  se contornea en color de acento. La leyenda del layout incluye
+  `update=<modo>` para ver si el frame salió del default automático, de un
+  relayout incremental, de un rebuild global/estructural o del escape hatch
+  manual; los nombres y su significado están en la
+  [guía de decisión](paint-only-guide.md).
 - **Consola** — las líneas de log de la app, coloreadas por nivel, las más
   nuevas abajo.
 
@@ -103,7 +111,14 @@ Para tests y capturas CI existe la lectura pura del frame
 ```cpp
 std::string dump = inspect_tree(frame);          // una línea por nodo, indentado
 auto path = inspect_path_at(frame, x, y);        // ruta raíz→hoja bajo un punto
+std::string mode = inspect_update_mode(frame);   // "update=global" / ...
+InspectOptions opts;
+opts.show_update_mode = true;
+std::string with_mode = inspect_tree(frame, opts); // antepone update=<modo>
 ```
+
+El dump de `BAMBOO_INSPECT` en modo embebido ya antepone `update=<modo>`. El
+modo de update también aparece en la línea `[dmg]` con `BAMBOO_DAMAGE_DEBUG=1`.
 
 ## Límites
 

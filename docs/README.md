@@ -58,6 +58,7 @@ int main() {
 | [Markdown](components/markdown.md) | Documento completo: parser GFM + Obsidian, renderer por bloques, código resaltado, tablas, callouts, math, anclas, outline, streaming, edición por bloques y virtualización. |
 | [Estado](guides/state.md) | `Ui::state()` (del host, sobrevive al hot-reload) frente a `Signal<T>`. Componentes controlados. |
 | [Actualizaciones retenidas y bindings](guides/retained-updates.md) | Escena retenida, clasificación paint/layout/estructural/global, layout incremental, `Element::bind_*`, daño explícito y fallbacks. |
+| [Guía de decisión: default, bindings y paint-only manual](guides/paint-only-guide.md) | Tres niveles (default automático recomendado, paint-only manual avanzado, legacy rebuild fallback), checklist de seguridad, trazas y qué estadísticas son comparables. |
 | [Eventos e input](guides/events.md) | Click, hover, drag, texto editable, atajos, foco y portapapeles vía `Ui`. |
 | [Atajos globales](guides/global-shortcuts.md) | Hook de teclado a nivel ventana: handlers en captura, contexto de foco, supresión de texto y caret de superficies. |
 | [Scroll](guides/scroll.md) | `ScrollOptions`, barras cápsula, eje horizontal, `auto_bottom` y virtualización. |
@@ -105,6 +106,7 @@ int main() {
 | [BamboUI vs GPUI](benchmarks/vs/gpui.md) | Comparativa medida con apps idénticas: arranque, CPU, RSS/PSS y desglose completo de RAM. |
 | [BamboUI vs egui](benchmarks/vs/egui.md) | Comparativa medida con apps idénticas: arranque, CPU en reposo y a 60 Hz, RSS/PSS y desglose completo de RAM. |
 | [BamboUI vs iced](benchmarks/vs/iced.md) | Comparativa medida con apps idénticas: arranque, CPU en reposo y a 60 Hz, RSS/PSS y desglose completo de RAM. |
+| [BamboUI v4: tres modos y escenas](benchmarks/v4-modos.md) | Default automático (headline), paint-only manual estático (avanzado) y legacy rebuild (control/fallback): cifras por escena y límites de comparación. |
 | [BamboUI vs Rune](benchmarks/vs/rune.md) | Comparativa medida con apps idénticas: arranque, CPU en reposo y a 60 Hz, RSS/PSS y desglose completo de RAM. |
 
 ### Desarrollo

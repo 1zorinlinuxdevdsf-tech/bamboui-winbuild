@@ -33,17 +33,17 @@ necesitas su API tipada o su lógica, como hace el ejemplo con
 
 | Cabecera | Contenido |
 | --- | --- |
-| `app.hpp` | `WindowOptions`, la interfaz `Ui` (tema, registro, escala, tamaño, `pointer_position`/`held_modifiers`, repaint/bindings (`refresh_bindings`), foco de editables y de superficies (`request_focus`/`surface_focused`/`focus_edit`), hooks globales de teclado (`add_global_key_handler`/`remove_global_key_handler`, `focused_surface_key`, `text_input_focused`, `caret_visible`), portapapeles completo (`can_*`/`get_clipboard_text`/`set_clipboard_text`), diálogo de fichero (`pick_file`), temporizadores, overlay de ventana, controles de ventana, estado, splits, scroll (`scroll_offset`/`scroll_offset_x`/`set_scroll_offset`/`set_scroll_offset_x`) y anim) y `App::run` (dos sobrecargas). |
+| `app.hpp` | `WindowOptions`, la interfaz `Ui` (tema, registro, escala, tamaño, `pointer_position`/`held_modifiers`, repaint/bindings (`refresh_bindings`), foco de editables y de superficies (`request_focus`/`surface_focused`/`focus_edit`), hooks globales de teclado (`add_global_key_handler`/`remove_global_key_handler`, `focused_surface_key`, `text_input_focused`, `caret_visible`), portapapeles completo (`can_*`/`get_clipboard_text`/`set_clipboard_text`), diálogo de fichero (`pick_file`), temporizadores, overlay de ventana, controles de ventana, estado, splits, scroll (`scroll_offset`/`scroll_offset_x`/`set_scroll_offset`/`set_scroll_offset_x`) y anim) y `App::run` (dos sobrecargas). `request_paint`/`set_paint_update`/`find` son escape hatch avanzado/legacy; los bindings (`Element::bind_*` + `Signal`/`State`) son el camino recomendado. |
 | `embedded.hpp` | `Embedded`: modos attach/overlay/offscreen, tick/render y reenvío de input del host. |
 | `embedded_c.h` | (en la raíz de bamboo) ABI C: handles opacos y helpers de construcción de vistas sin C++. |
-| `frame.hpp` | `Frame` y `Node`: la arena por frame, rects, selección de texto, regiones de enlace, callbacks por nodo y bindings pendientes (`BindingSpec`: style/text/bounds + fuentes Signal/State). `Frame::pointer()` da la posición del puntero que vio el host, para efectos de paint que la usan (luz de cursor del cristal). Lo consumes vía `Element`, rara vez directo. |
+| `frame.hpp` | `Frame`, `Node` y `UpdateMode`: la arena por frame, rects, selección de texto, regiones de enlace, callbacks por nodo, bindings pendientes (`BindingSpec`: style/text/bounds + fuentes Signal/State) y el modo de update diagnóstico (`global`/`structural`/`layout-incremental`/`paint(bindings)`/`manual`, `update_mode_name`). `Frame::pointer()` da la posición del puntero que vio el host, para efectos de paint que la usan (luz de cursor del cristal). Lo consumes vía `Element`, rara vez directo. |
 | `events.hpp` | `PointerEvent` / `KeyEvent` para hosts que conducen su propio input. |
 | `keyboard.hpp` | `KeyMod`, `KeyAction`, `GlobalKeyEvent`, `KeyResult`, `GlobalKeyHandler`: el contrato del hook de teclado global que se registra en `Ui`. |
 | `state.hpp` | `State`: el almacén del host (float/int/bool/string por clave, con hook de cambio por clave y tracking de lecturas durante `build()` para bindings retenidos). |
 | `dragdrop.hpp` | `DropEvent`, `DragSession` y las consultas dragdrop:: de solo lectura del gesto en curso. |
 | `shortcuts.hpp` | `Shortcut` (SelectAll/Copy/Cut/Paste) y la política global en `shortcuts::`. |
 | `hot.hpp` / `hot_module.hpp` | Configuración y contrato del módulo recargable (símbolos, ABI, estado de recarga por fases). |
-| `inspector.hpp` | `inspect_tree` e `inspect_path_at`: lectura textual del frame sin ventana. |
+| `inspector.hpp` | `inspect_tree`, `inspect_path_at` e `inspect_update_mode` (modo de update del frame; `InspectOptions::show_update_mode` lo antepone al dump): lectura textual del frame sin ventana. |
 | `bench.hpp` | `bench::Snapshot`/`Counters`: el JSON del primer frame para benchmarks. |
 | `log.hpp` | Niveles y macros `BAMBOO_TRACE/INFO/WARN/ERROR`, más el sink único para el espejo de devtools. |
 

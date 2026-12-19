@@ -44,8 +44,12 @@ P0 — skeleton + renderer + text.
 Known gaps: `clip()` is parsed but not enforced, draw order is rects-then-glyphs
 per frame, no MSAA (analytic AA only). The retained scene reuses geometry and
 relayouts fixed-box branches incrementally; structural changes outside fixed
-boxes still fall back to full layout. See
-[docs/guides/retained-updates.md](docs/guides/retained-updates.md).
+boxes still fall back to full layout. Normal apps use retained bindings and the
+automatic update path; `Ui::set_paint_update`/`request_paint()` remains an
+advanced static-layout escape hatch (auditable with `BAMBOO_PAINT_AUDIT=1`) and
+legacy rebuild is the correctness fallback. See
+[docs/guides/retained-updates.md](docs/guides/retained-updates.md) and
+[docs/guides/paint-only-guide.md](docs/guides/paint-only-guide.md).
 
 ## Build
 

@@ -80,12 +80,15 @@ Los inputs siguen la misma idea con texto: el campo edita un buffer del host y a
 
 ## Bindings vivos
 
-Para valores que cambian a menudo (contadores, progreso, texto de estado) puedes
-dejar de leerlos en `build()` y adjuntarlos al nodo con `bind_text`,
-`bind_style`/`bind_bg` o `bind_bounds`. El binding recibe su fuente
-(`Signal` o clave de `State`) y el motor decide automáticamente si basta un
-repaint o hace falta layout. Ejemplo completo y reglas de clasificación en
-[Actualizaciones retenidas y bindings](retained-updates.md).
+Para valores que cambian a menudo (contadores, progreso, texto de estado) el
+camino recomendado —y el que usan las apps normales— es dejar de leerlos en
+`build()` y adjuntarlos al nodo con `bind_text`, `bind_style`/`bind_bg` o
+`bind_bounds`. El binding recibe su fuente (`Signal` o clave de `State`) y el
+motor decide automáticamente si basta un repaint o hace falta layout. Ejemplo
+completo, reglas de clasificación y límites en
+[Actualizaciones retenidas y bindings](retained-updates.md); la comparación
+entre default automático, paint-only manual y legacy rebuild está en la
+[Guía de decisión](paint-only-guide.md).
 
 ## Siguientes pasos
 

@@ -1,105 +1,122 @@
 ---
-title: "BamboUI vs iced — árbol profundo (v4, retenido automático)"
+title: "BamboUI vs iced — árbol profundo (v4, layout estable y camino retenido automático)"
 group: benchmarks
 order: 32
-summary: "Comparativa v4 del árbol profundo 383 nodos con el camino retenido automático por defecto de BamboUI (bindings vivos + layout estable, sin set_paint_update/request_paint manual) frente a iced sin tocar. Incluye el modo legacy de rebuild dinámico para A/B y la comparación honesta de escena."
+summary: "Comparativa v4 justa de la misma carga visual: árbol profundo con layout estable y animación de textos/barras/pill (bindings retenidos por defecto en BamboUI; modo estático local BENCH_PAINT_ONLY=1 en iced). Incluye referencia aparte de paint-only manual estático y de layout dinámico v3, claramente etiquetadas."
 ---
 
 # BamboUI vs iced — árbol profundo (v4)
 
-Esta página es la continuación v4 de
-[BamboUI vs iced — árbol profundo (v3)](iced_03.md). La diferencia central:
-en BamboUI el **camino por defecto ya es automático**. La app del benchmark ya
-no llama a `set_paint_update()` ni a `request_paint()`, no usa
-`BENCH_PAINT_ONLY` ni claves/ramas especiales dentro de `src/`: declara
-bindings vivos (`bind_text` / `bind_bounds`) sobre una `Signal<uint64_t>` de
-tick y deja que el motor retenido clasifique y repinte solo el daño.
+Esta página corrige el alcance de la comparativa v4 anterior: **no se mezclan
+cargas**. La comparación principal mide la **misma escena visual de layout
+estable** (árbol profundo 383 nodos, 32 barras, 4 textos activos y pill de frame
+animados a 60 Hz) con el camino por defecto de BamboUI (bindings retenidos
+automáticos, sin `set_paint_update`/`request_paint`) frente a iced con su modo
+local `BENCH_PAINT_ONLY=1` (que congela gaps/pesos: `static_layout`). El layout
+dinámico v3 (`gap/grow` animados) y el paint-only manual estático quedan como
+**referencias etiquetadas aparte**, nunca como columnas de la misma tabla.
 
 > Fecha de la corrida: 19 de diciembre de 2026. Rama
-> `feat/paint-only-default` (commit `24af8ed` + docs). Cifras relativas a
-> esta máquina y sesión X11; los datos crudos están en
-> `/tmp/opencode/bench_deep_v4_results.json`,
-> `/tmp/opencode/bench_final_auto.json` y
-> `/tmp/opencode/bench_baseline/results.json`. La página v3 y sus JSON
-> históricos no se han tocado.
+> `feat/paint-only-default` (base `1a0a651`, cambios de docs/auditoría de esta
+> sesión). Datos crudos nuevos:
+> `/tmp/opencode/bench_deep_v4_fair_results.json` (benchmark) y
+> `/tmp/opencode/bench_deep_v4_fair_verify.json` (idle, capturas y FPS). Las
+> páginas y JSON históricos v1/v2/v3 no se han tocado.
 
-## Resumen ejecutivo
+## Resumen ejecutivo (misma escena estable, misma sesión)
 
-| Aspecto | BamboUI automatic v4 | iced (mismo binario v3) | Lectura |
+| Aspecto | BamboUI default automático | iced `BENCH_PAINT_ONLY=1` (escena estática) | Lectura |
 | --- | ---: | ---: | --- |
-| Spawn → ventana visible (mediana, 3 arranques) | **274,0 ms** (228,9–274,9) | 542,4 ms (540,8–598,6) | BamboUI ~2× más rápido |
-| Primer render reportado (mediana) | **30,3 ms** (26,6–35,6) | 135,3 ms (124,6–140,9) | ~4,5× más rápido |
-| CPU hasta ventana visible (mediana) | **0,12 s** | 0,41 s | ~3,4× menos |
-| CPU animando 60 Hz (2 muestras de 5 s) | 16,0 % / 14,8 % | 13,0 % / 13,8 % | Empate cercano; iced algo menor |
-| Traza 12 s a 60 Hz (mediana) | 16,0 % (rango 14–17) | 12,0 % (rango 11–13) | iced ~25 % menos |
-| CPU en reposo (`BENCH_ANIM=0`, 2 muestras) | 0,2 % / 0,2 % | 0,0 % / 0,0 % | Ambos event-driven |
-| RSS animada | **43,9 MiB** (43904 kB) | 127,4 MiB (130500 kB) | BamboUI ~2,9× menos |
-| PSS animada | **25,3 MiB** (25274 kB) | 79,7 MiB (81655 kB) | BamboUI ~3,2× menos |
-| RSS en reposo | **36,6 MiB** (37436 kB) | 127,5 MiB (130528 kB) | ~3,5× menos |
+| Spawn → ventana visible (mediana de 3 arranques) | **352,6 ms** (279,3–362,8) | 683,2 ms (681,1–805,5) | BamboUI ~1,9× más rápido |
+| Primer render reportado (mediana) | **47,0 ms** (32,7–47,3) | 159,7 ms (155,3–211,9) | ~3,4× más rápido |
+| CPU hasta ventana visible (mediana) | **0,13 s** | 0,47 s | ~3,6× menos |
+| CPU animando 60 Hz (2 muestras de 5 s) | 15,6 % / 14,8 % | 13,6 % / 12,4 % | iced ~1,5–2,6 puntos menor en esta corrida |
+| Traza 12 s a 60 Hz (mediana; rango) | 15,0 % (14,0–17,0) | 14,0 % (12,0–18,0) | Empate cercano con rangos solapados y carga de fondo ~2,6–3,8 |
+| CPU en reposo (`BENCH_ANIM=0`) | 0,2 / 0,0 % (mediana 0,0) | 0,0 / 0,0 % (mediana 0,0) | Ambos event-driven |
+| Capturas idle inicio/fin | idénticas (hash igual) | idénticas (hash igual) | Sin animación en reposo |
+| RSS animada | **43,1 MiB** (44 100–44 224 kB) | 127,2 MiB (130 280–130 304 kB) | BamboUI ~2,9× menos |
+| PSS animada | **30,0 MiB** (30 683–30 807 kB) | 79,6 MiB (81 505–81 525 kB) | BamboUI ~2,6× menos |
+| RSS en reposo | **37,6 MiB** (37 620–37 648 kB) | 127,2 MiB (130 152–130 316 kB) | ~3,4× menos |
 | Hilos (reposo / animación) | 8 / 8 | 12 / 11–12 | — |
-| FPS sostenidos (BamboUI, `BENCH_FPS=1`) | ~59,8 fps en régimen | 60,0 fps de v3 (no re-medido) | 60 Hz estables |
+| FPS sostenidos (`BENCH_FPS=1`, 6 s) | mediana 59,8 (mín. 58,6) | mediana 60,0 (mín. 60,0) | 60 Hz estables en ambos |
 
-## Qué cambió en BamboUI
+> Nota de comparación: la muestra de CPU animada de BamboUI fue 15,6 %/14,8 %
+> y la traza 15,0 % (14,0–17,0); en iced estático 13,6 %/12,4 % y traza 14,0 %
+> (12,0–18,0). En la sesión anterior v4 (con iced dinámico) las cifras fueron
+> 16,0/14,8 % para BamboUI y 13,0/13,8 % para iced; la carga de fondo cambió
+> (loadavg 2,65–3,84 al inicio en esta corrida). No mezclar filas de sesiones
+> distintas.
 
-- **Camino por defecto sin opt-in:** el build crea la escena con layout estable
-  y adjunta bindings de texto/bounds a la señal de tick. En cada tick el timer
-  hace `tick.set(frame)` y el `BindingEngine` actualiza 4 textos activos, 32
-  anchos de barra y el pill de cabecera en sitio. El renderer recibe un
-  `DamageHint` explícito; no hay build ni layout por tick.
-- **Escena estable:** los gaps y pesos `grow` ya no cambian cada tick en el
-  modo por defecto (el layout no tiene sentido rehacerlo 60 veces por segundo
-  para una animación que es de pintura/progreso). Las barras de progreso, los
-  textos activos y el pill sí cambian todos los ticks. El modo legacy
-  `BENCH_LEGACY_REBUILD=1` restaura el rebuild dinámico de v3 (gaps/pesos
-  cambiando y `request_repaint()` por tick) para A/B.
+## Qué cambió en BamboUI y qué hace cada modo
+
+- **Default automático:** la app del benchmark declara bindings
+  (`bind_text`/`bind_bounds`) sobre una `Signal<uint64_t>` de tick; no usa
+  `Ui::set_paint_update`/`request_paint` ni variables `BENCH_PAINT_ONLY` en el
+  código. En cada tick el `BindingEngine` actualiza 4 textos activos, 32
+  anchos de barra y el pill de cabecera en sitio; el renderer recibe un
+  `DamageHint` explícito y repinta solo el daño (`BAMBOO_PARTIAL` activo).
 - **Sin lógica de benchmark en el core:** `src/` solo conoce bindings,
-  clasificación paint/layout/structural/global, layout incremental y daño; no
-  hay nombres de escena ni variables `BENCH_*` dentro de `src/`.
-
-### A/B interno (misma sesión, BamboUI)
-
-Muestras de 5–6 s tras 2,5 s de asentamiento; CPU % de un núcleo para todo el
-proceso (incluye hilos del driver). Datos en `/tmp/opencode/bench_final_auto.json`.
-
-| Modo BamboUI | Random bench (276 nodos) | Deep tree (391 nodos) |
-| --- | ---: | ---: |
-| **Default automático (bindings retenidos)** | **14,0–14,2 %** | **14,8–15,3 %** |
-| Default con `BAMBOO_PARTIAL=0` (full redraw) | 14,2 % | 15,8 % |
-| `BENCH_LEGACY_REBUILD=1` (rebuild por tick) | 24,0 % | 31,6 % |
-| Reposo `BENCH_ANIM=0` | 0,0 % | 0,2 % |
-
-Referencia de la sesión previa (master antes de la rama, misma máquina):
-random con paint-only manual 12,2 %, deep rebuild normal 26,0 %, deep con
-`BENCH_PAINT_ONLY=1` estático 13,6 %. La v4 automática queda en la misma
-liga que el opt-in manual de deep (~15 % vs 13,6 %, con carga de fondo
-levemente distinta) y muy por debajo del rebuild de deep (~26–32 %). El random
-automático queda en ~14 % frente al ~12 % del opt-in manual histórico.
+  clasificación paint/layout/structural/global, layout incremental en cajas
+  fijas, daño explícito y el modo de update diagnóstico
+  (`global`/`structural`/`layout-incremental`/`paint(bindings)`/`manual`)
+  expuesto en devtools/inspector y `BAMBOO_DAMAGE_DEBUG`.
+- **Escena estable:** gaps y pesos `grow` quedan fijos; el modo legacy
+  `BENCH_LEGACY_REBUILD=1` restaura el rebuild dinámico de v3 (gaps/pesos
+  animados y `request_repaint()` por tick) para A/B.
+- **Auditoría:** el escape hatch manual `set_paint_update` conserva
+  `BAMBOO_PAINT_AUDIT=1` para avisar de cambios de layout/estructura/geometría
+  fuera de caja fija; no hace falta para el default.
 
 ## Escena y honestidad de la comparación
 
-- **BamboUI v4** renderiza la misma jerarquía de 383 elementos (391 nodos con
-  la raíz interna), mismos colores, textos, barras y datos deterministas
-  semilla `0x5EED1234`. La animación por tick actualiza textos de 4 hojas
-  activas, las 32 barras de progreso y el pill de frame mediante bindings; los
-  gaps/pesos quedan fijos (layout estable).
-- **iced** es el binario existente de v3 sin modificar: reconstruye su árbol de
-  widgets y aplica diff con gaps/pesos dinámicos cada tick. Por tanto **no es
-  la misma carga de layout** que el default v4 de BamboUI; para una comparación
-  de carga idéntica está el modo legacy de BamboUI
-  (`BENCH_LEGACY_REBUILD=1`, 31,6 % en esta sesión frente al 27,5 % histórico
-  v3; iced 12–13 %).
-- El benchmark rival no se tocó; el script v4 reutiliza el binario iced de v3
-  y guarda sus datos en un JSON nuevo, sin sobrescribir los históricos.
+- **BamboUI v4** renderiza la jerarquía de 383 elementos (391 nodos con la
+  raíz interna), mismos colores, textos, barras y datos deterministas semilla
+  `0x5EED1234`.
+- **iced** es el binario existente de v3 (commit `1778a675`, sin modificar su
+  core) ejecutado con `BENCH_PAINT_ONLY=1`; en su ejemplo local ese flag solo
+  activa `static_layout` (`layout_frame = 0`): mismas animaciones de textos,
+  progreso y pill con gaps/pesos fijos. **Importante:** iced no tiene aquí una
+  API de updates paint-only por bindings; sigue reconstruyendo su árbol de
+  widgets y aplicando diff en cada tick. Por tanto es la misma **carga visual**
+  bajo la implementación de cada motor, no el mismo trabajo interno.
+- Un modo paint-only manual estático de BamboUI existió en la experimentación
+  previa (`BENCH_PAINT_ONLY=1` en el ejemplo viejo); su referencia se conserva
+  abajo como **histórico** (`13,6 %`), no se re-mide en esta corrida y no es la
+  opción recomendada.
+- El layout dinámico v3 es **otra carga** (cambian gaps y pesos cada tick): se
+  mantiene como referencia separada y muestra que BamboUI todavía no iguala a
+  iced en layout dinámico.
+
+## Tres categorías de BamboUI en esta escena
+
+| Categoría | Cifra | Fuente / nota |
+| --- | ---: | --- |
+| Default automático (headline recomendado) | **14,8–15,6 % CPU** (muestras animadas; traza mediana 15,0 %) | `/tmp/opencode/bench_deep_v4_fair_results.json` (corrida nueva) |
+| Paint-only manual estático (avanzado/legacy) | 13,6 % | `/tmp/opencode/bench_baseline/results.json` (`deep_static_po`), histórico; no re-medido |
+| Legacy rebuild (control/fallback) | 31,6 % | `/tmp/opencode/bench_final_auto.json` (`deep_legacy`); en el ejemplo actual reactiva también gaps/pesos dinámicos v3 |
+
+## Referencia separada: árbol dinámico v3 (otra carga)
+
+| Motor | CPU animando 60 Hz |
+| --- | ---: |
+| BamboUI rebuild dinámico (`BENCH_LEGACY_REBUILD=1`; v3 27,6–28,6 %, v4 legacy 31,6 %) | 28–32 % |
+| iced dinámico por defecto (v3 13,0–13,6 %, v4 previo 13,0–13,8 %) | 12–13,8 % |
+
+Con gaps/pesos animados cada tick BamboUI cae al rebuild/fallback y yet no
+igualamos el coste de layout dinámico de iced; esa comparación no debe
+presentarse como si fuera la escena estable. Datos históricos:
+`/tmp/opencode/bench_deep_iced_results.json`, `/tmp/opencode/bench_deep_v4_results.json`
+y `/tmp/opencode/bench_final_auto.json`.
 
 ## Entorno de pruebas
 
 | Componente | Detalle |
 | --- | --- |
 | CPU | Intel Core i3-3240 @ 3.40 GHz (4 hilos) |
-| GPU | Intel HD Graphics 2500 (Ivy Bridge), Mesa `hasvk` en BamboUI; OpenGL 4.2 hardware en iced |
+| GPU | Intel HD Graphics 2500 (Ivy Bridge), Mesa Vulkan (Dawn) en BamboUI; OpenGL en iced |
 | Sesión | X11 `DISPLAY=:1`, Mutter, 1920×1080 |
-| Compilador | gcc 13.3.0, CMake Release (`-O3`) |
-| Carga de fondo | escritorio activo (loadavg ≈ 2,3–3,4 durante las medidas); las cifras absolutas de CPU varían con la carga |
+| Compilador | gcc 13.3.0, CMake Release (`-O3`); iced prebuilt `rustc 1.97.0` |
+| Carga de fondo | loadavg inicio 2,65–3,84; fin 1,73–3,12; cifras absolutas de CPU varían con la carga |
 
 ## Reproducir
 
@@ -115,21 +132,21 @@ BENCH_ANIM=1 ./build/bamboo_random_bench_example
 BENCH_ANIM=1 BENCH_LEGACY_REBUILD=1 ./build/bamboo_deep_tree_bench_example
 BENCH_ANIM=1 BENCH_LEGACY_REBUILD=1 ./build/bamboo_random_bench_example
 
-# Verificación de caminos
+# Comparativa justa nueva (escribe JSON nuevos, no pisa históricos)
+STARTUP_RUNS=3 python3 /tmp/opencode/bench_deep_fair_v4.py
+python3 /tmp/opencode/verify_deep_fair_v4.py
+
+# Verificación del camino retenido
 BAMBOO_REBUILD_TRACE=1 BENCH_ANIM=1 ./build/bamboo_deep_tree_bench_example
 BAMBOO_UPDATE_TRACE=1 BENCH_ANIM=1 ./build/bamboo_deep_tree_bench_example
 BAMBOO_PARTIAL=0 BENCH_ANIM=1 ./build/bamboo_deep_tree_bench_example
-
-# Comparativa v4 (secuencial, escribe JSON nuevo)
-cp /tmp/opencode/bench_deep_iced.py /tmp/opencode/bench_deep_v4.py
-# en la copia: out = "/tmp/opencode/bench_deep_v4_results.json"
-STARTUP_RUNS=3 python3 /tmp/opencode/bench_deep_v4.py
 ```
 
 ## Ver también
 
+- [BamboUI v4: tres modos y escenas](v4-modos.md) — tabla resumen de las tres categorías.
 - [BamboUI vs iced (v3)](iced_03.md) — histórica con rebuild/layout dinámico.
-- [BamboUI vs iced (v2)](iced_02.md) y [v1](iced.md) — dashboard plano.
-- [Guía de benchmarks](../../guides/benchmarks.md) — fases y variables.
-- [Actualizaciones retenidas y bindings](../../guides/retained-updates.md) —
-  arquitectura y API que hacen posible el default automático.
+- [BamboUI vs iced (v2)](iced_02.md) y [v1](iced.md) — dashboard plano y paint-only histórico.
+- [Guía de benchmarks](../../guides/benchmarks.md) — fases, variables y categorías.
+- [Actualizaciones retenidas y bindings](../../guides/retained-updates.md) — arquitectura y API.
+- [Guía de decisión: default, bindings y paint-only manual](../../guides/paint-only-guide.md) — cuándo usar cada modo y checklist.

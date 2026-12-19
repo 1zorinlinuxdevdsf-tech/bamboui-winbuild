@@ -24,7 +24,7 @@ tiempo de build). Ambas listas salen de buscar los nombres en el árbol.
 | `BAMBOO_REBUILD_TRACE` | `src/core/app.cpp` | Línea `[rebuild] gen/nodes/build/layout/scroll/mode/class/roots/dirty` por reconstrucción del árbol (`mode=skip/incremental/full`, `class=paint/layout/structural/global`). |
 | `BAMBOO_UPDATE_TRACE` | `src/core/app.cpp` | Línea `[update] bindings/resolve/damage/layout` por tick de bindings retenidos. |
 | `BAMBOO_BINDING_TRACE` | `src/core/bindings.cpp` | Desglose por tipo (apply/reduce, text/bounds/style) de la evaluación de bindings. |
-| `BAMBOO_DAMAGE_DEBUG` | `src/render/renderer.cpp` | Vuelca por frame si el render fue parcial/full, motivo, rects de daño y área cubierta. |
+| `BAMBOO_DAMAGE_DEBUG` | `src/render/renderer.cpp` | Vuelca por frame si el render fue parcial/full, motivo, rects de daño, área cubierta y `update=<modo>`. |
 | `BAMBOO_RENDER_LOG` | `src/render/renderer.cpp` | Tiempos del render por fase (snap/paint/encode/submit/total). |
 | `BAMBOO_SCROLL_TRACE` | `src/core/app.cpp`, `src/gpu/dawn/context.cpp` | Traza de wheel, pasos suaves y resumen de frame de scroll (draw/paint/blur/draws). |
 | `BAMBOO_SCROLL_DEBUG` | `src/core/embedded.cpp` | Dump de scroll en modo embebido. |
@@ -36,9 +36,17 @@ tiempo de build). Ambas listas salen de buscar los nombres en el árbol.
 
 | Variable | Dónde | Qué hace |
 | --- | --- | --- |
+| `BAMBOO_PAINT_AUDIT` | `src/core/app.cpp`, `src/core/embedded.cpp`, `src/core/retained.cpp` | `1` activa la auditoría debug del escape hatch manual `Ui::set_paint_update`: avisa `[paint-audit]` si el callback cambia campos de layout, estructura, métricas de texto fuera de caja restringida o geometría fuera de una caja fija compatible. Apagado no cuesta en régimen; ver [guía de decisión](../guides/paint-only-guide.md). |
 | `BAMBOO_PARTIAL` | `src/render/renderer.cpp` | `0` desactiva el render parcial y el daño explícito: redraw completo directo (verificación A/B). |
 | `BAMBOO_LAYOUT_INCREMENTAL` | `src/core/retained.cpp` | `0` desactiva el relayout incremental de cajas fijas. |
 | `BAMBOO_LAYOUT_REUSE` | `src/core/app.cpp` | `0` fuerza layout completo en cada rebuild aunque la escena retenida diga skip/incremental. |
+
+El modo de update del frame (`global`, `structural`, `layout-incremental`,
+`paint(bindings)`, `manual`) se ve en devtools/inspector y en
+`BAMBOO_DAMAGE_DEBUG`; no requiere variable nueva. Las tres categorías de
+benchmark (default automático, paint-only manual estático, legacy rebuild) y
+el checklist de seguridad están en
+[la guía de decisión](../guides/paint-only-guide.md).
 
 ### Benchmarks
 

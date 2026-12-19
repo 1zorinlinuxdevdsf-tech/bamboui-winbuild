@@ -76,7 +76,11 @@ Para animaciones declarativas de valores (contadores, barras de progreso, pills
 que cambian de texto) el camino recomendado es actualizar un `Signal` y dejar que
 los bindings retenidos del nodo lo reflejen sin rebuild ni layout cuando la
 clasificación automática lo permite; ver [Actualizaciones retenidas y bindings](retained-updates.md). Los benchmarks `random_bench` y `deep_tree_bench` ya usan
-ese camino por defecto.
+ese camino por defecto. El paint-only manual (`set_paint_update`/`request_paint`)
+queda como escape hatch avanzado para hot paths estáticos ya perfilados, no como
+requisito; ver la [guía de decisión](paint-only-guide.md). Los clips de estado
+que se muestrean en `build()` (switch/checkbox) siguen pidiendo rebuild mientras
+están activos: es un límite conocido de esta rama.
 
 ## Lift: el levantamiento genérico
 

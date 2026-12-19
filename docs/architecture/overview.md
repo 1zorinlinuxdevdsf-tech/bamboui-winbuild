@@ -26,7 +26,10 @@ main ──▶ App::run ──▶ ventana GLFW + superficie Dawn (hilo worker GP
 ```
 
 El camino por defecto está descrito en la guía
-[Actualizaciones retenidas y bindings](../guides/retained-updates.md).
+[Actualizaciones retenidas y bindings](../guides/retained-updates.md); la
+comparación de los tres niveles (default automático, paint-only manual como
+escape hatch y legacy rebuild como fallback) está en la
+[guía de decisión](../guides/paint-only-guide.md).
 
 ## Build: handles que escriben en la arena
 
@@ -79,7 +82,11 @@ valores vivos a nodos durante el build. El `BindingEngine`
 geometría `bind_bounds`, o layout) y entrega al renderer un `DamageHint`
 explícito para repintar solo el daño. El snapshot por ruta estructural del
 renderer sigue siendo el fallback para rebuilds, efectos de backdrop y
-mutaciones desconocidas. Detalle en
+mutaciones desconocidas. Cada frame guarda además su `UpdateMode`
+(`global`, `structural`, `layout-incremental`, `paint(bindings)`, `manual`)
+para devtools/inspector y `BAMBOO_DAMAGE_DEBUG`. El escape hatch manual
+`set_paint_update` se audita con `BAMBOO_PAINT_AUDIT=1` usando las mismas
+firmas retenidas. Detalle en
 [Actualizaciones retenidas y bindings](../guides/retained-updates.md).
 
 ## Lo que corre en paralelo
@@ -110,10 +117,18 @@ animación solo-paint no reconstruyen ni hacen layout.
   anti-aliasing es analítico (SDF), sin MSAA.
 - La reconciliación retenida cubre paint/layout y ramas estructurales dentro
   de cajas fijas; un cambio estructural que cruza un contenedor auto-sized
-  hace layout completo (fallback deliberado). Los clips de estado que se
-  muestrean en `build()` siguen pidiendo rebuild mientras estén activos.
+  hace layout completo (fallback deliberado). Los frames con efectos de
+  backdrop usan el snapshot clásico/full render. Los clips de estado que se
+  muestrean en `build()` (switch/checkbox) siguen pidiendo rebuild mientras
+  estén activos (límite conocido, no migrados en esta rama). Un cambio de
+  layout disparado por binding hace `layout::compute()` completo.
+- `bind_bounds` es override de geometría: no recalcula flex ni mueve hijos;
+  debe quedar dentro de una caja fija compatible.
 - El motor de bindings no hace tracking implícito de dependencias: las fuentes
   (`Signal`/claves de `State`) se declaran al adjuntar el binding.
+- El paint-only manual (`set_paint_update`/`request_paint`) es un escape hatch
+  avanzado para hot paths estáticos; no es el camino por defecto y no
+  actualiza layout/hitboxes/foco/scroll/hijos.
 
 ## Siguientes pasos
 
