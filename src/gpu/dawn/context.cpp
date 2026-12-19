@@ -1,4 +1,5 @@
 #include "context.hpp"
+#include "vulkan_icd.hpp"
 
 #include <bamboo/core/bench.hpp>
 #include <bamboo/core/log.hpp>
@@ -31,9 +32,11 @@ namespace {
 // Dawn pipeline cache: per-pipeline compiled-program blobs keyed by Dawn
 // itself, browsed through load/store callbacks on the device descriptor.
 // Persisting them on disk makes warm launches skip the driver shader
-// compilers (the untouched libLLVM/libgpucomp pages are the single biggest
-// idle-RAM item a WebGPU app carries). One file per entry, named by a
-// 128-bit hash of the key, written atomically (tmp + rename).
+// compilers. Together with the Linux ICD selection in vulkan_icd.hpp (which
+// keeps unrelated drivers such as libLLVM/lavapipe and proprietary GPU
+// compiler stacks from being mapped at all) this keeps startup and idle RAM
+// low. One file per entry, named by a 128-bit hash of the key, written
+// atomically (tmp + rename).
 struct PipelineCacheState {
     std::mutex mutex;
     std::string dir;
@@ -132,7 +135,7 @@ bool setup_pipeline_cache(WGPUDawnCacheDeviceDescriptor& desc, std::string& isol
     return true;
 }
 
-bool request_adapter(wgpu::Instance& instance, wgpu::Adapter& out) {
+bool request_adapter(wgpu::Instance& instance, wgpu::Adapter& out, bool quiet = false) {
     wgpu::RequestAdapterOptions options{};
     options.powerPreference = wgpu::PowerPreference::HighPerformance;
 
@@ -142,7 +145,7 @@ bool request_adapter(wgpu::Instance& instance, wgpu::Adapter& out) {
         [&](wgpu::RequestAdapterStatus status, wgpu::Adapter adapter, wgpu::StringView message) {
             if (status == wgpu::RequestAdapterStatus::Success) {
                 out = std::move(adapter);
-            } else {
+            } else if (!quiet) {
                 std::string_view text = message;
                 BAMBOO_ERROR("WebGPU: no adapter (%d): %.*s", int(status), int(text.size()), text.data());
             }
@@ -169,13 +172,43 @@ bool Context::init_device(bool vsync_) {
     instance_desc.requiredFeatures = features;
     instance_desc.requiredLimits = &limits;
 
-    instance = wgpu::CreateInstance(&instance_desc);
-    if (!instance) {
-        BAMBOO_ERROR("WebGPU: cannot create instance");
+    // On Linux, temporarily limit the Vulkan loader to the ICD(s) matching
+    // the display GPU so it does not preload lavapipe/libLLVM, proprietary
+    // NVIDIA and other installed drivers on every startup. Fall back to the
+    // full loader if instance/adapter creation does not succeed.
+    bool selected_icds = false;
+    bool have_adapter = false;
+    {
+        ScopedVulkanIcdSelection selection;
+        selected_icds = selection.active();
+        instance = wgpu::CreateInstance(&instance_desc);
+        if (instance && request_adapter(instance, adapter, selected_icds)) {
+            have_adapter = true;
+            if (selected_icds) {
+                wgpu::AdapterInfo info{};
+                if (adapter.GetInfo(&info) != wgpu::Status::Success ||
+                    info.backendType != wgpu::BackendType::Vulkan) {
+                    have_adapter = false;
+                }
+            }
+        }
+    }
+    if (!have_adapter && selected_icds) {
+        instance = nullptr;
+        adapter = nullptr;
+        BAMBOO_WARN("WebGPU: restricted Vulkan ICD failed, retrying with the full loader");
+        instance = wgpu::CreateInstance(&instance_desc);
+        if (!instance) {
+            BAMBOO_ERROR("WebGPU: cannot create instance");
+            return false;
+        }
+        if (!request_adapter(instance, adapter)) return false;
+    } else if (!have_adapter) {
+        if (!instance) {
+            BAMBOO_ERROR("WebGPU: cannot create instance");
+        }
         return false;
     }
-
-    if (!request_adapter(instance, adapter)) return false;
 
     // Device requests are resolved through the instance event loop.
     {

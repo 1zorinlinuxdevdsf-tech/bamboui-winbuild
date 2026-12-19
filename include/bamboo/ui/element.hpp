@@ -972,6 +972,19 @@ public:
         return *this;
     }
 
+    // Paint-only helpers (pair with Ui::set_paint_update): replace the text of
+    // a plain label or override a node's painted box in place. Layout and hit
+    // testing are not updated; use request_repaint() when structure/size of
+    // other nodes must change. The renderer re-measures changed text on paint.
+    Element& text_value(std::string_view value) {
+        detail::frame().node(m_id).text.assign(value);
+        return *this;
+    }
+    Element& set_bounds(Rect r) {
+        detail::frame().node(m_id).rect = r;
+        return *this;
+    }
+
     [[nodiscard]] Style& style() { return st(); }
     [[nodiscard]] const Style& style() const { return detail::frame().node(m_id).style; }
 
@@ -989,5 +1002,11 @@ inline Element text(std::string_view value) {
     return Element(detail::frame().create(NodeKind::Text, value));
 }
 inline Element spacer() { return div().grow(); }
+
+// Width of a single-line plain label with the default font, matching the
+// layout used by text(...) nodes. Useful for paint-only updates that resize a
+// pill/card around changing text without a full rebuild.
+float measure_text_width(std::string_view text, float size,
+                         FontWeight weight = FontWeight::Regular);
 
 } // namespace bamboo

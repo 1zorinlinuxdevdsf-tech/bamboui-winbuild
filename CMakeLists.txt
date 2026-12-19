@@ -250,6 +250,7 @@ set(BAMBOO_CORE_SOURCES
     src/hot/supervisor.cpp
     src/hot/watch.cpp
     src/gpu/dawn/context.cpp
+    src/gpu/dawn/vulkan_icd.cpp
     src/gpu/dawn/offscreen.cpp
     src/render/renderer.cpp
     src/render/effects/effect_backend.cpp
@@ -524,6 +525,32 @@ add_custom_command(TARGET bamboo_border_resize_example POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_CURRENT_SOURCE_DIR}/assets"
         "$<TARGET_FILE_DIR:bamboo_border_resize_example>/assets"
+    COMMENT "Copying BamboUI assets")
+
+# ── Random dashboard benchmark scene (paired with GPUI) ─────────────────
+add_executable(bamboo_random_bench_example
+    examples/random_bench/main.cpp
+    examples/random_bench/view.cpp)
+target_link_libraries(bamboo_random_bench_example PRIVATE bamboo)
+target_include_directories(bamboo_random_bench_example PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/examples/random_bench")
+add_custom_command(TARGET bamboo_random_bench_example POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets"
+        "$<TARGET_FILE_DIR:bamboo_random_bench_example>/assets"
+    COMMENT "Copying BamboUI assets")
+
+# ── Snake example (playable game with public APIs) ───────────────────────
+add_executable(bamboo_snake_example
+    examples/snake/main.cpp
+    examples/snake/view.cpp)
+target_link_libraries(bamboo_snake_example PRIVATE bamboo PkgConfig::GLFW3)
+target_include_directories(bamboo_snake_example PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/examples/snake")
+add_custom_command(TARGET bamboo_snake_example POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets"
+        "$<TARGET_FILE_DIR:bamboo_snake_example>/assets"
     COMMENT "Copying BamboUI assets")
 
 # ── Font test harness (Google Fonts + emoji verification) ────────────────

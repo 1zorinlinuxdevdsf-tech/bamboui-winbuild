@@ -1,5 +1,7 @@
 #include "text_internal.hpp"
 
+#include <bamboo/ui/element.hpp>
+
 #include <unicode/ubidi.h>
 #include <unicode/uchar.h>
 #include <unicode/ubrk.h>
@@ -1026,3 +1028,14 @@ TextProps props_from_style(const Style& style, float resolved_size, std::string_
 }
 
 } // namespace bamboo::txt
+
+namespace bamboo {
+
+float measure_text_width(std::string_view text, float size, FontWeight weight) {
+    Style style;
+    style.font_weight = weight;
+    txt::TextProps props = txt::props_from_style(style, size, text);
+    return txt::layout(txt::default_font(), props, text, 1.0e9f).width;
+}
+
+} // namespace bamboo

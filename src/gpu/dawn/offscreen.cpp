@@ -1,4 +1,5 @@
 #include "offscreen.hpp"
+#include "vulkan_icd.hpp"
 
 #include <bamboo/core/log.hpp>
 
@@ -10,7 +11,7 @@ namespace bamboo::gpu {
 
 namespace {
 
-bool requestAdapter(wgpu::Instance& instance, wgpu::Adapter& out) {
+bool requestAdapter(wgpu::Instance& instance, wgpu::Adapter& out, bool quiet = false) {
     wgpu::RequestAdapterOptions options{};
     options.powerPreference = wgpu::PowerPreference::HighPerformance;
 
@@ -20,7 +21,7 @@ bool requestAdapter(wgpu::Instance& instance, wgpu::Adapter& out) {
         [&](wgpu::RequestAdapterStatus status, wgpu::Adapter adapter, wgpu::StringView message) {
             if (status == wgpu::RequestAdapterStatus::Success) {
                 out = adapter;
-            } else {
+            } else if (!quiet) {
                 std::string_view text = message;
                 BAMBOO_ERROR("WebGPU offscreen: no adapter (%d): %.*s",
                              int(status), int(text.size()), text.data());
@@ -73,12 +74,39 @@ bool Offscreen::init() {
     descriptor.requiredFeatures = features;
     descriptor.requiredLimits = &limits;
 
-    instance_ = wgpu::CreateInstance(&descriptor);
-    if (!instance_) {
-        BAMBOO_ERROR("WebGPU offscreen: cannot create instance");
+    bool selectedIcds = false;
+    bool haveAdapter = false;
+    {
+        ScopedVulkanIcdSelection selection;
+        selectedIcds = selection.active();
+        instance_ = wgpu::CreateInstance(&descriptor);
+        if (instance_ && requestAdapter(instance_, adapter_, selectedIcds)) {
+            haveAdapter = true;
+            if (selectedIcds) {
+                wgpu::AdapterInfo info{};
+                if (adapter_.GetInfo(&info) != wgpu::Status::Success ||
+                    info.backendType != wgpu::BackendType::Vulkan) {
+                    haveAdapter = false;
+                }
+            }
+        }
+    }
+    if (!haveAdapter && selectedIcds) {
+        instance_ = nullptr;
+        adapter_ = nullptr;
+        BAMBOO_WARN("WebGPU offscreen: restricted Vulkan ICD failed, retrying with the full loader");
+        instance_ = wgpu::CreateInstance(&descriptor);
+        if (!instance_) {
+            BAMBOO_ERROR("WebGPU offscreen: cannot create instance");
+            return false;
+        }
+        if (!requestAdapter(instance_, adapter_)) return false;
+    } else if (!haveAdapter) {
+        if (!instance_) {
+            BAMBOO_ERROR("WebGPU offscreen: cannot create instance");
+        }
         return false;
     }
-    if (!requestAdapter(instance_, adapter_)) return false;
     return requestDevice(instance_, adapter_, device_, queue_);
 }
 

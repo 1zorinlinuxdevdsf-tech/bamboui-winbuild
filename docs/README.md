@@ -97,6 +97,15 @@ int main() {
 | [Layout y texto](architecture/layout-and-text.md) | El motor flex/block/grid y la pila FreeType + HarfBuzz + ICU. |
 | [Sistema de componentes](architecture/component-system.md) | Descubrimiento en CMake, `ComponentRegistry`, defaults y recarga de manifiestos en caliente. |
 
+### Benchmarks
+
+| Documento | Qué cubre |
+| --- | --- |
+| [BamboUI vs GPUI](benchmarks/vs/gpui.md) | Comparativa medida con apps idénticas: arranque, CPU, RSS/PSS y desglose completo de RAM. |
+| [BamboUI vs egui](benchmarks/vs/egui.md) | Comparativa medida con apps idénticas: arranque, CPU en reposo y a 60 Hz, RSS/PSS y desglose completo de RAM. |
+| [BamboUI vs iced](benchmarks/vs/iced.md) | Comparativa medida con apps idénticas: arranque, CPU en reposo y a 60 Hz, RSS/PSS y desglose completo de RAM. |
+| [BamboUI vs Rune](benchmarks/vs/rune.md) | Comparativa medida con apps idénticas: arranque, CPU en reposo y a 60 Hz, RSS/PSS y desglose completo de RAM. |
+
 ### Desarrollo
 
 | Documento | Qué cubre |

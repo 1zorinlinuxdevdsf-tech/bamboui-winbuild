@@ -33,6 +33,8 @@ struct EmbeddedState final : Ui {
     gpu::Context m_gpu;
     render::Renderer m_renderer;
     std::function<Element(Ui&)> m_build;
+    std::function<void()> m_paintUpdate;
+    std::map<std::string, NodeId, std::less<>> m_keyIndex;
     GLFWwindow* m_window = nullptr;
 
     float m_logicalW = 1.0f;
@@ -76,6 +78,15 @@ struct EmbeddedState final : Ui {
     float width() const override { return m_logicalW; }
     float height() const override { return m_logicalH; }
     void request_repaint() override { m_dirty = true; }
+    void request_paint() override { m_needsRender = true; }
+    void set_paint_update(std::function<void()> update) override {
+        m_paintUpdate = std::move(update);
+    }
+    [[nodiscard]] Element find(std::string_view key) override {
+        if (key.empty()) return {};
+        const auto it = m_keyIndex.find(key);
+        return it == m_keyIndex.end() ? Element{} : Element(it->second);
+    }
 
     float scroll_offset(std::string_view key) override {
         const auto it = m_scroll_offsets.find(std::string(key));
@@ -253,6 +264,7 @@ void rebuild(EmbeddedState& s) {
     detail::set_frame(&s.frame);
     s.frame.begin(s.m_logicalW, s.m_logicalH, ++s.m_generation);
 
+    s.m_paintUpdate = nullptr;
     const auto build_start = std::chrono::steady_clock::now();
     Element root = s.m_build(s);
     bench::counters().build_ms +=
@@ -274,6 +286,11 @@ void rebuild(EmbeddedState& s) {
         apply_scroll_offsets(s, s.frame.root(), scroll_path);
     }
 
+    s.m_keyIndex.clear();
+    for (NodeId id = 0; id < NodeId(s.frame.node_count()); ++id) {
+        const Node& node = s.frame.node(id);
+        if (!node.key.empty()) s.m_keyIndex.emplace(node.key, id);
+    }
     const auto layout_start = std::chrono::steady_clock::now();
     layout::compute(s.frame, s.frame.root(), s.m_logicalW, s.m_logicalH, s.m_scale);
     if (!s.m_scrollBottomRequests.empty()) {
@@ -303,12 +320,16 @@ void rebuild(EmbeddedState& s) {
 }
 
 void draw(EmbeddedState& s) {
+    s.m_needsRender = false;
+    if (s.m_paintUpdate) {
+        detail::set_frame(&s.frame);
+        s.m_paintUpdate();
+    }
     if (wgpu::TextureView view = s.m_gpu.begin_frame()) {
         s.m_renderer.render(s.frame, Theme::current(), view,
                             s.m_gpu.current_texture(), s.m_scale, glfwGetTime());
         s.m_gpu.end_frame();
     }
-    s.m_needsRender = false;
 }
 
 } // namespace
@@ -481,11 +502,15 @@ std::vector<std::uint8_t> Embedded::render(int width, int height) {
         }
     }
 
+    s.m_needsRender = false;
+    if (s.m_paintUpdate) {
+        detail::set_frame(&s.frame);
+        s.m_paintUpdate();
+    }
     if (wgpu::TextureView view = impl.offscreen.beginFrame()) {
         s.m_renderer.render(s.frame, Theme::current(), view,
                             impl.offscreen.currentTexture(), 1.0f, glfwGetTime());
     }
-    s.m_needsRender = false;
     std::vector<std::uint8_t> pixels = impl.offscreen.readback();
     if (!s.m_warmed) {
         s.m_warmed = true;

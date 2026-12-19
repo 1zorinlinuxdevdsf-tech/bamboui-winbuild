@@ -26,8 +26,12 @@ class Renderer {
 public:
     bool init(wgpu::Device device, wgpu::Queue queue, wgpu::TextureFormat format,
               wgpu::Instance instance = nullptr);
+    // allow_partial=false forces a full repaint and skips the damage snapshot;
+    // paint-only frames use it when a full redraw is cheaper than walking the
+    // whole tree (the same trade egui makes every frame).
     void render(const Frame& frame, const Theme& theme, const wgpu::TextureView& view,
-                const wgpu::Texture& target_texture, float scale, double now_seconds);
+                const wgpu::Texture& target_texture, float scale, double now_seconds,
+                bool allow_partial = true);
 
     // Kicks off background decodes for every raster image in `frame`. Safe to
     // call before init(): only the GPU upload performed by render() needs it.

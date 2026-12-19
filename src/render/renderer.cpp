@@ -2319,7 +2319,8 @@ const txt::Layout& Renderer::cached_text(const Frame& frame, NodeId id, uint32_t
 }
 
 void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::TextureView& view,
-                      const wgpu::Texture& target_texture, float scale, double now_seconds) {
+                      const wgpu::Texture& target_texture, float scale, double now_seconds,
+                      bool allow_partial) {
     static const bool rlog = std::getenv("BAMBOO_RENDER_LOG") != nullptr;
     const auto rlog_t0 = std::chrono::steady_clock::now();
     auto rlog_mark = [&](const char* label) {
@@ -2373,10 +2374,11 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
         // unchanged subtrees stay in the retained texture and only damaged
         // rects are repainted/scissored. Verified pixel-identical against
         // full rendering (offline harness + windowed A/B at 800p/1080p).
-        static const bool partial_enabled = [] {
+        static const bool partial_env = [] {
             const char* e = std::getenv("BAMBOO_PARTIAL");
             return !e || std::atoi(e) != 0;
         }();
+        const bool partial_enabled = partial_env && allow_partial;
         bool blur_scan = frame_effects;
         const uint32_t phys_w =
             uint32_t(std::lround(frame.viewport().w * scale));

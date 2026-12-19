@@ -54,6 +54,22 @@ public:
     [[nodiscard]] virtual int held_modifiers() const { return 0; }
     virtual void request_repaint() = 0;
 
+    // Paint-only repaint: renders the existing tree again without rebuilding or
+    // running layout. Use it together with set_paint_update() to animate nodes
+    // in place. Hosts without a retained tree fall back to request_repaint().
+    virtual void request_paint() { request_repaint(); }
+
+    // Registers a callback run before every rendered frame (both rebuild and
+    // paint-only frames) after layout. Mutate nodes through find(key) to update
+    // their paint state in place. Rebuilds replace the callback. Hosts without
+    // retained rendering may ignore it.
+    virtual void set_paint_update(std::function<void()> /*update*/) {}
+
+    // Returns the node carrying the given Element::key() in the current frame,
+    // or an invalid Element when no node has that key. Handles stay valid until
+    // the next rebuild; resolving by key is O(log keys).
+    [[nodiscard]] virtual Element find(std::string_view /*key*/) { return {}; }
+
     // Focuses the editable node whose edit key is `key` on the next frame (for
     // example the composer after it sends a message). Hosts without keyboard
     // editing may leave the no-op default.

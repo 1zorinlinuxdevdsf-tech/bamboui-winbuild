@@ -14,6 +14,31 @@ summary: "Warm start medido con justicia: qué emite el core en el primer frame 
 - **Hot start**: reconstrucción dentro del mismo proceso (hot reload) o reapertura de un overlay. No crea ventana ni GPU: se mide con los tests de recarga, no con este runner.
 - **WGSL frente a SPIR-V**: dos rutas de inicialización de shaders. La primera compila Tint dentro del proceso; la segunda usa blobs generados en build.
 
+## Selección de ICD Vulkan (Linux)
+
+En Linux, Dawn crea la instancia Vulkan a través del loader del sistema. Por
+defecto ese loader abre **todos** los ICD instalados —lavapipe/libLLVM, la
+pila propietaria de NVIDIA, otros vendors— aunque la app acabe renderizando en
+la GPU integrada, lo que suma decenas de MiB de RSS y decenas de ms al
+arranque.
+
+BamboUI limita automáticamente el loader a los manifiestos ICD que
+corresponden al driver DRM de las tarjetas con un conector `connected` en
+`/sys/class/drm` (`src/gpu/dawn/vulkan_icd.{hpp,cpp}`), fijando
+`VK_DRIVER_FILES`/`VK_ICD_FILENAMES` solo durante la creación de la instancia
+y la petición de adapter, y restaurando el entorno después. Si algo falla
+(adapter no Vulkan, manifiesto ausente, driver desconocido, entorno sin
+conectores) reintenta con el loader completo.
+
+- Se respeta cualquier override estándar del usuario (`VK_DRIVER_FILES`,
+  `VK_ICD_FILENAMES`, `VK_ADD_DRIVER_FILES`, `VK_LOADER_DRIVERS_SELECT`,
+  `VK_LOADER_DRIVERS_DISABLE`, capas, etc.).
+- `BAMBOO_VULKAN_ICD=0` desactiva la selección automática.
+- `BAMBOO_VULKAN_ICD=/ruta/icd1.json[:/ruta/icd2.json]` fuerza una lista
+  explícita de manifiestos.
+- En portátiles híbridos la heurística sigue a la GPU del compositor; para
+  forzar la dGPU usa `VK_DRIVER_FILES` o `BAMBOO_VULKAN_ICD`.
+
 El core emite **una línea JSON** en el primer frame presentado si defines
 `BAMBOO_BENCH=1`, y la añade al fichero `BAMBOO_BENCH_OUT`:
 
@@ -129,3 +154,7 @@ llegar a 60 fps.
 
 - [Devtools](devtools.md) — inspeccionar el árbol que el benchmark midió.
 - [Setup de desarrollo](../contributing/setup.md) — tests y targets disponibles.
+- [BamboUI vs GPUI](../benchmarks/vs/gpui.md) — comparativa medida con apps idénticas: arranque, CPU y RAM completa.
+- [BamboUI vs egui](../benchmarks/vs/egui.md) — comparativa medida con apps idénticas: arranque, CPU en reposo y a 60 Hz, y RAM completa.
+- [BamboUI vs iced](../benchmarks/vs/iced.md) — comparativa medida con apps idénticas: arranque, CPU en reposo y a 60 Hz, y RAM completa (backend OpenGL documentado).
+- [BamboUI vs Rune](../benchmarks/vs/rune.md) — comparativa medida con apps idénticas: arranque, CPU en reposo y a 60 Hz, y RAM completa (pre-release, Vulkan).

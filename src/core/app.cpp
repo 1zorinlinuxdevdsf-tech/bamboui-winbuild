@@ -118,6 +118,9 @@ struct AppState final : Ui {
     int m_cursor_kind = -1; // 0 arrow, 1 hand, 2 I-beam, 3 resize-h, 4 resize-v, 5 crosshair, 6 nwse, 7 nesw, 8 hidden
     bool m_cursor_hidden = false;
     std::function<Element(Ui&)> m_build;
+    // Paint-only frame hook and its key index, refreshed on every rebuild.
+    std::function<void()> m_paint_update;
+    std::map<std::string, NodeId, std::less<>> m_key_index;
     // First-frame phase timings (ms). Printed once, when the window is shown.
     struct StartupPhases {
         double glfw = 0.0;
@@ -784,6 +787,15 @@ struct AppState final : Ui {
         return mods;
     }
     void request_repaint() override { m_dirty = true; }
+    void request_paint() override { m_needs_render = true; }
+    void set_paint_update(std::function<void()> update) override {
+        m_paint_update = std::move(update);
+    }
+    [[nodiscard]] Element find(std::string_view key) override {
+        if (key.empty()) return {};
+        const auto it = m_key_index.find(key);
+        return it == m_key_index.end() ? Element{} : Element(it->second);
+    }
 
     [[nodiscard]] unsigned long long x11_window() const override { return m_x11_window; }
     [[nodiscard]] void* x11_display() const override { return m_x11_display; }
@@ -2442,7 +2454,21 @@ void finish_drag_drop(AppState& state) {
     handler(event);
 }
 
-void draw_frame(AppState& state) {
+void rebuild_key_index(AppState& state) {
+    state.m_key_index.clear();
+    for (NodeId id = 0; id < NodeId(state.frame.node_count()); ++id) {
+        const Node& node = state.frame.node(id);
+        if (!node.key.empty()) state.m_key_index.emplace(node.key, id);
+    }
+}
+
+void run_paint_update(AppState& state) {
+    if (!state.m_paint_update) return;
+    detail::set_frame(&state.frame);
+    state.m_paint_update();
+}
+
+void draw_frame(AppState& state, bool allow_partial = true) {
     apply_drag_offsets(state);
     if (const wgpu::TextureView view = state.m_gpu.begin_frame()) {
         static const bool frame_log = std::getenv("BAMBOO_FRAME_LOG") != nullptr;
@@ -2513,7 +2539,7 @@ void draw_frame(AppState& state) {
         if (timing_log) clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &c0);
         state.m_renderer.render(state.frame, Theme::current(), view,
                                 state.m_gpu.current_texture(), state.m_scale,
-                                glfwGetTime());
+                                glfwGetTime(), allow_partial);
         auto t1 = std::chrono::steady_clock::now();
         if (timing_log) {
             clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &c1);
@@ -2581,6 +2607,8 @@ void refresh_metrics(AppState& state, bool configure_gpu = true) {
     // a swap is what makes unmapping the previous module safe.
     void detach_module_state(AppState& state) {
         state.m_scheduled.clear();
+        state.m_paint_update = nullptr;
+        state.m_key_index.clear();
         state.frame.reset();
         state.m_edits.clear();
         state.m_focused_edit.clear();
@@ -4151,7 +4179,10 @@ int App::run(const WindowOptions& options, const Theme& theme,
             state.m_scrollbar_x_hover_node = kInvalidNode;
             state.m_scroll_container_hover_node = kInvalidNode;
             // Instance identity for clips is "what asked, in which order", so
-            // the counters start over with the tree.
+            // the counters start over with the tree. The paint-only hook is
+            // per build: a view that stops registering it must not keep a
+            // stale callback alive across rebuilds.
+            state.m_paint_update = nullptr;
             state.anim().begin_build();
             state.frame.begin(state.m_logical_w, state.m_logical_h, ++state.m_generation);
 
@@ -4212,6 +4243,7 @@ int App::run(const WindowOptions& options, const Theme& theme,
             sync_surface_focus(state);
             sync_pointer_surface(state);
 
+            rebuild_key_index(state);
             const auto layout_begin = std::chrono::steady_clock::now();
             layout::compute(state.frame, state.frame.root(), state.m_logical_w,
                             state.m_logical_h, state.m_scale);
@@ -4254,6 +4286,11 @@ int App::run(const WindowOptions& options, const Theme& theme,
                              int(scrolling_now));
             }
 
+            if (!scrolling_now) {
+                state.m_needs_render = false;
+                run_paint_update(state);
+            }
+
             // Resolve what the pointer is over against the tree that was just
             // laid out, then hand that same tree to the inspector.
             const bool inspector_moved =
@@ -4294,14 +4331,17 @@ int App::run(const WindowOptions& options, const Theme& theme,
             // frame interval; the smooth-scroll branch below draws on the
             // display cadence. Presenting this partial rebuild as well put two
             // frames a couple of milliseconds apart and broke the glide pacing.
-            if (!scrolling_now) draw_frame(state);
+            if (!scrolling_now) {
+                draw_frame(state);
+            } else {
+                state.m_needs_render = false;
+            }
             if (first_frame) state.m_startup.draw = elapsed_ms(draw_begin);
             // The first frame built by the new generation is on screen, so the
             // previous module can be unmapped and its staged copy deleted.
             if (state.m_hot) state.m_hot->commit();
             state.m_dirty = false;
             state.m_scroll_window_changed = false;
-            state.m_needs_render = false;
             state.m_reflow = false;
             // Moving the highlight rebuilds the chrome, so it needs another
             // pass rather than just another paint.
@@ -4445,6 +4485,8 @@ int App::run(const WindowOptions& options, const Theme& theme,
                                         state.m_pointer_inside)) {
                 state.m_dirty = true;
             }
+            state.m_needs_render = false;
+            run_paint_update(state);
             devtools::publish(state.frame, options.title, state.m_scale);
             const auto draw_begin = std::chrono::steady_clock::now();
             const auto before = bench::counters();
@@ -4465,7 +4507,6 @@ int App::run(const WindowOptions& options, const Theme& theme,
                              static_cast<unsigned long long>(after.draw_calls -
                                                              before.draw_calls));
             }
-            state.m_needs_render = false;
             state.m_reflow = false;
             state.m_scroll_active = still;
             if (!still && !state.m_autoscroll_active) {
@@ -4476,6 +4517,8 @@ int App::run(const WindowOptions& options, const Theme& theme,
             // Live splitter/resize gesture: reuse the existing component tree.
             layout::compute(state.frame, state.frame.root(), state.m_logical_w,
                             state.m_logical_h, state.m_scale);
+            state.m_needs_render = false;
+            run_paint_update(state);
             if (devtools::detail::track(state.frame, state.m_mouse_x, state.m_mouse_y,
                                         state.m_pointer_inside)) {
                 state.m_dirty = true;
@@ -4483,12 +4526,15 @@ int App::run(const WindowOptions& options, const Theme& theme,
             devtools::publish(state.frame, options.title, state.m_scale);
             draw_frame(state);
             state.m_reflow = false;
-            state.m_needs_render = false;
         } else if (state.m_needs_render) {
-            // Selection and caret only change pixels. Re-render the existing
-            // laid-out frame instead of rebuilding/shaping the whole UI.
-            draw_frame(state);
+            // Selection, caret and paint-only updates change pixels only:
+            // re-render the existing laid-out frame instead of rebuilding and
+            // reshaping the whole UI. With the tree static, a full redraw is
+            // cheaper than building the per-node damage snapshot (egui's
+            // trade-off), so skip the snapshot on this path.
             state.m_needs_render = false;
+            run_paint_update(state);
+            draw_frame(state, state.m_paint_update == nullptr);
         } else {
             // During an active splitter drag, render at full rate for
             // immediate cursor tracking.
