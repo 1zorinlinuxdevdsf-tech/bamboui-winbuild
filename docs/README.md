@@ -57,6 +57,7 @@ int main() {
 | [Texto](guides/text.md) | El nodo primitivo, el componente `text`, markdown inline, wrap/ellipsis/clamp y medición. |
 | [Markdown](components/markdown.md) | Documento completo: parser GFM + Obsidian, renderer por bloques, código resaltado, tablas, callouts, math, anclas, outline, streaming, edición por bloques y virtualización. |
 | [Estado](guides/state.md) | `Ui::state()` (del host, sobrevive al hot-reload) frente a `Signal<T>`. Componentes controlados. |
+| [Actualizaciones retenidas y bindings](guides/retained-updates.md) | Escena retenida, clasificación paint/layout/estructural/global, layout incremental, `Element::bind_*`, daño explícito y fallbacks. |
 | [Eventos e input](guides/events.md) | Click, hover, drag, texto editable, atajos, foco y portapapeles vía `Ui`. |
 | [Atajos globales](guides/global-shortcuts.md) | Hook de teclado a nivel ventana: handlers en captura, contexto de foco, supresión de texto y caret de superficies. |
 | [Scroll](guides/scroll.md) | `ScrollOptions`, barras cápsula, eje horizontal, `auto_bottom` y virtualización. |
@@ -133,7 +134,7 @@ main.cpp ──App::run(options, theme, view)──▶ ventana GLFW + superficie
         (registry + manifiesto)            atlas de glifos horneado
 ```
 
-- **Vista** — una función `Element(Ui&)` que se llama en cada rebuild. No hay árbol retenido que diffear: se reconstruye y el frame se recicla.
+- **Vista** — una función `Element(Ui&)` que se llama en cada rebuild. El host mantiene una escena retenida compacta (firmas de layout + geometría): los rebuilds de solo pintura se saltan layout y los bindings vivos actualizan nodos sin rebuild.
 - **Componentes** — carpetas en `components/<id>/` descubiertas por CMake. El core no nombra ningún id; añadir uno no toca ningún fichero del core.
 - **Estado** — lo que debe sobrevivir a un rebuild (o a un hot-reload) vive en `Ui::state()` o en tu modelo, nunca en un `static` de la vista.
 

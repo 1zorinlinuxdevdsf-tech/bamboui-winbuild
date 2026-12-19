@@ -171,6 +171,27 @@ fontanería y estado redundante:
   sostienen 60 fps sin cambiar la calidad visual; ver
   [Benchmarks](../guides/benchmarks.md) §«Stress de efectos».
 
+## Daño explícito de los bindings retenidos
+
+`Renderer::render(..., const DamageHint* hint)` acepta rects de daño ya
+calculados por el motor de bindings. Con un hint:
+
+- Se salta el snapshot global por nodo (no se camina el árbol hasheando
+  pintura) y se dibujan solo los rects indicados con scissor sobre la textura
+  retenida.
+- Si el daño cubre más del 60 % del viewport, o el hint pide frame completo, se
+  dibuja directo al target sin copiar la textura retenida entera.
+- Si el contexto global (viewport, generación de fuentes, caret, tema) o el
+  tamaño de la textura retenida cambiaron, se fuerza un frame completo.
+- Si hay efectos de backdrop, o no hay hint (rebuild, hover, caret, scroll,
+  efectos), se usa el camino clásico de snapshot por ruta estructural y la
+  reutilización por traslación del scroll.
+
+Los rects del hint se expanden con `style_visual_bounds` (sombras y border
+beam), la misma regla que usa el snapshot. Cualquier animación de textura/
+pintura que no pase por bindings sigue funcionando por el camino clásico.
+Detalle en [Actualizaciones retenidas y bindings](../guides/retained-updates.md).
+
 ## Efectos que leen el puntero
 
 `Frame::pointer()` guarda la posición del puntero que el host ve. Un efecto

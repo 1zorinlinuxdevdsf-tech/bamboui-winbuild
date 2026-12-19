@@ -128,6 +128,29 @@ valiendo como método:
 
 Re-mide en tu máquina antes de citar un número en un informe.
 
+## Actualizaciones retenidas por defecto (v4)
+
+Desde `feat/paint-only-default`, `random_bench` y `deep_tree_bench` usan el
+camino automático del motor: layout estable + bindings vivos
+(`bind_text`/`bind_bounds`) sobre una `Signal<uint64_t>` de tick. El default
+no llama a `set_paint_update`/`request_paint` ni necesita variables
+`BENCH_PAINT_ONLY`. Para comparar contra el rebuild histórico queda
+`BENCH_LEGACY_REBUILD=1`; para A/B del motor están `BAMBOO_PARTIAL=0`,
+`BAMBOO_LAYOUT_REUSE=0` y `BAMBOO_LAYOUT_INCREMENTAL=0` (ver
+[Actualizaciones retenidas y bindings](retained-updates.md)).
+
+Medición de esta rama (misma sesión, carga de fondo ≈ 2,5; muestras de 5–6 s):
+
+| Escena | Default automático | Legacy rebuild | Opt-in manual histórico |
+| --- | ---: | ---: | ---: |
+| `random_bench` (276 nodos) | 14,0–14,2 % CPU | 24,0 % | 12,2 % (paint-only manual) |
+| `deep_tree_bench` (391 nodos) | 14,8–15,3 % CPU | 31,6 % | 26,0 % (rebuild) / 13,6 % (paint-only estático) |
+
+La comparativa v4 contra iced (arranque, CPU, RAM y FPS, con la diferencia de
+escena explicada) está en
+[BamboUI vs iced — árbol profundo (v4)](../benchmarks/vs/iced/iced_04.md).
+Las páginas v1/v2/v3 y sus JSON quedan como histórico sin modificar.
+
 ## Stress de efectos: effects_lab
 
 `examples/effects_lab` es la app de estrés del renderer: usa todas las

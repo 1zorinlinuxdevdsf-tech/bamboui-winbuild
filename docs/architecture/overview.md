@@ -7,19 +7,26 @@ summary: "El recorrido de un frame en BamboUI: build de la vista a nodos en aren
 
 # Resumen de arquitectura
 
-BamboUI es una librería de UI inmediata con renderer GPU: cada frame se
-construye el árbol entero, se coloca y se pinta. No hay árbol retained que
-diffear ni DOM virtual. El coste se paga en simplicidad: la vista es una
-función pura de (Ui, estado), y el core nunca necesita reconciliar nada.
+BamboUI es una librería de UI con una vista funcional y renderer GPU, pero el
+host mantiene una **escena retenida** y clasifica automáticamente cada cambio.
+La vista sigue siendo una función pura de `(Ui, estado)`; lo que cambia es que
+un rebuild que solo altera pintura no vuelve a medir ni a colocar, y los
+bindings vivos actualizan nodos en sitio sin llamar a la vista.
 
 ```text
 main ──▶ App::run ──▶ ventana GLFW + superficie Dawn (hilo worker GPU en paralelo)
             │
-            ├─ build    view(Ui&) ──▶ Frame (arena reciclada, sin asignaciones en régimen)
-            ├─ layout   measure/arrange ──▶ rects finales, scroll resuelto
-            ├─ publish  devtools (si abierto) publica el árbol colocado
-            └─ paint    instancias rect/texto/imagen/tri ──▶ 1 render pass ──▶ present
+            ├─ build      view(Ui&) ──▶ Frame (arena reciclada, sin asignaciones en régimen)
+            ├─ bindings   apply_style/text (antes de layout) ──▶ valores vivos
+            ├─ analyse    RetainedScene ──▶ Skip / Incremental / Full
+            ├─ layout     measure/arrange (solo si toca) ──▶ rects, scroll resuelto
+            ├─ bindings   bounds sobre rects finales ──▶ progreso/barras
+            ├─ publish    devtools (si abierto) publica el árbol colocado
+            └─ paint      damage hint explícito o snapshot por ruta ──▶ GPU ──▶ present
 ```
+
+El camino por defecto está descrito en la guía
+[Actualizaciones retenidas y bindings](../guides/retained-updates.md).
 
 ## Build: handles que escriben en la arena
 
@@ -35,11 +42,21 @@ runtime de animación a través de `Ui`, y escriben solo nodos y estilos.
 Un componente construido sin `Ui` (tests, headless) queda inerte de
 animación por diseño.
 
-## Layout: medir, colocar, desplazar
+## Layout: medir, colocar, desplazar (y reutilizar)
 
 `layout::compute` (`src/layout/layout.cpp`) recorre el árbol dos
 veces: medir (tamaños intrínsecos, con memo por generación y ancho disponible)
 y colocar (rects finales). El texto se mide a través de la pila de texto.
+
+`RetainedScene` (`src/core/retained.{hpp,cpp}`) guarda por nodo su firma de
+layout y sus medidas/geometría. Si un rebuild no cambia ninguna firma de layout,
+`analyze()` copia rects y medidas y se salta `compute()`. Si el cambio de
+layout cae dentro de una caja con ancho y alto definidos, `relayout_subtree()`
+recoloca solo esa rama (`LayoutMode::Incremental`); si cruza un contenedor
+auto-sized, se hace layout completo. Un cambio estructural se reconcilia por
+identidad de ruta persistente (clave o índice): dentro de una caja fija se
+recoloca solo esa rama, fuera de ella se cae al camino completo seguro.
+
 El scroll suave no entra aquí: `step_scroll` desplaza rects ya colocados
 por el delta eased, sin re-medir nada. Detalle en
 [Layout y texto](layout-and-text.md).
@@ -53,6 +70,18 @@ paint, y las dibuja en un único render pass WebGPU. El orden de capas
 blur se ejecutan como barreras sobre la escena ya pintada. Detalle en
 [Renderer](renderer.md).
 
+## Actualizaciones sin rebuild
+
+`Element::bind_style/bg/opacity/text_color/border_color/text/bounds` adjuntan
+valores vivos a nodos durante el build. El `BindingEngine`
+(`src/core/bindings.{hpp,cpp}`) los re-evalúa en sitio cuando cambia un
+`Signal` o una clave de `State`, clasifica el cambio (solo paint, override de
+geometría `bind_bounds`, o layout) y entrega al renderer un `DamageHint`
+explícito para repintar solo el daño. El snapshot por ruta estructural del
+renderer sigue siendo el fallback para rebuilds, efectos de backdrop y
+mutaciones desconocidas. Detalle en
+[Actualizaciones retenidas y bindings](../guides/retained-updates.md).
+
 ## Lo que corre en paralelo
 
 El arranque solapa el worker de GPU (device, surface y pipelines de Dawn) con
@@ -60,8 +89,8 @@ el build+layout del hilo UI: por eso el snapshot de benchmark separa
 `gpu_ms` (espera del hilo UI) de device/surface/pipelines (trabajo del
 worker). En régimen, un frame sucio reconstruye; sin cambios no se presenta
 ningún frame (la presentación es solo ante cambios, como declara
-`WindowOptions`), y hover, caret, scroll eased y animación solo-paint
-piden repaint sin rebuild.
+`WindowOptions`), y hover, caret, scroll eased, binding paint-only y
+animación solo-paint no reconstruyen ni hacen layout.
 
 ## Principios de diseño
 
@@ -79,8 +108,12 @@ piden repaint sin rebuild.
 
 - Orden de dibujo por capas de paint con instanciado por familia; el
   anti-aliasing es analítico (SDF), sin MSAA.
-- Sin diffing retenido todavía: la reactividad es dirty-flag a nivel de
-  ventana, no de subárbol.
+- La reconciliación retenida cubre paint/layout y ramas estructurales dentro
+  de cajas fijas; un cambio estructural que cruza un contenedor auto-sized
+  hace layout completo (fallback deliberado). Los clips de estado que se
+  muestrean en `build()` siguen pidiendo rebuild mientras estén activos.
+- El motor de bindings no hace tracking implícito de dependencias: las fuentes
+  (`Signal`/claves de `State`) se declaran al adjuntar el binding.
 
 ## Siguientes pasos
 

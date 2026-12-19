@@ -38,11 +38,14 @@ P0 — skeleton + renderer + text.
 | Rounded rects | instanced SDF: fill, border, per-corner radius, shadow, AA |
 | Text | FreeType + HarfBuzz, inline markdown, instanced glyph quads, R8 atlas |
 | Layout | flexbox subset: row/column, grow, gap, padding, margin, align, justify, absolute |
-| Reactivity | `Signal<T>` + dirty hook, event-driven repaint |
+| Reactivity | `Signal<T>` + `Ui::state()` + retained bindings, automatic paint/layout/structural classification |
 | Components | folder discovery + `data/component.json`; `base` (window surface) and `text` |
 
 Known gaps: `clip()` is parsed but not enforced, draw order is rects-then-glyphs
-per frame, no MSAA (analytic AA only), no retained diffing yet.
+per frame, no MSAA (analytic AA only). The retained scene reuses geometry and
+relayouts fixed-box branches incrementally; structural changes outside fixed
+boxes still fall back to full layout. See
+[docs/guides/retained-updates.md](docs/guides/retained-updates.md).
 
 ## Build
 

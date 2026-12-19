@@ -33,13 +33,13 @@ necesitas su API tipada o su lógica, como hace el ejemplo con
 
 | Cabecera | Contenido |
 | --- | --- |
-| `app.hpp` | `WindowOptions`, la interfaz `Ui` (tema, registro, escala, tamaño, `pointer_position`/`held_modifiers`, repaint, foco de editables y de superficies (`request_focus`/`surface_focused`/`focus_edit`), hooks globales de teclado (`add_global_key_handler`/`remove_global_key_handler`, `focused_surface_key`, `text_input_focused`, `caret_visible`), portapapeles completo (`can_*`/`get_clipboard_text`/`set_clipboard_text`), diálogo de fichero (`pick_file`), temporizadores, overlay de ventana, controles de ventana, estado, splits, scroll (`scroll_offset`/`scroll_offset_x`/`set_scroll_offset`/`set_scroll_offset_x`) y anim) y `App::run` (dos sobrecargas). |
+| `app.hpp` | `WindowOptions`, la interfaz `Ui` (tema, registro, escala, tamaño, `pointer_position`/`held_modifiers`, repaint/bindings (`refresh_bindings`), foco de editables y de superficies (`request_focus`/`surface_focused`/`focus_edit`), hooks globales de teclado (`add_global_key_handler`/`remove_global_key_handler`, `focused_surface_key`, `text_input_focused`, `caret_visible`), portapapeles completo (`can_*`/`get_clipboard_text`/`set_clipboard_text`), diálogo de fichero (`pick_file`), temporizadores, overlay de ventana, controles de ventana, estado, splits, scroll (`scroll_offset`/`scroll_offset_x`/`set_scroll_offset`/`set_scroll_offset_x`) y anim) y `App::run` (dos sobrecargas). |
 | `embedded.hpp` | `Embedded`: modos attach/overlay/offscreen, tick/render y reenvío de input del host. |
 | `embedded_c.h` | (en la raíz de bamboo) ABI C: handles opacos y helpers de construcción de vistas sin C++. |
-| `frame.hpp` | `Frame` y `Node`: la arena por frame, rects, selección de texto, regiones de enlace y callbacks por nodo. `Frame::pointer()` da la posición del puntero que vio el host, para efectos de paint que la usan (luz de cursor del cristal). Lo consumes vía `Element`, rara vez directo. |
+| `frame.hpp` | `Frame` y `Node`: la arena por frame, rects, selección de texto, regiones de enlace, callbacks por nodo y bindings pendientes (`BindingSpec`: style/text/bounds + fuentes Signal/State). `Frame::pointer()` da la posición del puntero que vio el host, para efectos de paint que la usan (luz de cursor del cristal). Lo consumes vía `Element`, rara vez directo. |
 | `events.hpp` | `PointerEvent` / `KeyEvent` para hosts que conducen su propio input. |
 | `keyboard.hpp` | `KeyMod`, `KeyAction`, `GlobalKeyEvent`, `KeyResult`, `GlobalKeyHandler`: el contrato del hook de teclado global que se registra en `Ui`. |
-| `state.hpp` | `State`: el almacén del host (float/int/bool/string por clave, con hook de cambio). |
+| `state.hpp` | `State`: el almacén del host (float/int/bool/string por clave, con hook de cambio por clave y tracking de lecturas durante `build()` para bindings retenidos). |
 | `dragdrop.hpp` | `DropEvent`, `DragSession` y las consultas dragdrop:: de solo lectura del gesto en curso. |
 | `shortcuts.hpp` | `Shortcut` (SelectAll/Copy/Cut/Paste) y la política global en `shortcuts::`. |
 | `hot.hpp` / `hot_module.hpp` | Configuración y contrato del módulo recargable (símbolos, ABI, estado de recarga por fases). |
@@ -56,7 +56,7 @@ necesitas su API tipada o su lógica, como hace el ejemplo con
 | `style.hpp` | `Style` (el bloque POD por nodo) y los enums de layout/pintura: FlexDirection, Align, Justify, Display, GridTemplate y tracks, TextWrap, Gradient, Effect. |
 | `theme.hpp` | `Theme` con los presets dark/light y el acceso global current()/set(). |
 | `color.hpp` | `Color`, rgb/rgba/oklch/with_alpha/mix y colors::transparent/white/black. |
-| `signal.hpp` | `Signal<T>` y su hook global de notificación. |
+| `signal.hpp` | `SignalBase`, `Signal<T>` y `SignalHook` (hook global legacy + hook con fuente para el host retenido). |
 | `units.hpp` | `Length` (px/pct/auto), `Edges`, `Radius4` y kAuto. |
 | `shadow.hpp` | `ShadowLayer/Stack`, constantes de cota y geometría de sombra compartida con el renderer. |
 | `scroll.hpp` | `ScrollOptions` y los enums de barra/eje/reveal, más el default global de reveal. |
@@ -119,6 +119,15 @@ redondeado de menciones. El índice completo, id a id, está en
 
 `src/json/json.hpp` es la misma pieza en el lado de implementación:
 el porter la comparte como único fichero común con el core.
+
+## Módulos internos del motor retenido
+
+No forman parte de la superficie pública, pero son la implementación del camino
+por defecto: `src/core/retained.{hpp,cpp}` (clasificación de cambios, escena
+retenida, layout incremental y reconciliación keyed), `src/core/bindings.{hpp,cpp}`
+(`BindingEngine` y daño de bindings) y `src/render/paint_bounds.hpp` (límites
+visuales compartidos para daño y hit-test). Ver
+[Actualizaciones retenidas y bindings](../guides/retained-updates.md).
 
 ## Siguientes pasos
 

@@ -72,6 +72,12 @@ Quién conduce los frames tampoco es magia: un clip de estado se muestrea mientr
 
 Para el hover no hay avance por frames: entrar/salir fija la mezcla al instante y pide repaint, sin rebuild. El paint nunca paga layout por un hover. (El motion/lift sí se evalúa por frame y camina ancestros; ver la sección siguiente y [Eventos e input](events.md).)
 
+Para animaciones declarativas de valores (contadores, barras de progreso, pills
+que cambian de texto) el camino recomendado es actualizar un `Signal` y dejar que
+los bindings retenidos del nodo lo reflejen sin rebuild ni layout cuando la
+clasificación automática lo permite; ver [Actualizaciones retenidas y bindings](retained-updates.md). Los benchmarks `random_bench` y `deep_tree_bench` ya usan
+ese camino por defecto.
+
 ## Lift: el levantamiento genérico
 
 `animations/global/lift.json` levanta cualquier elemento con una transformación solo-paint. El clip guarda el offset_y final (y scale u offset_x opcionales); `t` es la curva, así que el mismo clip sube al entrar y baja al salir:

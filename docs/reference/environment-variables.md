@@ -21,12 +21,24 @@ tiempo de build). Ambas listas salen de buscar los nombres en el árbol.
 | `BAMBOO_CLICK_TRACE` | `src/core/app.cpp`, `src/input/input.cpp` | Forense de clicks: cada press/release se loguea con la rama de despacho. |
 | `BAMBOO_FRAME_LOG` | `src/core/app.cpp` | Línea `[frame] t/dt/cpu/nodes/gen` por frame y `[render] wall/cpu` por render; útil para pacing de scroll y rebuilds. |
 | `BAMBOO_FPS_LOG` | `src/core/app.cpp` | Cada ~60 frames presentados imprime `[fps]`: fps sostenido, ms medio y promedios de text/paint/blur/present/snap/draws/textcalls. |
-| `BAMBOO_REBUILD_TRACE` | `src/core/app.cpp` | Línea `[rebuild] gen/nodes/build/layout/scroll` por reconstrucción del árbol. |
+| `BAMBOO_REBUILD_TRACE` | `src/core/app.cpp` | Línea `[rebuild] gen/nodes/build/layout/scroll/mode/class/roots/dirty` por reconstrucción del árbol (`mode=skip/incremental/full`, `class=paint/layout/structural/global`). |
+| `BAMBOO_UPDATE_TRACE` | `src/core/app.cpp` | Línea `[update] bindings/resolve/damage/layout` por tick de bindings retenidos. |
+| `BAMBOO_BINDING_TRACE` | `src/core/bindings.cpp` | Desglose por tipo (apply/reduce, text/bounds/style) de la evaluación de bindings. |
+| `BAMBOO_DAMAGE_DEBUG` | `src/render/renderer.cpp` | Vuelca por frame si el render fue parcial/full, motivo, rects de daño y área cubierta. |
+| `BAMBOO_RENDER_LOG` | `src/render/renderer.cpp` | Tiempos del render por fase (snap/paint/encode/submit/total). |
 | `BAMBOO_SCROLL_TRACE` | `src/core/app.cpp`, `src/gpu/dawn/context.cpp` | Traza de wheel, pasos suaves y resumen de frame de scroll (draw/paint/blur/draws). |
 | `BAMBOO_SCROLL_DEBUG` | `src/core/embedded.cpp` | Dump de scroll en modo embebido. |
 | `BAMBOO_LAYOUT_DEBUG` | `src/layout/layout.cpp` | Avisa cuando el espacio libre es negativo en un contenedor. |
 | `BAMBOO_INSPECT` | `src/core/embedded.cpp` | Dump del árbol colocado en modo embebido. |
 | `BAMBOO_ICON_DUMP` | `src/render/icon_atlas.cpp` | Vuelca el atlas de iconos a disco para inspeccionarlo. |
+
+### Retenido, layout y render parcial
+
+| Variable | Dónde | Qué hace |
+| --- | --- | --- |
+| `BAMBOO_PARTIAL` | `src/render/renderer.cpp` | `0` desactiva el render parcial y el daño explícito: redraw completo directo (verificación A/B). |
+| `BAMBOO_LAYOUT_INCREMENTAL` | `src/core/retained.cpp` | `0` desactiva el relayout incremental de cajas fijas. |
+| `BAMBOO_LAYOUT_REUSE` | `src/core/app.cpp` | `0` fuerza layout completo en cada rebuild aunque la escena retenida diga skip/incremental. |
 
 ### Benchmarks
 

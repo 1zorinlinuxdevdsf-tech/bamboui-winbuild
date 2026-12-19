@@ -89,6 +89,21 @@ Detalle en [Sombras](../guides/shadows.md).
 `split_radius(v)`, `split_style_panels(bool)`, `split_key(k)`
 El componente `resize` es el camino recomendado para barras entre paneles.
 
+## Bindings retenidos (valores vivos)
+
+`bind_style(fn(Style&), {&señales}, {claves_state})`, `bind_bg`,
+`bind_opacity`, `bind_text_color`, `bind_border_color`,
+`bind_text(fn()->std::string)`, `bind_bounds(fn(Rect actual, Rect padre)->Rect)`.
+Adjuntan un valor declarativo al nodo; el host lo reevalúa en sitio cuando
+cambia una fuente (`Signal` o clave de `State`) y clasifica automáticamente
+paint-only, override de geometría o layout. No hace falta llamar a
+`set_paint_update`/`request_paint`. Detalle y ejemplos en
+[Actualizaciones retenidas y bindings](../guides/retained-updates.md).
+
+Escape hatch de bajo nivel: `text_value(s)`, `set_bounds(rect)` y
+`Ui::find(key)` (pensados para `Ui::set_paint_update`), más
+`Ui::refresh_bindings()`.
+
 ## Composición
 
 `child(Element)` (por valor y por referencia), `when(cond, fn)`

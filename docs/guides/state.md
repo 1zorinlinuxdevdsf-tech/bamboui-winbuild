@@ -7,7 +7,7 @@ summary: "Dos almacenes con trabajos distintos: Ui::state() del host (sobrevive 
 
 # Estado
 
-La vista se reconstruye entera en cada frame. Por tanto, cualquier cosa que deba sobrevivir vive fuera de la función vista. BamboUI te da dos sitios, y no son intercambiables:
+La vista se reconstruye cuando algo pide rebuild, pero desde la escena retenida un rebuild que solo cambia pintura no vuelve a medir ni a colocar, y los bindings vivos actualizan nodos en sitio sin llamar a la vista. Cualquier cosa que deba sobrevivir vive fuera de la función vista. BamboUI te da dos sitios, y no son intercambiables:
 
 | Almacén | Vive en | Sobrevive a un hot-reload | Cuándo |
 | --- | --- | --- | --- |
@@ -40,7 +40,7 @@ Tres propiedades que importan en el día a día:
 
 ## Signal: celdas locales reactivas
 
-`Signal<T>` (`include/bamboo/ui/signal.hpp`) es una celda mínima: leer nunca asigna, y escribir un valor distinto notifica al hook global para que el host programe un repaint.
+`Signal<T>` (`include/bamboo/ui/signal.hpp`) es una celda mínima: leer nunca asigna, y escribir un valor distinto notifica al host con el puntero de la señal. Si la señal alimenta algún binding (`bind_text`, `bind_style`, `bind_bounds`), el host actualiza solo esos nodos retenidos; si no, se mantiene el repaint/rebuild clásico.
 
 ```cpp
 Signal<int> counter{0};
@@ -52,7 +52,7 @@ counter = 5;
 
 Úsalo para estado que pertenece a un objeto tuyo vivo (un store, un modelo de documento), no para lo que la vista debe recordar tras un reload. Una señal capturada en un lambda del módulo muere con el módulo: guárdala en el host o conviértela a `State` si debe sobrevivir.
 
-Detalle honesto de la cabecera: no hay aún tracking fino de dependencias (Computed/Effect); eso llega con el pase de diff retenido. Hoy, una escritura marca la ventana como sucia y la vista se reconstruye.
+Detalle honesto de la cabecera: no hay todavía `Computed<T>`/`Effect` genéricos con tracking implícito; el vínculo fino se declara explícitamente al adjuntar un binding con `{&signal}`. El motor retenido ya usa esa fuente para clasificar paint/layout y actualizar nodos sin rebuild.
 
 ## Controles controlados: la regla de oro
 
@@ -77,6 +77,15 @@ Los inputs siguen la misma idea con texto: el campo edita un buffer del host y a
 - En un static o un global del fichero de la vista: muere o se reinicia con el módulo recargable, y es la causa número uno de «se me reseteó todo al guardar».
 - En un `Element` guardado entre frames: el handle apunta a la arena del frame viejo.
 - En el propio control: no tiene memoria entre builds más allá de lo que tú le pases.
+
+## Bindings vivos
+
+Para valores que cambian a menudo (contadores, progreso, texto de estado) puedes
+dejar de leerlos en `build()` y adjuntarlos al nodo con `bind_text`,
+`bind_style`/`bind_bg` o `bind_bounds`. El binding recibe su fuente
+(`Signal` o clave de `State`) y el motor decide automáticamente si basta un
+repaint o hace falta layout. Ejemplo completo y reglas de clasificación en
+[Actualizaciones retenidas y bindings](retained-updates.md).
 
 ## Siguientes pasos
 
