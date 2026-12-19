@@ -4357,7 +4357,6 @@ int App::run(const WindowOptions& options, const Theme& theme,
             state.state().begin_read_tracking();
             Element root = state.m_hot ? state.m_hot->build(state, state.m_build)
                                        : state.m_build(state);
-            state.state().end_read_tracking();
             if (first_frame) state.m_startup.build = elapsed_ms(build_begin);
             if (!root.valid()) root = div().size_full();
 
@@ -4390,6 +4389,7 @@ int App::run(const WindowOptions& options, const Theme& theme,
             // before layout so it is measured like any other node, and marked so
             // input and the published snapshot both ignore it.
             devtools::detail::chrome(state.frame);
+            state.state().end_read_tracking();
 
             // User-resized boxes are applied before measurement so layout and
             // hit-testing use the persisted dimensions from this frame onward.
