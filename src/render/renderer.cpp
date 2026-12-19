@@ -1,4 +1,5 @@
 #include "renderer.hpp"
+#include "paint_bounds.hpp"
 
 #include "bamboo_shaders.hpp"
 #include "bamboo_shaders_spirv.hpp"
@@ -94,49 +95,6 @@ inline uint64_t pos_key(float x, float y, float scroll_x, float scroll_y) {
 float snap_pixel(float value, float scale) {
     if (scale <= 0.0f) return value;
     return std::round(value * scale) / scale;
-}
-
-Rect intersect_rect(const Rect& a, const Rect& b) {
-    const float x0 = std::max(a.x, b.x);
-    const float y0 = std::max(a.y, b.y);
-    const float x1 = std::min(a.x + a.w, b.x + b.w);
-    const float y1 = std::min(a.y + a.h, b.y + b.h);
-    return Rect{x0, y0, std::max(0.0f, x1 - x0), std::max(0.0f, y1 - y0)};
-}
-
-Rect union_rect(const Rect& a, const Rect& b) {
-    const float x0 = std::min(a.x, b.x);
-    const float y0 = std::min(a.y, b.y);
-    const float x1 = std::max(a.x + a.w, b.x + b.w);
-    const float y1 = std::max(a.y + a.h, b.y + b.h);
-    return Rect{x0, y0, x1 - x0, y1 - y0};
-}
-
-// Painted bounds of a node's own box, including shadow halos and border-beam
-// glow. Partial damage uses these instead of the layout box so animated
-// shadows are never clipped at the parent/box edge.
-Rect style_visual_bounds(const Rect& box, const Style& style) {
-    Rect out = box;
-    if (style.shadows.count > 0) {
-        float pad = 0.0f;
-        const int count = std::min(style.shadows.count, kMaxShadowLayers);
-        for (int i = 0; i < count; ++i) {
-            const ShadowLayer& layer = style.shadows.layers[i];
-            pad = std::max(pad, shadow_padding(layer));
-        }
-        if (pad > 0.0f) {
-            out = union_rect(out, Rect{box.x - pad, box.y - pad,
-                                       box.w + pad * 2.0f, box.h + pad * 2.0f});
-        }
-    }
-    if (style.effect.enabled() && style.effect.kind == EffectKind::BorderBeam) {
-        const BorderBeam& beam = style.effect.border_beam;
-        const float pad = std::max(0.0f, beam.width) +
-                          std::max(0.0f, beam.glow) * 3.0f + 2.0f;
-        out = union_rect(out, Rect{box.x - pad, box.y - pad,
-                                   box.w + pad * 2.0f, box.h + pad * 2.0f});
-    }
-    return out;
 }
 
 struct BezierPt {
@@ -432,31 +390,6 @@ namespace {
 // snapshot walk lets us skip the entire damage-tracking pass (DFS paths,
 // per-node paint hashes, unordered_map churn) instead of paying for it and
 // throwing the result away.
-// Backdrop/output padding of one style's enabled effect, matching the
-// damage expansion below. Used by both damage propagation and the scroll
-// translation check (a scroll region that cannot feed any effect keeps the
-// cheap shifted-retained path even when unrelated effects exist elsewhere).
-void style_effect_pads(const Style& st, float node_h, float& capture_pad,
-                       float& output_pad) {
-    const Effect& eff = st.effect;
-    if (!eff.enabled()) return;
-    if (eff.kind == EffectKind::Blur || eff.kind == EffectKind::Vibrancy) {
-        capture_pad = std::max(capture_pad, std::max(0.0f, eff.blur) * 3.0f + 2.0f);
-    } else if (eff.kind == EffectKind::LiquidGlass) {
-        const float h = std::max(1.0f, node_h);
-        const float unit_css = h / 120.0f;
-        const float reached = std::clamp(h * 0.55f, 24.0f, 96.0f);
-        capture_pad = std::max(capture_pad, 2.0f * reached + 90.0f * unit_css + 8.0f);
-        output_pad = std::max(output_pad, 52.0f * unit_css + 8.0f);
-    } else if (eff.kind == EffectKind::Grain) {
-        capture_pad = std::max(capture_pad, 2.0f);
-    } else if (eff.kind == EffectKind::BorderBeam) {
-        output_pad = std::max(output_pad, std::max(0.0f, eff.border_beam.width) +
-                                              std::max(0.0f, eff.border_beam.glow) * 3.0f +
-                                              2.0f);
-    }
-}
-
 bool frame_has_any_effect(const Frame& frame) {
     for (NodeId id = 0; id < frame.node_count(); ++id) {
         const Node& n = frame.node(id);
@@ -2320,7 +2253,7 @@ const txt::Layout& Renderer::cached_text(const Frame& frame, NodeId id, uint32_t
 
 void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::TextureView& view,
                       const wgpu::Texture& target_texture, float scale, double now_seconds,
-                      bool allow_partial) {
+                      bool allow_partial, const DamageHint* hint) {
     static const bool rlog = std::getenv("BAMBOO_RENDER_LOG") != nullptr;
     const auto rlog_t0 = std::chrono::steady_clock::now();
     auto rlog_mark = [&](const char* label) {
@@ -2366,7 +2299,38 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
     cur_snapshot.clear();
     for (std::string& chunk : cur_arena) chunk.clear();
     size_t arena_chunk_index = 0;
+    // Global inputs that invalidate any retained damage: viewport, font
+    // generation, caret visibility and theme background/foreground/shadow.
     uint64_t global_hash = 0;
+    {
+        auto mixb = [&](const void* ptr, size_t len) {
+            const uint8_t* b = static_cast<const uint8_t*>(ptr);
+            for (size_t i = 0; i < len; ++i) {
+                global_hash ^= b[i];
+                global_hash *= 1099511628211ull;
+            }
+        };
+        const float gvw = frame.viewport().w;
+        const float gvh = frame.viewport().h;
+        mixb(&gvw, sizeof(gvw));
+        mixb(&gvh, sizeof(gvh));
+        const uint64_t fgen = txt::font_generation();
+        mixb(&fgen, sizeof(fgen));
+        const uint8_t cv = frame.caret_visible() ? 1 : 0;
+        mixb(&cv, sizeof(cv));
+        mixb(&theme.bg.r, 1);
+        mixb(&theme.bg.g, 1);
+        mixb(&theme.bg.b, 1);
+        mixb(&theme.bg.a, 1);
+        mixb(&theme.fg.r, 1);
+        mixb(&theme.fg.g, 1);
+        mixb(&theme.fg.b, 1);
+        mixb(&theme.fg.a, 1);
+        mixb(&theme.shadow_color.r, 1);
+        mixb(&theme.shadow_color.g, 1);
+        mixb(&theme.shadow_color.b, 1);
+        mixb(&theme.shadow_color.a, 1);
+    }
     int full_reason = 0;
     const auto snap_begin = std::chrono::steady_clock::now();
     {
@@ -2379,41 +2343,14 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
             return !e || std::atoi(e) != 0;
         }();
         const bool partial_enabled = partial_env && allow_partial;
+        const bool explicit_hint = hint != nullptr && partial_enabled && !frame_effects;
         bool blur_scan = frame_effects;
         const uint32_t phys_w =
             uint32_t(std::lround(frame.viewport().w * scale));
         const uint32_t phys_h =
             uint32_t(std::lround(frame.viewport().h * scale));
-        snapshot_built = partial_enabled;
+        snapshot_built = partial_enabled && !explicit_hint;
         if (snapshot_built) {
-            auto mixb = [&](const void* ptr, size_t len) {
-                const uint8_t* b = static_cast<const uint8_t*>(ptr);
-                for (size_t i = 0; i < len; ++i) {
-                    global_hash ^= b[i];
-                    global_hash *= 1099511628211ull;
-                }
-            };
-            const float gvw = frame.viewport().w;
-            const float gvh = frame.viewport().h;
-            mixb(&gvw, sizeof(gvw));
-            mixb(&gvh, sizeof(gvh));
-            const uint64_t fgen = txt::font_generation();
-            mixb(&fgen, sizeof(fgen));
-            const uint8_t cv = frame.caret_visible() ? 1 : 0;
-            mixb(&cv, sizeof(cv));
-            mixb(&theme.bg.r, 1);
-            mixb(&theme.bg.g, 1);
-            mixb(&theme.bg.b, 1);
-            mixb(&theme.bg.a, 1);
-            mixb(&theme.fg.r, 1);
-            mixb(&theme.fg.g, 1);
-            mixb(&theme.fg.b, 1);
-            mixb(&theme.fg.a, 1);
-            mixb(&theme.shadow_color.r, 1);
-            mixb(&theme.shadow_color.g, 1);
-            mixb(&theme.shadow_color.b, 1);
-            mixb(&theme.shadow_color.a, 1);
-
             auto node_hash = [&theme](const Node& n, uint32_t sel_kind, uint32_t sel_a,
                                       uint32_t sel_b, uint64_t dyn) {
                 // Field list mirrors every paint input that can change this
@@ -2846,6 +2783,88 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                 m_retained_valid = false;
             }
             const Rect full_rect{0.0f, 0.0f, frame.viewport().w, frame.viewport().h};
+            if (explicit_hint) {
+                // Explicit damage from retained updates: skip the snapshot walk
+                // entirely. Still honour the same global-context and coverage
+                // heuristics, plus a conservative full redraw for effect frames
+                // (handled above by falling back to the snapshot path).
+                bool requested_full = hint->full;
+                bool full = requested_full || !m_retained_valid ||
+                            global_hash != m_retained_global_hash;
+                std::vector<Rect> changed;
+                if (!full) {
+                    for (Rect r : hint->rects) {
+                        r.x -= 1.0f;
+                        r.y -= 1.0f;
+                        r.w += 2.0f;
+                        r.h += 2.0f;
+                        const float x1 = std::max(0.0f, r.x);
+                        const float y1 = std::max(0.0f, r.y);
+                        const float x2 = std::min(full_rect.w, r.x + r.w);
+                        const float y2 = std::min(full_rect.h, r.y + r.h);
+                        if (x2 > x1 && y2 > y1)
+                            changed.push_back(Rect{x1, y1, x2 - x1, y2 - y1});
+                    }
+                    bool again = true;
+                    while (again) {
+                        again = false;
+                        for (size_t i = 0; i < changed.size() && !again; ++i) {
+                            for (size_t j = i + 1; j < changed.size(); ++j) {
+                                const Rect& a = changed[i];
+                                const Rect& b = changed[j];
+                                if (a.x - 4.0f < b.x + b.w && b.x - 4.0f < a.x + a.w &&
+                                    a.y - 4.0f < b.y + b.h && b.y - 4.0f < a.y + a.h) {
+                                    changed[i] = union_rect(a, b);
+                                    changed.erase(changed.begin() + long(j));
+                                    again = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if (changed.size() > 8) {
+                        Rect all = changed.front();
+                        for (const Rect& r : changed) all = union_rect(all, r);
+                        changed.assign(1, all);
+                    }
+                    float area = 0.0f;
+                    for (const Rect& r : changed) area += r.w * r.h;
+                    const float total_area = std::max(1.0f, full_rect.w * full_rect.h);
+                    if (area > 0.6f * total_area || changed.empty()) {
+                        full = true;
+                        requested_full = true;
+                    }
+                }
+                if (requested_full) {
+                    // Full-frame update: rendering straight to the target is
+                    // cheaper than rendering into the retained texture and
+                    // copying the whole frame afterwards. The retained texture
+                    // is seeded lazily by the next partial frame.
+                    m_partial = false;
+                    m_damage.assign(1, full_rect);
+                    m_damage_full = true;
+                    m_damage_union = full_rect;
+                } else if (full) {
+                    m_damage.assign(1, full_rect);
+                    m_damage_full = true;
+                    m_damage_union = full_rect;
+                    m_partial = true;
+                } else {
+                    m_damage = std::move(changed);
+                    Rect u = m_damage.front();
+                    for (const Rect& r : m_damage) u = union_rect(u, r);
+                    m_damage_union = u;
+                    m_partial = true;
+                }
+                if (std::getenv("BAMBOO_DAMAGE_DEBUG")) {
+                    float area = 0.0f;
+                    for (const Rect& r : m_damage) area += r.w * r.h;
+                    std::fprintf(stderr,
+                                 "[dmg] explicit partial=%d full=%d rects=%zu area=%.3fm\n",
+                                 1, m_damage_full ? 1 : 0, m_damage.size(),
+                                 double(area) / 1.0e6);
+                }
+            } else {
             if (!m_retained_valid) full_reason |= 1;
             if (global_hash != m_prev_global_hash) full_reason |= 2;
             if (m_prev_snapshot.empty()) full_reason |= 4;
@@ -3465,6 +3484,7 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                 }
             }
             m_partial = true;
+            }
         }
         if (std::getenv("BAMBOO_DAMAGE_DEBUG")) {
             static uint64_t dbg_frame = 0;
@@ -4166,12 +4186,15 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
         std::swap(m_prev_arena, m_work_arena);
         m_prev_global_hash = global_hash;
     } else {
-        // Effect frames do not maintain a damage snapshot. Drop the previous
-        // one so the first non-effect frame takes the full baseline path.
+        // Explicit-hint and effect frames do not maintain a damage snapshot.
+        // Drop the previous one so the next snapshot frame takes the full
+        // baseline path, and remember the retained texture's global context
+        // so consecutive explicit frames can stay partial.
         m_prev_snapshot.clear();
         m_prev_arena.clear();
         m_prev_global_hash = 0;
     }
+    if (m_partial) m_retained_global_hash = global_hash;
     m_prev_had_blur = has_scene_target;
     m_retained_valid = m_partial;
     // Never keep the swapchain texture/view alive across Present.

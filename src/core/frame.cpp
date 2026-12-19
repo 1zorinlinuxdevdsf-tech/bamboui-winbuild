@@ -24,9 +24,11 @@ void Frame::begin(float width, float height, uint32_t generation) {
     m_generation = generation;
     m_viewport = Rect{0.0f, 0.0f, width, height};
     m_root = create(NodeKind::Container);
+    m_pending_bindings.clear();
 }
 
 void Frame::reset() {
+    m_pending_bindings.clear();
     m_nodes.clear();
     m_nodes.shrink_to_fit();
     m_next = 0;

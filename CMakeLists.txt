@@ -232,6 +232,8 @@ set(BAMBOO_CORE_SOURCES
     src/core/app.cpp
     src/core/sse_intrinsics_shim.c
     src/core/bench.cpp
+    src/core/bindings.cpp
+    src/core/retained.cpp
     src/core/embedded.cpp
     src/core/embedded_c.cpp
     src/core/frame.cpp
@@ -732,6 +734,12 @@ add_test(NAME text_break COMMAND bamboo_tests)
 add_executable(bamboo_effects_tests tests/effects_test.cpp)
 target_link_libraries(bamboo_effects_tests PRIVATE bamboo)
 add_test(NAME effects COMMAND bamboo_effects_tests)
+
+# Retained scene, dirty classification, incremental layout and live bindings.
+add_executable(bamboo_retained_tests tests/retained_test.cpp)
+target_link_libraries(bamboo_retained_tests PRIVATE bamboo)
+target_include_directories(bamboo_retained_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_test(NAME retained COMMAND bamboo_retained_tests)
 
 # Per-node cursor control: forced and disabled shapes, inheritance, hiding.
 add_executable(bamboo_cursor_tests tests/cursor_test.cpp)

@@ -972,6 +972,79 @@ public:
         return *this;
     }
 
+    // ── retained bindings (live values) ───────────────────────────────────
+    // Declarative hot values evaluated in place on the retained tree without
+    // rebuilding or re-laying out. Bindings are re-created by every build and
+    // take effect immediately; when a dependency changes (a Signal write or a
+    // State key write that the view did not read during build) the engine
+    // applies the callback, diffs the node and repaints only the damage.
+    //
+    // bind_style mutates a copy of the node Style; layout-affecting fields
+    // (width/height/font/gap/...) automatically trigger a layout pass instead
+    // of a paint-only update. bind_text updates text: if the shaped metrics
+    // (height/line count, or intrinsic width for an auto-width box) change it
+    // falls back to layout, otherwise it is paint-only. bind_bounds is an
+    // explicit retained-geometry override (progress fills, bars, pills inside a
+    // fixed container): the callback receives the current node box and the
+    // parent box and must keep the result inside the parent when it wants a
+    // paint-only update. The classic Ui::set_paint_update/request_paint pair
+    // stays available as a low-level escape hatch.
+    Element& bind_style(std::function<void(Style&)> fn,
+                        std::initializer_list<const SignalBase*> signals = {},
+                        std::initializer_list<std::string_view> state_keys = {}) {
+        BindingSpec spec;
+        spec.kind = BindingKind::Style;
+        spec.apply_style = std::move(fn);
+        assign_binding_deps(spec, signals, state_keys);
+        detail::frame().add_binding(m_id, std::move(spec));
+        return *this;
+    }
+    Element& bind_bg(std::function<Color()> fn,
+                     std::initializer_list<const SignalBase*> signals = {},
+                     std::initializer_list<std::string_view> state_keys = {}) {
+        return bind_style([fn = std::move(fn)](Style& s) { s.bg = fn(); }, signals,
+                          state_keys);
+    }
+    Element& bind_opacity(std::function<float()> fn,
+                          std::initializer_list<const SignalBase*> signals = {},
+                          std::initializer_list<std::string_view> state_keys = {}) {
+        return bind_style([fn = std::move(fn)](Style& s) { s.opacity = fn(); }, signals,
+                          state_keys);
+    }
+    Element& bind_text_color(std::function<Color()> fn,
+                             std::initializer_list<const SignalBase*> signals = {},
+                             std::initializer_list<std::string_view> state_keys = {}) {
+        return bind_style([fn = std::move(fn)](Style& s) { s.text_color = fn(); }, signals,
+                          state_keys);
+    }
+    Element& bind_border_color(std::function<Color()> fn,
+                               std::initializer_list<const SignalBase*> signals = {},
+                               std::initializer_list<std::string_view> state_keys = {}) {
+        return bind_style([fn = std::move(fn)](Style& s) { s.border_color = fn(); }, signals,
+                          state_keys);
+    }
+    Element& bind_text(std::function<std::string()> fn,
+                       std::initializer_list<const SignalBase*> signals = {},
+                       std::initializer_list<std::string_view> state_keys = {}) {
+        BindingSpec spec;
+        spec.kind = BindingKind::Text;
+        spec.eval_text = std::move(fn);
+        assign_binding_deps(spec, signals, state_keys);
+        detail::frame().add_binding(m_id, std::move(spec));
+        return *this;
+    }
+    Element& bind_bounds(
+        std::function<Rect(const Rect& current, const Rect& parent)> fn,
+        std::initializer_list<const SignalBase*> signals = {},
+        std::initializer_list<std::string_view> state_keys = {}) {
+        BindingSpec spec;
+        spec.kind = BindingKind::Bounds;
+        spec.eval_bounds = std::move(fn);
+        assign_binding_deps(spec, signals, state_keys);
+        detail::frame().add_binding(m_id, std::move(spec));
+        return *this;
+    }
+
     // Paint-only helpers (pair with Ui::set_paint_update): replace the text of
     // a plain label or override a node's painted box in place. Layout and hit
     // testing are not updated; use request_repaint() when structure/size of
@@ -989,6 +1062,12 @@ public:
     [[nodiscard]] const Style& style() const { return detail::frame().node(m_id).style; }
 
 private:
+    static void assign_binding_deps(
+        BindingSpec& spec, std::initializer_list<const SignalBase*> signals,
+        std::initializer_list<std::string_view> state_keys) {
+        spec.signals.assign(signals.begin(), signals.end());
+        for (std::string_view key : state_keys) spec.state_keys.emplace_back(key);
+    }
     Style& st() { return detail::frame().node(m_id).style; }
 
     NodeId m_id = kInvalidNode;

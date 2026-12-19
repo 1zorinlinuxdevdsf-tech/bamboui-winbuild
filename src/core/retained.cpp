@@ -1,0 +1,624 @@
+#include "retained.hpp"
+
+#include "../text/text_internal.hpp"
+#include <bamboo/ui/theme.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <string_view>
+#include <unordered_set>
+
+namespace bamboo::retained {
+namespace {
+
+using Entry = RetainedScene::Entry;
+
+struct Hasher {
+    uint64_t h = 1469598103934665603ull;
+    void mix(uint64_t v) {
+        h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+    }
+    template <class T>
+    void scalar(const T& v) {
+        static_assert(sizeof(T) <= 8, "scalar too large");
+        uint64_t bits = 0;
+        std::memcpy(&bits, &v, sizeof(T));
+        mix(bits);
+    }
+    void f(float v) {
+        uint32_t bits = 0;
+        std::memcpy(&bits, &v, 4);
+        mix(bits);
+    }
+    void u8(uint8_t v) { mix(v); }
+    void boolean(bool v) { mix(v ? 1u : 0u); }
+    void str(std::string_view s) {
+        mix(s.size());
+        const unsigned char* p = reinterpret_cast<const unsigned char*>(s.data());
+        size_t n = s.size();
+        while (n >= 8) {
+            uint64_t w = 0;
+            std::memcpy(&w, p, 8);
+            mix(w);
+            p += 8;
+            n -= 8;
+        }
+        uint64_t tail = 0;
+        for (size_t i = 0; i < n; ++i) tail |= uint64_t(p[i]) << (i * 8);
+        mix(tail ^ (uint64_t(n) << 56));
+    }
+    void color(Color c) {
+        mix(uint64_t(c.r) | (uint64_t(c.g) << 8) | (uint64_t(c.b) << 16) |
+            (uint64_t(c.a) << 24));
+    }
+    void len(const Length& l) {
+        f(l.value);
+        u8(uint8_t(l.unit));
+    }
+    void edges(const Edges& e) {
+        f(e.top); f(e.right); f(e.bottom); f(e.left);
+    }
+    void radius(const Radius4& r) {
+        f(r.tl); f(r.tr); f(r.br); f(r.bl);
+    }
+    void gradient(const Gradient& g) {
+        color(g.from); color(g.to); f(g.angle); boolean(g.enabled);
+    }
+    void border_gradient(const BorderGradient& g) {
+        boolean(g.enabled);
+        f(g.angle);
+        scalar(g.stop_count);
+        for (int i = 0; i < 4; ++i) {
+            f(g.stops[i].position);
+            color(g.stops[i].color);
+        }
+    }
+    void shadows(const ShadowStack& s) {
+        scalar(s.count);
+        const int n = std::clamp(s.count, 0, kMaxShadowLayers);
+        for (int i = 0; i < n; ++i) {
+            const ShadowLayer& l = s.layers[i];
+            f(l.dx); f(l.dy); f(l.blur); f(l.spread);
+            color(l.color);
+            f(l.spread_x); f(l.spread_y); f(l.intensity); f(l.opacity);
+        }
+    }
+    void glass(const LiquidGlass& g) {
+        f(g.refraction); f(g.magnify); f(g.dispersion); f(g.bend_curve);
+        f(g.bevel); f(g.blur); f(g.tint); color(g.tint_color);
+        f(g.saturation); f(g.rim); f(g.fresnel); f(g.light);
+        f(g.light_angle); boolean(g.cursor_light); f(g.mirror);
+        f(g.shadow); f(g.opacity);
+    }
+    void effect(const Effect& e) {
+        u8(uint8_t(e.kind));
+        f(e.blur); f(e.mask_top); f(e.mask_bottom);
+        glass(e.glass);
+        f(e.grain.intensity); f(e.grain.scale); f(e.grain.dither);
+        f(e.grain.speed);
+        const BorderBeam& b = e.border_beam;
+        f(b.width); f(b.glow); f(b.glow_strength); f(b.speed); f(b.angle);
+        f(b.softness); f(b.beam); color(b.from); color(b.to);
+        const Vibrancy& v = e.vibrancy;
+        f(v.saturation); f(v.brightness); f(v.contrast);
+        color(v.tint); f(v.tint_opacity);
+    }
+    void scrollbar_style(const ScrollbarStyle& s, bool hover) {
+        color(s.color);
+        gradient(s.gradient);
+        f(s.opacity);
+        boolean(s.liquid_glass);
+        glass(s.glass);
+        if (hover) {
+            color(s.hover_color);
+            gradient(s.hover_gradient);
+            f(s.hover_opacity);
+            boolean(s.hover_liquid_glass);
+            glass(s.hover_glass);
+        }
+    }
+};
+
+void hash_style_layout(Hasher& h, const Style& s) {
+    // sizing
+    h.len(s.width); h.len(s.height);
+    h.len(s.min_w); h.len(s.min_h); h.len(s.max_w); h.len(s.max_h);
+    h.len(s.flex_basis);
+    h.f(s.aspect_ratio);
+    h.f(s.grow); h.f(s.shrink);
+    // spacing
+    h.edges(s.padding); h.edges(s.margin);
+    // flex / flow
+    h.u8(uint8_t(s.direction)); h.u8(uint8_t(s.wrap));
+    h.u8(uint8_t(s.align_items)); h.u8(uint8_t(s.align_self));
+    h.u8(uint8_t(s.justify)); h.f(s.gap);
+    h.u8(uint8_t(s.display)); h.u8(uint8_t(s.align_content));
+    h.scalar(s.order);
+    // grid
+    h.scalar(s.grid_cols.count); h.f(s.grid_cols.auto_fill);
+    for (int i = 0; i < kMaxGridTracks; ++i) {
+        h.u8(uint8_t(s.grid_cols.tracks[i].unit));
+        h.f(s.grid_cols.tracks[i].value);
+    }
+    h.scalar(s.grid_rows.count); h.f(s.grid_rows.auto_fill);
+    for (int i = 0; i < kMaxGridTracks; ++i) {
+        h.u8(uint8_t(s.grid_rows.tracks[i].unit));
+        h.f(s.grid_rows.tracks[i].value);
+    }
+    h.scalar(s.grid_column); h.scalar(s.grid_row);
+    h.scalar(s.grid_column_span); h.scalar(s.grid_row_span);
+    // position
+    h.u8(uint8_t(s.position)); h.u8(uint8_t(s.overlap));
+    h.f(s.top); h.f(s.right); h.f(s.bottom); h.f(s.left);
+    h.f(s.translate_pct_x); h.f(s.translate_pct_y);
+    h.f(s.border_width);
+    // scroll geometry (also reserves gutters / builds scrollbar boxes)
+    if (s.scroll.enabled) {
+        h.boolean(s.scroll.enabled);
+        h.u8(uint8_t(s.scroll.mode)); h.u8(uint8_t(s.scroll.mode_x));
+        h.u8(uint8_t(s.scroll.side)); h.u8(uint8_t(s.scroll.axis));
+        h.f(s.scroll.width); h.f(s.scroll.hover_width);
+        h.f(s.scroll.inset); h.f(s.scroll.min_thumb);
+        h.boolean(s.scroll.reserve_space);
+        h.boolean(s.scroll.auto_bottom);
+    } else {
+        h.boolean(false);
+    }
+    // text shaping / layout
+    h.f(s.font_size);
+    h.scalar(uint16_t(s.font_weight));
+    h.f(s.font_weight_num);
+    h.str(s.font_family);
+    h.f(s.letter_spacing); h.f(s.line_height); h.f(s.cell_width);
+    h.u8(uint8_t(s.text_align)); h.u8(uint8_t(s.text_wrap));
+    h.scalar(s.line_clamp);
+}
+
+void hash_style_full(Hasher& h, const Style& s) {
+    hash_style_layout(h, s);
+    // paint
+    h.color(s.bg);
+    h.gradient(s.gradient);
+    h.f(s.opacity);
+    h.scalar(s.index);
+    h.radius(s.radius);
+    h.f(s.superellipse);
+    h.color(s.border_color);
+    h.border_gradient(s.border_gradient);
+    h.shadows(s.shadows);
+    h.f(s.anim_offset_x); h.f(s.anim_offset_y);
+    h.f(s.anim_scale);
+    h.boolean(s.clip);
+    h.boolean(s.icon_stretch);
+    h.effect(s.effect);
+    h.color(s.text_color);
+    h.f(s.text_offset_x); h.f(s.text_offset_y);
+    // scroll paint options
+    if (s.scroll.enabled) {
+        h.boolean(s.scroll.enabled);
+        h.u8(uint8_t(s.scroll.reveal));
+        h.color(s.scroll.thumb_color); h.color(s.scroll.track_color);
+        h.scrollbar_style(s.scroll.thumb, true);
+        h.scrollbar_style(s.scroll.track, false);
+        h.u8(uint8_t(s.scroll.mode)); h.u8(uint8_t(s.scroll.mode_x));
+        h.u8(uint8_t(s.scroll.side)); h.u8(uint8_t(s.scroll.axis));
+        h.f(s.scroll.width); h.f(s.scroll.hover_width); h.f(s.scroll.inset);
+        h.f(s.scroll.radius); h.f(s.scroll.min_thumb);
+        h.boolean(s.scroll.reserve_space); h.boolean(s.scroll.auto_bottom);
+    } else {
+        h.boolean(false);
+    }
+}
+
+uint64_t hash_runs(const std::vector<TextRun>& runs) {
+    Hasher h;
+    h.mix(runs.size());
+    for (const TextRun& r : runs) {
+        h.str(r.text);
+        h.scalar(uint16_t(r.weight));
+        h.f(r.weight_num);
+        h.boolean(r.italic); h.boolean(r.underline); h.boolean(r.strikethrough);
+        h.boolean(r.code); h.boolean(r.link); h.boolean(r.image); h.boolean(r.chip);
+        h.color(r.chip_color); h.color(r.background); h.f(r.background_radius);
+        h.color(r.color); h.str(r.href); h.str(r.font_family);
+    }
+    return h.h;
+}
+
+uint64_t hash_text(std::string_view text) {
+    Hasher h;
+    h.str(text);
+    return h.h;
+}
+
+uint64_t hash_key(std::string_view key) {
+    Hasher h;
+    h.str(key);
+    return h.h;
+}
+
+uint64_t node_layout_hash(const Node& n) {
+    Hasher h;
+    hash_style_layout(h, n.style);
+    h.u8(uint8_t(n.kind));
+    h.mix(hash_runs(n.runs));
+    h.boolean(n.resizable);
+    h.boolean(n.resize_grip);
+    h.boolean(n.splitter);
+    h.boolean(n.split_style_panels);
+    h.str(n.split_key);
+    if (n.kind != NodeKind::Text) h.str(n.text);
+    h.str(n.image_path);
+    h.u8(uint8_t(n.image_fit));
+    h.str(n.icon_svg);
+    h.scalar(n.font);
+    h.f(n.resolved_font_size);
+    return h.h;
+}
+
+float text_inner_width(const Node& n) {
+    const Style& s = n.style;
+    float inner = n.rect.w - s.padding.left - s.padding.right - s.border_width * 2.0f;
+    if (s.scroll.enabled && s.scroll.axis != ScrollAxis::Horizontal &&
+        s.scroll.mode != ScrollbarMode::Hidden && s.scroll.reserve_space) {
+        inner -= std::max(s.scroll.width, s.scroll.hover_width) + s.scroll.inset + 2.0f;
+    }
+    if (s.scroll.enabled && s.scroll.axis != ScrollAxis::Vertical &&
+        bamboo::horizontal_scrollbar_mode(s.scroll) != ScrollbarMode::Hidden &&
+        s.scroll.reserve_space) {
+        // height gutter does not shrink the text measure width
+    }
+    return std::max(0.0f, inner);
+}
+
+bool text_change_is_paint_only(const Frame& frame, NodeId id, const Node& n,
+                                  const Entry& prev) {
+    if (n.kind != NodeKind::Text) return false;
+    for (const TextRun& r : n.runs) {
+        if (r.link) return false;
+    }
+    txt::TextProps props = txt::props_from_style(n.style, n.resolved_font_size, n.text);
+    props.runs = n.runs;
+    const txt::Metrics m = txt::measure(n.font, props, n.text, prev.text_inner_w);
+    constexpr float eps = 0.02f;
+    const bool same_height = std::fabs(m.height - prev.measured_text_h) <= eps &&
+                             m.lines == prev.text_lines;
+    if (!same_height) return false;
+    if (std::fabs(m.width - prev.measured_text_w) <= eps) return true;
+    // Width changed: safe only when the layout constrains this box's width, so
+    // the intrinsic width cannot move ancestors/siblings. Parent column stretch
+    // and block flow constrain the cross width; an explicit width does too.
+    if (n.style.width.is_definite()) return true;
+    if (n.parent != kInvalidNode && n.parent < frame.node_count()) {
+        const Node& p = frame.node(n.parent);
+        if (p.style.display == Display::Block) return true;
+        if (p.style.display == Display::Flex &&
+            p.style.direction == FlexDirection::Column) {
+            Align align = p.style.align_items;
+            if (n.style.align_self != Align::Auto) align = n.style.align_self;
+            if (align == Align::Stretch || align == Align::Auto) return true;
+        }
+    }
+    (void)id;
+    return false;
+}
+
+void refresh_text_layout(Frame& frame, NodeId id) {
+    Node& n = frame.node(id);
+    const Style& style = n.style;
+    txt::TextProps props = txt::props_from_style(style, n.resolved_font_size, n.text);
+    props.runs = n.runs;
+    const float inner_w = std::max(
+        0.0f, n.rect.w - style.padding.left - style.padding.right -
+                  style.border_width * 2.0f);
+    const txt::Layout& text_layout = txt::layout(n.font, props, n.text, inner_w);
+    n.measured_text_w = text_layout.width;
+    n.measured_text_h = text_layout.height;
+    n.text_lines = int(text_layout.lines.size());
+    n.text_last_line_h = text_layout.line_height;
+    n.text_last_line_x = 0.0f;
+    n.text_last_line_y = 0.0f;
+    n.text_last_line_w = 0.0f;
+    const float base_x = n.rect.x + style.padding.left + style.border_width +
+                         style.text_offset_x;
+    const float base_y = n.rect.y + style.padding.top + style.border_width +
+                         style.text_offset_y;
+    if (!text_layout.lines.empty()) {
+        const txt::Line& last = text_layout.lines.back();
+        float line_x = base_x - n.rect.x;
+        if (style.text_align == TextAlign::Center) {
+            line_x += (inner_w - last.width) * 0.5f;
+        } else if (style.text_align == TextAlign::End) {
+            line_x += inner_w - last.width;
+        }
+        n.text_last_line_x = line_x;
+        n.text_last_line_w = last.width;
+        n.text_last_line_y =
+            (base_y - n.rect.y) +
+            float(text_layout.lines.size() - 1) * text_layout.line_height;
+    }
+    n.baseline = style.padding.top + style.border_width +
+                 (text_layout.lines.empty() ? 0.0f : text_layout.lines[0].baseline);
+    n.text_layout_valid = false;
+}
+
+void apply_layout_data(Node& n, const Entry& e) {
+    n.rect = e.rect;
+    n.measured_text_w = e.measured_text_w;
+    n.measured_text_h = e.measured_text_h;
+    n.text_lines = e.text_lines;
+    n.text_last_line_x = e.text_last_line_x;
+    n.text_last_line_y = e.text_last_line_y;
+    n.text_last_line_w = e.text_last_line_w;
+    n.text_last_line_h = e.text_last_line_h;
+    n.intrinsic_w = e.intrinsic_w;
+    n.intrinsic_h = e.intrinsic_h;
+    n.baseline = e.baseline;
+    n.height_filled = e.height_filled;
+    n.scroll_max = e.scroll_max;
+    n.scroll_content_h = e.scroll_content_h;
+    n.scroll_max_x = e.scroll_max_x;
+    n.scroll_content_w = e.scroll_content_w;
+    n.scrollbar_visible = e.scrollbar_visible;
+    n.scrollbar_x_visible = e.scrollbar_x_visible;
+    n.scrollbar_track = e.scrollbar_track;
+    n.scrollbar_thumb = e.scrollbar_thumb;
+    n.scrollbar_x_track = e.scrollbar_x_track;
+    n.scrollbar_x_thumb = e.scrollbar_x_thumb;
+    n.links = e.links;
+    n.measure_valid = false;
+    n.text_layout_valid = false;
+    n.text_layout_gen = 0;
+}
+
+} // namespace
+
+uint64_t layout_style_hash(const Style& style) {
+    Hasher h;
+    hash_style_layout(h, style);
+    return h.h;
+}
+
+uint64_t style_full_hash(const Style& style) {
+    Hasher h;
+    hash_style_full(h, style);
+    return h.h;
+}
+
+void RetainedScene::reset() {
+    m_entries = {};
+    m_context = LayoutContext{};
+    m_valid = false;
+    m_order.clear();
+    m_hashes.clear();
+    m_text_hashes.clear();
+}
+
+Analysis RetainedScene::analyze(Frame& frame, NodeId root, const LayoutContext& context) {
+    Analysis out;
+    m_order.clear();
+    m_hashes.clear();
+    m_text_hashes.clear();
+    if (root == kInvalidNode) return out;
+
+    auto walk = [&](auto&& self, NodeId id) -> void {
+        m_order.push_back(id);
+        const Node& n = frame.node(id);
+        m_hashes.push_back(node_layout_hash(n));
+        m_text_hashes.push_back(hash_text(n.text));
+        for (NodeId child : n.children) self(self, child);
+    };
+    walk(walk, root);
+
+    if (!m_valid || !(context == m_context)) {
+        out.change = ChangeClass::Global;
+        out.mode = LayoutMode::Full;
+        out.layout_dirty = m_order.size();
+        return out;
+    }
+    if (m_order.size() != m_entries.size()) {
+        out.change = ChangeClass::Structural;
+        out.mode = LayoutMode::Full;
+        out.layout_dirty = m_order.size();
+        return out;
+    }
+    for (size_t i = 0; i < m_order.size(); ++i) {
+        const Node& n = frame.node(m_order[i]);
+        const Entry& p = m_entries[i];
+        if (p.kind != uint8_t(n.kind) || p.child_count != n.children.size() ||
+            p.key_hash != hash_key(n.key)) {
+            out.change = ChangeClass::Structural;
+            out.mode = LayoutMode::Full;
+            out.layout_dirty = m_order.size();
+            return out;
+        }
+    }
+
+    std::vector<NodeId> dirty;
+    std::vector<NodeId> relaxed_text;
+    size_t paint_dirty = 0;
+    bool scroll_changed = false;
+    for (size_t i = 0; i < m_order.size(); ++i) {
+        const NodeId id = m_order[i];
+        const Node& n = frame.node(id);
+        const Entry& p = m_entries[i];
+        bool layout_changed = m_hashes[i] != p.layout_hash;
+        if (!layout_changed && m_text_hashes[i] != p.text_hash) {
+            if (text_change_is_paint_only(frame, id, n, p)) {
+                ++paint_dirty;
+                relaxed_text.push_back(id);
+            } else {
+                layout_changed = true;
+            }
+        }
+        if (n.style.scroll.enabled &&
+            (n.scroll_offset != p.scroll_offset ||
+             n.scroll_offset_x != p.scroll_offset_x)) {
+            scroll_changed = true;
+            layout_changed = true;
+        }
+        if (layout_changed) dirty.push_back(id);
+        else if (m_hashes[i] != p.layout_hash) ++paint_dirty;
+    }
+    if (dirty.empty()) {
+        for (size_t i = 0; i < m_order.size(); ++i) {
+            apply_layout_data(frame.node(m_order[i]), m_entries[i]);
+        }
+        for (NodeId id : relaxed_text) refresh_text_layout(frame, id);
+        out.change = paint_dirty ? ChangeClass::Paint : ChangeClass::Paint;
+        out.mode = LayoutMode::Skip;
+        out.paint_dirty = paint_dirty;
+        return out;
+    }
+
+    // Incremental layout: a changed node can be re-laid out in place when it
+    // lives inside a fixed box (definite width and height) whose own layout
+    // hash did not change. The box keeps its outer geometry, so relayouting it
+    // cannot affect its ancestors or siblings; everything outside keeps the
+    // previous geometry. Anything less certain falls back to full layout.
+    static const bool incremental_env = [] {
+        const char* e = std::getenv("BAMBOO_LAYOUT_INCREMENTAL");
+        return !e || std::atoi(e) != 0;
+    }();
+    bool incremental = incremental_env && !scroll_changed;
+    std::vector<NodeId> roots;
+    if (incremental) {
+        // Current node id -> preorder index (nodes are dense).
+        std::vector<int32_t> at(frame.node_count(), -1);
+        for (size_t i = 0; i < m_order.size(); ++i) at[m_order[i]] = int32_t(i);
+        for (NodeId dirty_id : dirty) {
+            NodeId candidate = kInvalidNode;
+            NodeId cur = dirty_id;
+            while (cur != kInvalidNode && cur < frame.node_count()) {
+                const int32_t idx = at[cur];
+                if (idx < 0) { cur = frame.node(cur).parent; continue; }
+                const Node& cn = frame.node(cur);
+                const Entry& pe = m_entries[size_t(idx)];
+                const bool fixed =
+                    cn.style.width.is_definite() && cn.style.height.is_definite();
+                if (fixed && m_hashes[size_t(idx)] == pe.layout_hash) {
+                    candidate = cur;
+                    break;
+                }
+                // Do not climb out of the analyzed root.
+                if (cur == root) break;
+                cur = cn.parent;
+            }
+            if (candidate == kInvalidNode) {
+                incremental = false;
+                break;
+            }
+            roots.push_back(candidate);
+        }
+    }
+    if (incremental && !roots.empty()) {
+        // Drop roots covered by another root (ancestor relayout includes them).
+        std::sort(roots.begin(), roots.end(), [&](NodeId a, NodeId b) {
+            return m_order.size() && std::find(m_order.begin(), m_order.end(), a) <
+                                         std::find(m_order.begin(), m_order.end(), b);
+        });
+        std::unordered_set<NodeId> seen;
+        std::vector<NodeId> unique;
+        for (NodeId r : roots) {
+            bool covered = false;
+            for (NodeId other : unique) {
+                for (NodeId cur = r; cur != kInvalidNode; cur = frame.node(cur).parent) {
+                    if (cur == other) { covered = true; break; }
+                    if (cur == root) break;
+                }
+                if (covered) break;
+            }
+            if (!covered) {
+                seen.insert(r);
+                unique.push_back(r);
+            }
+        }
+        roots.swap(unique);
+        if (roots.size() > 16) incremental = false;
+    }
+    if (incremental && !roots.empty()) {
+        for (size_t i = 0; i < m_order.size(); ++i) {
+            apply_layout_data(frame.node(m_order[i]), m_entries[i]);
+        }
+        for (NodeId id : relaxed_text) refresh_text_layout(frame, id);
+        out.change = ChangeClass::Layout;
+        out.mode = LayoutMode::Incremental;
+        out.relayout_roots = std::move(roots);
+        out.layout_dirty = dirty.size();
+        return out;
+    }
+
+    out.change = ChangeClass::Layout;
+    out.mode = LayoutMode::Full;
+    out.layout_dirty = dirty.size();
+    out.paint_dirty = paint_dirty;
+    return out;
+}
+
+void RetainedScene::finalize(const Frame& frame, NodeId root, const LayoutContext& context) {
+    if (root == kInvalidNode) {
+        m_entries.clear();
+        m_valid = false;
+        return;
+    }
+    std::vector<NodeId> order;
+    order.reserve(m_order.capacity());
+    auto walk = [&](auto&& self, NodeId id) -> void {
+        order.push_back(id);
+        const Node& n = frame.node(id);
+        for (NodeId child : n.children) self(self, child);
+    };
+    walk(walk, root);
+
+    // Keep memory bounded: a one-off huge tree does not pin its vector forever.
+    if (m_entries.capacity() > 8192 && order.size() * 4 < m_entries.capacity()) {
+        std::vector<Entry>().swap(m_entries);
+    }
+    m_entries.clear();
+    m_entries.reserve(order.size());
+    for (NodeId id : order) {
+        const Node& n = frame.node(id);
+        Entry e;
+        e.key_hash = hash_key(n.key);
+        e.layout_hash = node_layout_hash(n);
+        e.text_hash = hash_text(n.text);
+        e.child_count = uint32_t(n.children.size());
+        e.kind = uint8_t(n.kind);
+        e.rect = n.rect;
+        e.measured_text_w = n.measured_text_w;
+        e.measured_text_h = n.measured_text_h;
+        e.text_lines = n.text_lines;
+        e.text_last_line_x = n.text_last_line_x;
+        e.text_last_line_y = n.text_last_line_y;
+        e.text_last_line_w = n.text_last_line_w;
+        e.text_last_line_h = n.text_last_line_h;
+        e.intrinsic_w = n.intrinsic_w;
+        e.intrinsic_h = n.intrinsic_h;
+        e.baseline = n.baseline;
+        e.height_filled = n.height_filled;
+        e.scrollbar_track = n.scrollbar_track;
+        e.scrollbar_thumb = n.scrollbar_thumb;
+        e.scrollbar_x_track = n.scrollbar_x_track;
+        e.scrollbar_x_thumb = n.scrollbar_x_thumb;
+        e.scroll_max = n.scroll_max;
+        e.scroll_content_h = n.scroll_content_h;
+        e.scroll_max_x = n.scroll_max_x;
+        e.scroll_content_w = n.scroll_content_w;
+        e.scrollbar_visible = n.scrollbar_visible;
+        e.scrollbar_x_visible = n.scrollbar_x_visible;
+        e.scroll_offset = n.scroll_offset;
+        e.scroll_offset_x = n.scroll_offset_x;
+        e.text_inner_w = text_inner_width(n);
+        e.links = n.links;
+        m_entries.push_back(std::move(e));
+    }
+    m_context = context;
+    m_valid = true;
+    m_order.clear();
+    m_hashes.clear();
+    m_text_hashes.clear();
+}
+
+} // namespace bamboo::retained

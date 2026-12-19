@@ -11,6 +11,8 @@
 
 namespace bamboo {
 
+class SignalBase;
+
 using NodeId = uint32_t;
 inline constexpr NodeId kInvalidNode = 0xFFFFFFFFu;
 
@@ -99,6 +101,27 @@ struct ShapePaint {
 struct RectPaint {
     Rect rect{};
     Color color{};
+};
+
+// Declarative live value attached to a node during build. The host's binding
+// engine evaluates it in place on the retained tree whenever one of its
+// sources changes (Signal write or State key write). Bounds callbacks receive
+// the node's current box and its parent's box, which is what progress fills and
+// bars inside a fixed container need to update without a layout pass.
+enum class BindingKind : uint8_t { Style, Text, Bounds };
+
+struct BindingSpec {
+    BindingKind kind = BindingKind::Style;
+    std::function<void(Style&)> apply_style{};
+    std::function<std::string()> eval_text{};
+    std::function<Rect(const Rect& current, const Rect& parent)> eval_bounds{};
+    std::vector<const SignalBase*> signals{};
+    std::vector<std::string> state_keys{};
+};
+
+struct PendingBinding {
+    NodeId node = kInvalidNode;
+    BindingSpec spec{};
 };
 
 struct Node {
@@ -414,6 +437,17 @@ public:
     };
     void set_pointer(float x, float y, bool inside) { m_pointer = Pointer{x, y, inside}; }
     [[nodiscard]] const Pointer& pointer() const { return m_pointer; }
+    // Bindings registered by Element::bind_*() during the current build. The
+    // host consumes them after the tree is built and keeps them alongside the
+    // retained scene until the next rebuild.
+    void add_binding(NodeId node, BindingSpec spec) {
+        m_pending_bindings.push_back(PendingBinding{node, std::move(spec)});
+    }
+    [[nodiscard]] const std::vector<PendingBinding>& pending_bindings() const {
+        return m_pending_bindings;
+    }
+    void clear_pending_bindings() { m_pending_bindings.clear(); }
+
     [[nodiscard]] size_t node_count() const { return m_next; }
     [[nodiscard]] uint32_t generation() const { return m_generation; }
     // Bumped by every layout pass. Caches keyed on geometry (the hit-test
@@ -440,6 +474,7 @@ private:
     uint32_t m_layout_epoch = 0;
     uint32_t m_measured_generation = 0xFFFFFFFFu;
     uint32_t m_measured_node_count = 0xFFFFFFFFu;
+    std::vector<PendingBinding> m_pending_bindings{};
 };
 
 namespace detail {

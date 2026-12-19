@@ -5,6 +5,7 @@
 #include <map>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace bamboo {
 
@@ -40,7 +41,23 @@ public:
 
     // Installed by the host so a write repaints on its own.
     void on_change(ChangeHook hook) { m_change = std::move(hook); }
+    // Source-aware variant: receives the written key so a host with retained
+    // bindings can update only the bound nodes (and keep the classic rebuild
+    // for keys the view reads during build()). Calls m_key_change when set;
+    // otherwise falls back to on_change().
+    using KeyChangeHook = std::function<void(std::string_view)>;
+    void on_key_change(KeyChangeHook hook) { m_key_change = std::move(hook); }
     void notify();
+    void notify_key(std::string_view key);
+
+    // Build-time read tracking for retained State bindings. While tracking is
+    // active every get_* records the key; the host brackets build() with
+    // begin_read_tracking()/end_read_tracking() and asks read_in_build() when a
+    // key changes: keys read by the view keep the full rebuild path, keys that
+    // are only consumed by bindings can update retained nodes in place.
+    void begin_read_tracking() const;
+    void end_read_tracking() const;
+    [[nodiscard]] bool read_in_build(std::string_view key) const;
 
 private:
     enum class Kind : uint8_t { Float, Int, Bool, String };
@@ -51,11 +68,15 @@ private:
         std::string text{};
     };
 
+    void record_read(std::string_view key) const;
     Slot& writable(std::string_view key, Kind kind);
     [[nodiscard]] const Slot* readable(std::string_view key, Kind kind) const;
 
     std::map<std::string, Slot, std::less<>> m_slots;
     ChangeHook m_change{};
+    KeyChangeHook m_key_change{};
+    mutable bool m_read_tracking = false;
+    mutable std::vector<std::string> m_build_reads;
 };
 
 } // namespace bamboo

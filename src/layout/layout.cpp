@@ -235,6 +235,14 @@ float scroll_gutter_x(const Style& style) {
 
 void measure_grid(Frame& frame, NodeId id, float avail_w);
 
+void invalidate_measure_subtree(Frame& frame, NodeId id) {
+    Node& n = frame.node(id);
+    n.measure_valid = false;
+    n.measure_avail_w = -1.0f;
+    n.measure_avail_h = -1.0f;
+    for (NodeId child : n.children) invalidate_measure_subtree(frame, child);
+}
+
 // Remembers, on every exit path, that this node was measured at this size.
 struct MeasureMemo {
     Node& node;
@@ -1807,8 +1815,7 @@ void compute(Frame& frame, NodeId root, float width, float height, float scale) 
     (void)scale;
     if (root == kInvalidNode) return;
 
-    const uint32_t default_font = txt::default_font();
-    inherit_text(frame, root, default_font, Theme::current().font_size, Theme::current().fg);
+    resolve_inheritance(frame, root);
 
     // The measure cache is per tree generation: a reflow (scroll, sibling
     // resize) reuses it, while a rebuild - or any compute() on a frame whose
@@ -1834,6 +1841,33 @@ void compute(Frame& frame, NodeId root, float width, float height, float scale) 
         if (node.on_layout) node.on_layout(node.rect);
     }
     frame.bump_layout_epoch();
+}
+
+void resolve_inheritance(Frame& frame, NodeId root) {
+    if (root == kInvalidNode) return;
+    inherit_text(frame, root, txt::default_font(), Theme::current().font_size,
+                 Theme::current().fg);
+}
+
+void run_layout_hooks(Frame& frame, NodeId root) {
+    (void)root;
+    for (NodeId id = 0; id < NodeId(frame.node_count()); ++id) {
+        Node& node = frame.node(id);
+        if (node.on_layout) node.on_layout(node.rect);
+    }
+}
+
+bool relayout_subtree(Frame& frame, NodeId root, float scale) {
+    (void)scale;
+    if (root == kInvalidNode || root >= frame.node_count()) return false;
+    Node& node = frame.node(root);
+    const Rect box = node.rect;
+    if (box.w <= 0.0f && box.h <= 0.0f) return false;
+    invalidate_measure_subtree(frame, root);
+    measure(frame, root, box.w, box.h);
+    arrange(frame, root, box, box);
+    frame.bump_layout_epoch();
+    return true;
 }
 
 bool set_scroll_offset(Frame& frame, NodeId id, float offset, float offset_x) {

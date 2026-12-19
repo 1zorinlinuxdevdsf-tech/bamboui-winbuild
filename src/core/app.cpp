@@ -13,6 +13,8 @@
 #include "../hot/supervisor.hpp"
 #include "../input/input.hpp"
 #include "../layout/layout.hpp"
+#include "bindings.hpp"
+#include "retained.hpp"
 #include "../render/renderer.hpp"
 #include "../text/text_internal.hpp"
 
@@ -60,6 +62,7 @@ namespace bamboo {
 
 namespace {
 std::function<void()> g_signal_hook;
+std::function<void(const SignalBase*)> g_signal_source_hook;
 
 // Time zero for the whole process, not just App::run(). An app can do work in
 // main() before it asks for a window (theme/extension loading, for instance);
@@ -92,8 +95,18 @@ GLFWcursor* standard_cursor(GLFWcursor*& slot, int shape) {
 } // namespace
 
 void SignalHook::install(std::function<void()> fn) { g_signal_hook = std::move(fn); }
+void SignalHook::install_source(std::function<void(const SignalBase*)> fn) {
+    g_signal_source_hook = std::move(fn);
+}
 void SignalHook::notify() {
     if (g_signal_hook) g_signal_hook();
+}
+void SignalHook::notify(const SignalBase* source) {
+    if (g_signal_source_hook) {
+        g_signal_source_hook(source);
+    } else if (g_signal_hook) {
+        g_signal_hook();
+    }
 }
 
 namespace {
@@ -121,6 +134,16 @@ struct AppState final : Ui {
     // Paint-only frame hook and its key index, refreshed on every rebuild.
     std::function<void()> m_paint_update;
     std::map<std::string, NodeId, std::less<>> m_key_index;
+    // Retained scene + live bindings: the default automatic update path.
+    retained::RetainedScene m_retained;
+    bindings::BindingEngine m_bindings;
+    std::vector<const SignalBase*> m_pending_signals;
+    std::vector<std::string> m_pending_state_keys;
+    bool m_pending_all_bindings = false;
+    bool m_has_explicit_damage = false;
+    bool m_explicit_damage_full = false;
+    std::vector<Rect> m_explicit_damage;
+    bool m_binding_layout_repaint = false;
     // First-frame phase timings (ms). Printed once, when the window is shown.
     struct StartupPhases {
         double glfw = 0.0;
@@ -790,6 +813,21 @@ struct AppState final : Ui {
     void request_paint() override { m_needs_render = true; }
     void set_paint_update(std::function<void()> update) override {
         m_paint_update = std::move(update);
+    }
+    void refresh_bindings() override { m_pending_all_bindings = true; }
+    void queue_signal(const SignalBase* source) {
+        if (m_bindings.has_signal(source)) {
+            m_pending_signals.push_back(source);
+        } else {
+            m_dirty = true;
+        }
+    }
+    void queue_state_key(std::string_view key) {
+        if (m_bindings.has_state_key(key) && !this->state().read_in_build(key)) {
+            m_pending_state_keys.emplace_back(key);
+        } else {
+            m_dirty = true;
+        }
     }
     [[nodiscard]] Element find(std::string_view key) override {
         if (key.empty()) return {};
@@ -2468,7 +2506,8 @@ void run_paint_update(AppState& state) {
     state.m_paint_update();
 }
 
-void draw_frame(AppState& state, bool allow_partial = true) {
+void draw_frame(AppState& state, bool allow_partial = true,
+                const render::Renderer::DamageHint* hint = nullptr) {
     apply_drag_offsets(state);
     if (const wgpu::TextureView view = state.m_gpu.begin_frame()) {
         static const bool frame_log = std::getenv("BAMBOO_FRAME_LOG") != nullptr;
@@ -2539,7 +2578,7 @@ void draw_frame(AppState& state, bool allow_partial = true) {
         if (timing_log) clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &c0);
         state.m_renderer.render(state.frame, Theme::current(), view,
                                 state.m_gpu.current_texture(), state.m_scale,
-                                glfwGetTime(), allow_partial);
+                                glfwGetTime(), allow_partial, hint);
         auto t1 = std::chrono::steady_clock::now();
         if (timing_log) {
             clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &c1);
@@ -2548,6 +2587,116 @@ void draw_frame(AppState& state, bool allow_partial = true) {
                          (double(c1.tv_sec - c0.tv_sec) + double(c1.tv_nsec - c0.tv_nsec) * 1e-9) * 1000.0);
         }
         state.m_gpu.end_frame();
+    }
+}
+
+retained::LayoutContext make_retained_context(const AppState& state) {
+    retained::LayoutContext ctx;
+    ctx.width = state.m_logical_w;
+    ctx.height = state.m_logical_h;
+    ctx.scale = state.m_scale;
+    ctx.font_generation = txt::font_generation();
+    ctx.theme_font_size = Theme::current().font_size;
+    return ctx;
+}
+
+void merge_binding_update(bindings::Update& dst, bindings::Update&& src) {
+    dst.changed = dst.changed || src.changed;
+    dst.layout_changed = dst.layout_changed || src.layout_changed;
+    dst.style_changed = dst.style_changed || src.style_changed;
+    dst.full = dst.full || src.full;
+    if (!src.damage.empty()) {
+        dst.damage.insert(dst.damage.end(), src.damage.begin(), src.damage.end());
+    }
+}
+
+// Applies queued Signal/State binding sources on the retained frame. Paint-only
+// changes become an explicit damage hint for the renderer; layout-affecting
+// changes run layout on the existing tree (no build), reapply bounds bindings
+// and repaint the full frame.
+void process_pending_bindings(AppState& state) {
+    const bool all = state.m_pending_all_bindings;
+    if (!all && state.m_pending_signals.empty() && state.m_pending_state_keys.empty()) {
+        return;
+    }
+    if (state.m_scroll_active || state.m_autoscroll_active) {
+        // Let the scroll glide finish; the pending sources stay queued.
+        return;
+    }
+    if (state.frame.root() == kInvalidNode || state.frame.node_count() == 0) {
+        state.m_pending_signals.clear();
+        state.m_pending_state_keys.clear();
+        state.m_pending_all_bindings = false;
+        return;
+    }
+    if (state.m_dirty) {
+        // A rebuild is already scheduled; the fresh build re-registers and
+        // applies every binding against the latest sources.
+        state.m_pending_signals.clear();
+        state.m_pending_state_keys.clear();
+        state.m_pending_all_bindings = false;
+        return;
+    }
+    std::vector<const SignalBase*> signals = std::move(state.m_pending_signals);
+    state.m_pending_signals.clear();
+    std::vector<std::string> keys = std::move(state.m_pending_state_keys);
+    state.m_pending_state_keys.clear();
+    state.m_pending_all_bindings = false;
+
+    static const bool update_trace = std::getenv("BAMBOO_UPDATE_TRACE") != nullptr;
+    const auto trace_eval0 = std::chrono::steady_clock::now();
+    bindings::Update total;
+    if (all) {
+        merge_binding_update(total, state.m_bindings.apply_all(state.frame, true, true));
+    } else {
+        // Deduplicate sources queued several times before this frame.
+        std::vector<const SignalBase*> unique_signals;
+        for (const SignalBase* s : signals) {
+            if (std::find(unique_signals.begin(), unique_signals.end(), s) ==
+                unique_signals.end()) {
+                unique_signals.push_back(s);
+            }
+        }
+        for (const SignalBase* s : unique_signals) {
+            merge_binding_update(
+                total, state.m_bindings.evaluate(state.frame, s, nullptr, true, true));
+        }
+        std::sort(keys.begin(), keys.end());
+        keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+        for (const std::string& key : keys) {
+            const std::string_view key_view = key;
+            merge_binding_update(
+                total, state.m_bindings.evaluate(state.frame, nullptr, &key_view, true, true));
+        }
+    }
+    const auto trace_eval1 = std::chrono::steady_clock::now();
+    if (!total.changed) return;
+    if (total.style_changed) layout::resolve_inheritance(state.frame, state.frame.root());
+    const auto trace_res1 = std::chrono::steady_clock::now();
+    if (update_trace) {
+        const auto ms = [](auto x, auto y) {
+            return std::chrono::duration<double, std::milli>(y - x).count();
+        };
+        std::fprintf(stderr, "[update] bindings=%.3fms resolve=%.3fms damage=%zu layout=%d\n",
+                     ms(trace_eval0, trace_eval1), ms(trace_eval1, trace_res1),
+                     total.damage.size(), total.layout_changed ? 1 : 0);
+    }
+    if (total.layout_changed) {
+        layout::compute(state.frame, state.frame.root(), state.m_logical_w,
+                        state.m_logical_h, state.m_scale);
+        if (!state.m_bindings.empty()) state.m_bindings.apply_all(state.frame, true, false);
+        state.m_retained.finalize(state.frame, state.frame.root(),
+                                  make_retained_context(state));
+        state.m_binding_layout_repaint = true;
+        state.m_has_explicit_damage = true;
+        state.m_explicit_damage_full = true;
+        state.m_explicit_damage.clear();
+        state.m_needs_render = true;
+    } else if (!total.damage.empty() || total.full) {
+        state.m_explicit_damage = std::move(total.damage);
+        state.m_explicit_damage_full = total.full;
+        state.m_has_explicit_damage = true;
+        state.m_needs_render = true;
     }
 }
 
@@ -2609,6 +2758,15 @@ void refresh_metrics(AppState& state, bool configure_gpu = true) {
         state.m_scheduled.clear();
         state.m_paint_update = nullptr;
         state.m_key_index.clear();
+        state.m_bindings.reset();
+        state.m_retained.reset();
+        state.m_pending_signals.clear();
+        state.m_pending_state_keys.clear();
+        state.m_pending_all_bindings = false;
+        state.m_has_explicit_damage = false;
+        state.m_explicit_damage.clear();
+        state.m_binding_layout_repaint = false;
+        state.state().end_read_tracking();
         state.frame.reset();
         state.m_edits.clear();
         state.m_focused_edit.clear();
@@ -2749,6 +2907,8 @@ int App::run(const WindowOptions& options, const Theme& theme,
                                                 [&state] { state.m_dirty = true; }});
     }
     state.state().on_change([&state] { state.m_dirty = true; });
+    state.state().on_key_change(
+        [&state](std::string_view key) { state.queue_state_key(key); });
 
     glfwSetWindowUserPointer(window, &state);
 
@@ -2767,6 +2927,8 @@ int App::run(const WindowOptions& options, const Theme& theme,
     detail::set_frame(&state.frame);
     detail::set_drag_session(&state.m_drag);
     SignalHook::install([&state] { state.m_dirty = true; });
+    SignalHook::install_source(
+        [&state](const SignalBase* source) { state.queue_signal(source); });
 
     // Discovered folders: manifests + entry points, generated by CMake.
     const auto components_begin = std::chrono::steady_clock::now();
@@ -4159,6 +4321,7 @@ int App::run(const WindowOptions& options, const Theme& theme,
         }
 
         if (state.m_resize) refresh_metrics(state);
+        process_pending_bindings(state);
 
         // While a scroll glide is running, pending rebuilds wait until it
         // settles unless a virtualized viewport needs a fresh row window.
@@ -4183,12 +4346,18 @@ int App::run(const WindowOptions& options, const Theme& theme,
             // per build: a view that stops registering it must not keep a
             // stale callback alive across rebuilds.
             state.m_paint_update = nullptr;
+            state.m_has_explicit_damage = false;
+            state.m_explicit_damage_full = false;
+            state.m_explicit_damage.clear();
+            state.m_binding_layout_repaint = false;
             state.anim().begin_build();
             state.frame.begin(state.m_logical_w, state.m_logical_h, ++state.m_generation);
 
             const auto build_begin = std::chrono::steady_clock::now();
+            state.state().begin_read_tracking();
             Element root = state.m_hot ? state.m_hot->build(state, state.m_build)
                                        : state.m_build(state);
+            state.state().end_read_tracking();
             if (first_frame) state.m_startup.build = elapsed_ms(build_begin);
             if (!root.valid()) root = div().size_full();
 
@@ -4244,9 +4413,48 @@ int App::run(const WindowOptions& options, const Theme& theme,
             sync_pointer_surface(state);
 
             rebuild_key_index(state);
+            // Resolve inherited font/size/color first so text bindings and the
+            // retained scene see the current values, then install/apply the
+            // live bindings (style + text before layout; bounds after layout).
+            layout::resolve_inheritance(state.frame, state.frame.root());
+            state.m_bindings.install(state.frame);
+            if (!state.m_bindings.empty()) {
+                state.m_bindings.apply_all(state.frame, false, false);
+                layout::resolve_inheritance(state.frame, state.frame.root());
+            }
             const auto layout_begin = std::chrono::steady_clock::now();
-            layout::compute(state.frame, state.frame.root(), state.m_logical_w,
-                            state.m_logical_h, state.m_scale);
+            const retained::LayoutContext retained_ctx = make_retained_context(state);
+            retained::Analysis retained_analysis =
+                state.m_retained.analyze(state.frame, state.frame.root(), retained_ctx);
+            static const bool layout_reuse_env = [] {
+                const char* e = std::getenv("BAMBOO_LAYOUT_REUSE");
+                return !e || std::atoi(e) != 0;
+            }();
+            if (!layout_reuse_env) retained_analysis.mode = retained::LayoutMode::Full;
+            bool full_layout_done = false;
+            if (retained_analysis.mode == retained::LayoutMode::Full) {
+                layout::compute(state.frame, state.frame.root(), state.m_logical_w,
+                                state.m_logical_h, state.m_scale);
+                full_layout_done = true;
+            } else if (retained_analysis.mode == retained::LayoutMode::Incremental) {
+                bool ok = true;
+                for (const NodeId relayout_root : retained_analysis.relayout_roots) {
+                    if (!layout::relayout_subtree(state.frame, relayout_root, state.m_scale)) {
+                        ok = false;
+                        break;
+                    }
+                }
+                if (ok) {
+                    layout::run_layout_hooks(state.frame, state.frame.root());
+                } else {
+                    layout::compute(state.frame, state.frame.root(), state.m_logical_w,
+                                    state.m_logical_h, state.m_scale);
+                    full_layout_done = true;
+                }
+            } else {
+                layout::run_layout_hooks(state.frame, state.frame.root());
+            }
+            (void)full_layout_done;
             if (ensure_caret_visible(state, state.frame.root())) {
                 layout::compute(state.frame, state.frame.root(), state.m_logical_w,
                                 state.m_logical_h, state.m_scale);
@@ -4271,6 +4479,12 @@ int App::run(const WindowOptions& options, const Theme& theme,
                 }
                 state.m_scroll_bottom_requests.clear();
             }
+            if (!state.m_bindings.empty()) {
+                // Bounds bindings run against the freshly laid-out boxes; a
+                // paint-only style/text binding re-evaluates to the same value.
+                state.m_bindings.apply_all(state.frame, true, false);
+            }
+            state.m_retained.finalize(state.frame, state.frame.root(), retained_ctx);
             if (first_frame) state.m_startup.layout = elapsed_ms(layout_begin);
             static const bool rebuild_trace =
                 std::getenv("BAMBOO_REBUILD_TRACE") != nullptr;
@@ -4279,11 +4493,25 @@ int App::run(const WindowOptions& options, const Theme& theme,
                 const auto ms = [](auto a, auto b) {
                     return std::chrono::duration<double, std::milli>(b - a).count();
                 };
+                const char* mode = retained_analysis.mode == retained::LayoutMode::Skip
+                                       ? "skip"
+                                       : (retained_analysis.mode == retained::LayoutMode::Incremental
+                                              ? "incremental"
+                                              : "full");
+                const char* cls = retained_analysis.change == retained::ChangeClass::Global
+                                      ? "global"
+                                      : (retained_analysis.change == retained::ChangeClass::Structural
+                                             ? "structural"
+                                             : (retained_analysis.change == retained::ChangeClass::Layout
+                                                    ? "layout"
+                                                    : "paint"));
                 std::fprintf(stderr,
-                             "[rebuild] gen=%u nodes=%u build=%.2fms layout=%.2fms scroll=%d\n",
+                             "[rebuild] gen=%u nodes=%u build=%.2fms layout=%.2fms scroll=%d mode=%s class=%s roots=%zu dirty=%zu\n",
                              state.m_generation, unsigned(state.frame.node_count()),
                              ms(rebuild_begin, layout_begin), ms(layout_begin, now),
-                             int(scrolling_now));
+                             int(scrolling_now), mode, cls,
+                             retained_analysis.relayout_roots.size(),
+                             retained_analysis.layout_dirty);
             }
 
             if (!scrolling_now) {
@@ -4394,6 +4622,9 @@ int App::run(const WindowOptions& options, const Theme& theme,
                 });
             }
         } else if (scrolling_now) {
+            state.m_has_explicit_damage = false;
+            state.m_explicit_damage.clear();
+            state.m_explicit_damage_full = false;
             // Smooth scroll: ease the target, shift the rects that already
             // exist and repaint. A wheel gesture never rebuilds, measures or
             // arranges the tree.
@@ -4517,7 +4748,12 @@ int App::run(const WindowOptions& options, const Theme& theme,
             // Live splitter/resize gesture: reuse the existing component tree.
             layout::compute(state.frame, state.frame.root(), state.m_logical_w,
                             state.m_logical_h, state.m_scale);
+            if (!state.m_bindings.empty()) state.m_bindings.apply_all(state.frame, true, false);
+            state.m_retained.finalize(state.frame, state.frame.root(),
+                                      make_retained_context(state));
             state.m_needs_render = false;
+            state.m_has_explicit_damage = false;
+            state.m_explicit_damage.clear();
             run_paint_update(state);
             if (devtools::detail::track(state.frame, state.m_mouse_x, state.m_mouse_y,
                                         state.m_pointer_inside)) {
@@ -4527,14 +4763,30 @@ int App::run(const WindowOptions& options, const Theme& theme,
             draw_frame(state);
             state.m_reflow = false;
         } else if (state.m_needs_render) {
-            // Selection, caret and paint-only updates change pixels only:
-            // re-render the existing laid-out frame instead of rebuilding and
-            // reshaping the whole UI. With the tree static, a full redraw is
-            // cheaper than building the per-node damage snapshot (egui's
-            // trade-off), so skip the snapshot on this path.
+            // Selection, caret, motion and retained binding updates change
+            // pixels only (or run layout in place when a binding asks for it):
+            // re-render the existing laid-out frame instead of rebuilding.
             state.m_needs_render = false;
             run_paint_update(state);
-            draw_frame(state, state.m_paint_update == nullptr);
+            render::Renderer::DamageHint hint;
+            const render::Renderer::DamageHint* hint_ptr = nullptr;
+            if (state.m_has_explicit_damage) {
+                hint.full = state.m_explicit_damage_full;
+                hint.rects = std::move(state.m_explicit_damage);
+                state.m_explicit_damage.clear();
+                state.m_has_explicit_damage = false;
+                state.m_explicit_damage_full = false;
+                hint_ptr = &hint;
+            }
+            if (state.m_binding_layout_repaint) {
+                state.m_binding_layout_repaint = false;
+                update_hover(state);
+                update_cursor(state);
+                devtools::publish(state.frame, options.title, state.m_scale);
+            }
+            const bool allow_partial =
+                hint_ptr ? true : (state.m_paint_update == nullptr);
+            draw_frame(state, allow_partial, hint_ptr);
         } else {
             // During an active splitter drag, render at full rate for
             // immediate cursor tracking.
@@ -4597,6 +4849,7 @@ int App::run(const WindowOptions& options, const Theme& theme,
     }
     devtools::close();
     SignalHook::install({});
+    SignalHook::install_source({});
     detail::set_frame(nullptr);
     detail::set_drag_session(nullptr);
     if (state.m_hand_cursor) glfwDestroyCursor(state.m_hand_cursor);

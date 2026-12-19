@@ -41,44 +41,70 @@ const State::Slot* State::readable(std::string_view key, Kind kind) const {
     return &it->second;
 }
 
+void State::record_read(std::string_view key) const {
+    if (!m_read_tracking) return;
+    for (const std::string& seen : m_build_reads) {
+        if (seen == key) return;
+    }
+    m_build_reads.emplace_back(key);
+}
+
+void State::begin_read_tracking() const {
+    m_build_reads.clear();
+    m_read_tracking = true;
+}
+
+void State::end_read_tracking() const { m_read_tracking = false; }
+
+bool State::read_in_build(std::string_view key) const {
+    for (const std::string& seen : m_build_reads) {
+        if (seen == key) return true;
+    }
+    return false;
+}
+
 float State::get_float(std::string_view key, float fallback) const {
+    record_read(key);
     const Slot* slot = readable(key, Kind::Float);
     return slot ? float(slot->number) : fallback;
 }
 
 int State::get_int(std::string_view key, int fallback) const {
+    record_read(key);
     const Slot* slot = readable(key, Kind::Int);
     return slot ? int(slot->number) : fallback;
 }
 
 bool State::get_bool(std::string_view key, bool fallback) const {
+    record_read(key);
     const Slot* slot = readable(key, Kind::Bool);
     return slot ? slot->number != 0.0 : fallback;
 }
 
 std::string State::get_string(std::string_view key, std::string_view fallback) const {
+    record_read(key);
     const Slot* slot = readable(key, Kind::String);
     return slot ? slot->text : std::string(fallback);
 }
 
 void State::set_float(std::string_view key, float value) {
     writable(key, Kind::Float).number = double(value);
-    notify();
+    notify_key(key);
 }
 
 void State::set_int(std::string_view key, int value) {
     writable(key, Kind::Int).number = double(value);
-    notify();
+    notify_key(key);
 }
 
 void State::set_bool(std::string_view key, bool value) {
     writable(key, Kind::Bool).number = value ? 1.0 : 0.0;
-    notify();
+    notify_key(key);
 }
 
 void State::set_string(std::string_view key, std::string_view value) {
     writable(key, Kind::String).text.assign(value);
-    notify();
+    notify_key(key);
 }
 
 bool State::has(std::string_view key) const { return m_slots.find(key) != m_slots.end(); }
@@ -91,6 +117,11 @@ size_t State::size() const { return m_slots.size(); }
 
 void State::notify() {
     if (m_change) m_change();
+}
+
+void State::notify_key(std::string_view key) {
+    if (m_key_change) m_key_change(key);
+    else if (m_change) m_change();
 }
 
 } // namespace bamboo

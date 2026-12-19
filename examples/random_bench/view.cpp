@@ -33,10 +33,11 @@ struct BenchState {
     uint64_t frame = 0;
     bool armed = false;
     bool animate = true;
-    // Paint-only updates mutate the dynamic nodes in place each tick instead
-    // of rebuilding the tree. BENCH_LEGACY_REBUILD=1 keeps the old build path
-    // for A/B verification.
-    bool paint_only = true;
+    // Default path: bindings update the retained tree in place when the tick
+    // Signal changes (no rebuild, no layout). BENCH_LEGACY_REBUILD=1 keeps the
+    // build-per-tick path for A/B verification.
+    bool legacy_rebuild = false;
+    Signal<uint64_t> tick{0};
 };
 
 std::chrono::steady_clock::time_point g_start{};
@@ -62,7 +63,7 @@ BenchState& state() {
         const char* anim = std::getenv("BENCH_ANIM");
         out.animate = !anim || std::string(anim) != "0";
         const char* legacy = std::getenv("BENCH_LEGACY_REBUILD");
-        out.paint_only = !legacy || std::string(legacy) == "0";
+        out.legacy_rebuild = legacy && std::string(legacy) != "0";
         return out;
     }();
     return s;
@@ -75,6 +76,20 @@ Element label(const std::string& value, float size, Color color,
     return node;
 }
 
+std::string format_frame_text(uint64_t frame) {
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "FRAME %04llu",
+                  static_cast<unsigned long long>(frame));
+    return buf;
+}
+
+std::string format_live_text(uint64_t frame) {
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "frame %04llu",
+                  static_cast<unsigned long long>(frame));
+    return buf;
+}
+
 void arm_tick(Ui& ui) {
     BenchState& s = state();
     if (!s.animate || s.armed) return;
@@ -83,68 +98,15 @@ void arm_tick(Ui& ui) {
         BenchState& st = state();
         st.armed = false;
         st.frame += 1;
-        if (st.paint_only) {
-            ui.request_paint();
-            arm_tick(ui);
-        } else {
+        if (st.legacy_rebuild) {
             ui.request_repaint();
+        } else {
+            // One shared Signal drives every live binding of this scene; the
+            // host updates only the bound nodes and repaints their damage.
+            st.tick.set(st.frame);
+            arm_tick(ui);
         }
     });
-}
-
-// Paint-only update: apply the frame counter, bars and two changing labels to
-// the existing laid-out tree. No build, no layout, no snapshot churn.
-void paint_update(Ui& ui) {
-    BenchState& s = state();
-    if (!s.paint_only) return;
-
-    char frame_text[32];
-    std::snprintf(frame_text, sizeof(frame_text), "FRAME %04llu",
-                  static_cast<unsigned long long>(s.frame));
-    const float frame_w = measure_text_width(frame_text, 12.0f, FontWeight::SemiBold);
-    Element pill = ui.find("bench.frame_pill");
-    Element pill_text = ui.find("bench.frame_pill_text");
-    if (pill.valid() && pill_text.valid()) {
-        Rect pr = pill.rect();
-        const Rect tr = pill_text.rect();
-        const float chrome = pr.w - tr.w;
-        const float new_w = frame_w + chrome;
-        const float right = pr.x + pr.w;
-        const float dx = new_w - pr.w;
-        pr.x = right - new_w;
-        pr.w = new_w;
-        pill.set_bounds(pr);
-        Rect new_tr = tr;
-        new_tr.x += dx;
-        new_tr.w = frame_w;
-        pill_text.set_bounds(new_tr).text_value(frame_text);
-    }
-
-    char live[32];
-    std::snprintf(live, sizeof(live), "frame %04llu",
-                  static_cast<unsigned long long>(s.frame));
-    Element live_text = ui.find("bench.live_frame");
-    if (live_text.valid()) {
-        Rect lr = live_text.rect();
-        lr.w = measure_text_width(live, 11.0f, FontWeight::Regular);
-        live_text.set_bounds(lr).text_value(live);
-    }
-
-    Element bars = ui.find("bench.bars");
-    if (bars.valid()) {
-        const Rect br = bars.rect();
-        for (int i = 0; i < kBars; ++i) {
-            char key[32];
-            std::snprintf(key, sizeof(key), "bench.bar.%d", i);
-            Element bar = ui.find(key);
-            if (!bar.valid()) continue;
-            Rect r = bar.rect();
-            const float h = 8.0f + float((uint64_t(i) * 17u + s.frame * 7u) % 37u);
-            r.y = br.y + br.h - h;
-            r.h = h;
-            bar.set_bounds(r);
-        }
-    }
 }
 
 Element make_card(int index, const CardData& data) {
@@ -220,6 +182,37 @@ Element build(Ui& ui) {
                                 FontWeight::SemiBold);
     frame_label.key("bench.frame_pill_text");
     frame_pill.child(frame_label);
+    {
+        BenchState* sp = &s;
+        const Signal<uint64_t>* tick = &s.tick;
+        const float pill_chrome = frame_pill.style().padding.left +
+                                  frame_pill.style().padding.right +
+                                  frame_pill.style().border_width * 2.0f;
+        const float label_pad = frame_pill.style().padding.left +
+                                frame_pill.style().border_width;
+        frame_label.bind_text([sp]() { return format_frame_text(sp->frame); }, {tick});
+        frame_label.bind_bounds(
+            [sp, label_pad](const Rect& rect, const Rect& parent) {
+                const float tw = measure_text_width(format_frame_text(sp->frame), 12.0f,
+                                                    FontWeight::SemiBold);
+                Rect out = rect;
+                out.x = parent.x + label_pad;
+                out.w = tw;
+                return out;
+            },
+            {tick});
+        frame_pill.bind_bounds(
+            [sp, pill_chrome](const Rect& rect, const Rect& parent) {
+                const float tw = measure_text_width(format_frame_text(sp->frame), 12.0f,
+                                                    FontWeight::SemiBold);
+                const float new_w = tw + pill_chrome;
+                Rect out = rect;
+                out.x = parent.x + parent.w - new_w;
+                out.w = new_w;
+                return out;
+            },
+            {tick});
+    }
     header.child(frame_pill);
     root.child(header);
 
@@ -244,6 +237,19 @@ Element build(Ui& ui) {
                   static_cast<unsigned long long>(s.frame));
     Element live_label = label(live, 11.0f, rgb(0xD7E3EF));
     live_label.key("bench.live_frame");
+    {
+        BenchState* sp = &s;
+        const Signal<uint64_t>* tick = &s.tick;
+        live_label.bind_text([sp]() { return format_live_text(sp->frame); }, {tick});
+        live_label.bind_bounds(
+            [sp](const Rect& rect, const Rect&) {
+                Rect out = rect;
+                out.w = measure_text_width(format_live_text(sp->frame), 11.0f,
+                                           FontWeight::Regular);
+                return out;
+            },
+            {tick});
+    }
     left.child(live_label);
     footer.child(left);
 
@@ -256,14 +262,26 @@ Element build(Ui& ui) {
         Element bar = div().grow(1.0f).basis(px(0.0f)).h(px(float(h)))
                            .rounded(3.0f).bg(rgb(kPalette[size_t(i) % 8]));
         bar.key(bar_key);
+        {
+            BenchState* sp = &s;
+            const Signal<uint64_t>* tick = &s.tick;
+            bar.bind_bounds(
+                [sp, tick, i](const Rect& rect, const Rect& parent) {
+                    (void)tick;
+                    const float bh = 8.0f +
+                        float((uint64_t(i) * 17u + sp->frame * 7u) % 37u);
+                    Rect out = rect;
+                    out.y = parent.y + parent.h - bh;
+                    out.h = bh;
+                    return out;
+                },
+                {tick});
+        }
         bars.child(bar);
     }
     footer.child(bars);
     root.child(footer);
 
-    if (s.paint_only) {
-        ui.set_paint_update([&ui]() { paint_update(ui); });
-    }
     return root;
 }
 

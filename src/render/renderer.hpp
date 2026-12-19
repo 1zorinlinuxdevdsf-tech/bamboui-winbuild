@@ -26,12 +26,22 @@ class Renderer {
 public:
     bool init(wgpu::Device device, wgpu::Queue queue, wgpu::TextureFormat format,
               wgpu::Instance instance = nullptr);
+    // Explicit damage produced by retained updates (binding changes): skips the
+    // per-node snapshot walk and repaints these logical rects through the
+    // retained texture. The renderer still applies its own full-redraw
+    // heuristic (coverage, effects, unchanged global context) and falls back to
+    // the classic snapshot path when no hint is supplied.
+    struct DamageHint {
+        std::vector<Rect> rects{};
+        bool full = false;
+    };
+
     // allow_partial=false forces a full repaint and skips the damage snapshot;
     // paint-only frames use it when a full redraw is cheaper than walking the
     // whole tree (the same trade egui makes every frame).
     void render(const Frame& frame, const Theme& theme, const wgpu::TextureView& view,
                 const wgpu::Texture& target_texture, float scale, double now_seconds,
-                bool allow_partial = true);
+                bool allow_partial = true, const DamageHint* hint = nullptr);
 
     // Kicks off background decodes for every raster image in `frame`. Safe to
     // call before init(): only the GPU upload performed by render() needs it.
@@ -454,6 +464,7 @@ private:
     std::deque<std::string> m_work_arena;
     std::string m_snapshot_scratch;
     uint64_t m_prev_global_hash = 0;
+    uint64_t m_retained_global_hash = 0;
     uint32_t m_snapshot_gen = 1;
     bool m_prev_had_blur = false;
     wgpu::Texture m_retained;

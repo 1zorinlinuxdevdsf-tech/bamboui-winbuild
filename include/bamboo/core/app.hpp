@@ -65,6 +65,12 @@ public:
     // retained rendering may ignore it.
     virtual void set_paint_update(std::function<void()> /*update*/) {}
 
+    // Re-evaluates every retained Element::bind_* callback on the next frame
+    // and repaints/re-lays out according to the automatic classification. Useful
+    // for bindings without a Signal/State dependency (or after external state
+    // changed). Hosts without retained bindings may ignore it.
+    virtual void refresh_bindings() {}
+
     // Returns the node carrying the given Element::key() in the current frame,
     // or an invalid Element when no node has that key. Handles stay valid until
     // the next rebuild; resolving by key is O(log keys).
