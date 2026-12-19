@@ -170,16 +170,38 @@ void test_classification() {
     check(rects_equal(all_rects(f), all_rects(fresh)),
           "incremental layout matches full layout");
 
-    // Structural change: add a child in the builder by using a different model
-    // tree through raw elements.
+    // Structural change inside a fixed box: keyed reconciliation matches the
+    // box and relayouts only that branch; the final geometry matches a fresh
+    // full layout.
     build_model(f, m, ++gen);
     Element extra = text("extra").key("extra");
-    Element root = Element(1);
-    root.child(extra);
+    Element(1).child(extra);
     layout::resolve_inheritance(f, f.root());
     auto a4 = scene.analyze(f, f.root(), ctx);
-    check(a4.mode == retained::LayoutMode::Full, "structural change forces full layout");
     check(a4.change == retained::ChangeClass::Structural, "structural change classified");
+    check(a4.mode == retained::LayoutMode::Incremental,
+          "structural change inside fixed box relayouts its branch");
+    run_layout(f, a4, 300.0f, 200.0f);
+    scene.finalize(f, f.root(), ctx);
+    Frame fresh_struct;
+    build_model(fresh_struct, m, 700 + gen);
+    layout::resolve_inheritance(fresh_struct, fresh_struct.root());
+    Element extra2 = text("extra").key("extra");
+    Element(1).child(extra2);
+    layout::compute(fresh_struct, fresh_struct.root(), 300.0f, 200.0f, 1.0f);
+    check(rects_equal(all_rects(f), all_rects(fresh_struct)),
+          "keyed structural branch layout matches full layout");
+
+    // Structural change at an auto-sized boundary falls back to full layout.
+    build_model(f, m, ++gen);
+    scene.finalize(f, f.root(), ctx); // reset snapshot to the clean tree
+    build_model(f, m, ++gen);
+    Element top_extra = text("top");
+    f.append(f.root(), top_extra.id());
+    layout::resolve_inheritance(f, f.root());
+    auto a4b = scene.analyze(f, f.root(), ctx);
+    check(a4b.mode == retained::LayoutMode::Full,
+          "structural change outside fixed boxes forces full layout");
 
     // Global context change (viewport).
     build_model(f, m, ++gen);

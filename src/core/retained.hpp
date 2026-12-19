@@ -72,6 +72,8 @@ public:
 
     struct Entry {
         uint64_t key_hash = 0;
+        uint64_t path_hash = 0;
+        uint64_t child_paths_hash = 0;
         uint64_t layout_hash = 0;
         uint64_t text_hash = 0;
         uint32_t child_count = 0;
@@ -112,6 +114,8 @@ private:
     std::vector<NodeId> m_order{};
     std::vector<uint64_t> m_hashes{};
     std::vector<uint64_t> m_text_hashes{};
+    std::vector<uint64_t> m_path_hashes{};
+    std::vector<uint64_t> m_child_hashes{};
 };
 
 } // namespace bamboo::retained

@@ -344,6 +344,17 @@ void refresh_text_layout(Frame& frame, NodeId id) {
     n.text_layout_valid = false;
 }
 
+uint64_t mix_pair(uint64_t a, uint64_t b) {
+    return a ^ (b + 0x9e3779b97f4a7c15ull + (a << 6) + (a >> 2));
+}
+
+uint64_t child_path(uint64_t parent_path, size_t index, const Node& child) {
+    const uint64_t comp = child.key.empty()
+                              ? (0x69647800000000ull ^ uint64_t(index))
+                              : (0x6b65790000000000ull ^ hash_key(child.key));
+    return mix_pair(parent_path, comp);
+}
+
 void apply_layout_data(Node& n, const Entry& e) {
     n.rect = e.rect;
     n.measured_text_w = e.measured_text_w;
@@ -394,6 +405,8 @@ void RetainedScene::reset() {
     m_order.clear();
     m_hashes.clear();
     m_text_hashes.clear();
+    m_path_hashes.clear();
+    m_child_hashes.clear();
 }
 
 Analysis RetainedScene::analyze(Frame& frame, NodeId root, const LayoutContext& context) {
@@ -401,16 +414,29 @@ Analysis RetainedScene::analyze(Frame& frame, NodeId root, const LayoutContext& 
     m_order.clear();
     m_hashes.clear();
     m_text_hashes.clear();
+    m_path_hashes.clear();
+    m_child_hashes.clear();
     if (root == kInvalidNode) return out;
 
-    auto walk = [&](auto&& self, NodeId id) -> void {
+    auto walk = [&](auto&& self, NodeId id, uint64_t path_hash) -> void {
+        const size_t idx = m_order.size();
         m_order.push_back(id);
         const Node& n = frame.node(id);
         m_hashes.push_back(node_layout_hash(n));
         m_text_hashes.push_back(hash_text(n.text));
-        for (NodeId child : n.children) self(self, child);
+        m_path_hashes.push_back(path_hash);
+        m_child_hashes.push_back(0x9e3779b97f4a7c15ull);
+        uint64_t child_sig = 0x9e3779b97f4a7c15ull;
+        for (size_t i = 0; i < n.children.size(); ++i) {
+            const NodeId cid = n.children[i];
+            const uint64_t cpath = child_path(path_hash, i, frame.node(cid));
+            child_sig = mix_pair(child_sig, cpath);
+            self(self, cid, cpath);
+        }
+        m_child_hashes[idx] = child_sig;
     };
-    walk(walk, root);
+    const uint64_t root_path = 0x726f6f7400000000ull;
+    walk(walk, root, root_path);
 
     if (!m_valid || !(context == m_context)) {
         out.change = ChangeClass::Global;
@@ -418,22 +444,165 @@ Analysis RetainedScene::analyze(Frame& frame, NodeId root, const LayoutContext& 
         out.layout_dirty = m_order.size();
         return out;
     }
-    if (m_order.size() != m_entries.size()) {
+
+    bool structure_equal = m_order.size() == m_entries.size();
+    if (structure_equal) {
+        for (size_t i = 0; i < m_order.size(); ++i) {
+            const Node& n = frame.node(m_order[i]);
+            const Entry& p = m_entries[i];
+            if (p.kind != uint8_t(n.kind) || p.child_count != n.children.size() ||
+                p.key_hash != hash_key(n.key)) {
+                structure_equal = false;
+                break;
+            }
+        }
+    }
+
+    static const bool incremental_env = [] {
+        const char* e = std::getenv("BAMBOO_LAYOUT_INCREMENTAL");
+        return !e || std::atoi(e) != 0;
+    }();
+
+    if (!structure_equal) {
+        // Keyed reconciliation: match nodes by persistent path identity (keys
+        // or structural sibling index), reuse geometry for unchanged matched
+        // nodes and relayout only the fixed box that contains the structural
+        // change. Anything spanning an auto-sized boundary falls back to full.
+        std::unordered_map<uint64_t, size_t> prev_by_path;
+        prev_by_path.reserve(m_entries.size() * 2 + 1);
+        for (size_t i = 0; i < m_entries.size(); ++i) {
+            prev_by_path.emplace(m_entries[i].path_hash, i);
+        }
+        std::vector<int32_t> prev_idx(m_order.size(), -1);
+        std::vector<uint8_t> dirty_flags(m_order.size(), 0);
+        std::vector<NodeId> relaxed_text;
+        bool scroll_changed = false;
+        size_t paint_dirty = 0;
+        for (size_t i = 0; i < m_order.size(); ++i) {
+            const NodeId id = m_order[i];
+            const Node& n = frame.node(id);
+            const auto it = prev_by_path.find(m_path_hashes[i]);
+            const int32_t pi = it == prev_by_path.end() ? -1 : int32_t(it->second);
+            prev_idx[i] = pi;
+            bool own_dirty = pi < 0;
+            if (pi >= 0) {
+                const Entry& p = m_entries[size_t(pi)];
+                own_dirty = m_hashes[i] != p.layout_hash;
+                if (!own_dirty && m_text_hashes[i] != p.text_hash) {
+                    if (text_change_is_paint_only(frame, id, n, p)) {
+                        ++paint_dirty;
+                        relaxed_text.push_back(id);
+                    } else {
+                        own_dirty = true;
+                    }
+                }
+                if (n.style.scroll.enabled &&
+                    (n.scroll_offset != p.scroll_offset ||
+                     n.scroll_offset_x != p.scroll_offset_x)) {
+                    scroll_changed = true;
+                    own_dirty = true;
+                }
+                if (m_child_hashes[i] != p.child_paths_hash) own_dirty = true;
+            }
+            dirty_flags[i] = own_dirty ? 1 : 0;
+        }
+        std::vector<int32_t> idx_by_id(frame.node_count(), -1);
+        for (size_t i = 0; i < m_order.size(); ++i) idx_by_id[m_order[i]] = int32_t(i);
+        // A structural change under a node alters that node's layout too,
+        // unless the node itself is an unchanged fixed box: its outer box is
+        // invariant, so the change cannot reach its parent.
+        for (size_t i = m_order.size(); i-- > 0;) {
+            if (!dirty_flags[i]) continue;
+            const NodeId id = m_order[i];
+            const Node& n = frame.node(id);
+            const int32_t pi_self = prev_idx[i];
+            const bool outer_invariant =
+                pi_self >= 0 && m_hashes[i] == m_entries[size_t(pi_self)].layout_hash &&
+                n.style.width.is_definite() && n.style.height.is_definite();
+            if (outer_invariant) continue;
+            const NodeId parent = n.parent;
+            if (parent != kInvalidNode && parent < idx_by_id.size()) {
+                const int32_t pi = idx_by_id[parent];
+                if (pi >= 0) dirty_flags[size_t(pi)] = 1;
+            }
+        }
+        std::vector<NodeId> dirty;
+        for (size_t i = 0; i < m_order.size(); ++i) {
+            if (dirty_flags[i]) dirty.push_back(m_order[i]);
+        }
+        bool incremental = incremental_env && !scroll_changed;
+        std::vector<NodeId> roots;
+        if (incremental) {
+            for (NodeId dirty_id : dirty) {
+                NodeId candidate = kInvalidNode;
+                NodeId cur = dirty_id;
+                while (cur != kInvalidNode && cur < frame.node_count()) {
+                    const int32_t ci_signed = idx_by_id[cur];
+                    if (ci_signed < 0) { cur = frame.node(cur).parent; continue; }
+                    const size_t ci = size_t(ci_signed);
+                    const int32_t pi = prev_idx[ci];
+                    const Node& cn = frame.node(cur);
+                    const bool fixed =
+                        cn.style.width.is_definite() && cn.style.height.is_definite();
+                    const bool unchanged_outer =
+                        pi >= 0 && m_hashes[ci] == m_entries[size_t(pi)].layout_hash;
+                    if (fixed && unchanged_outer) {
+                        candidate = cur;
+                        break;
+                    }
+                    if (cur == root) break;
+                    cur = cn.parent;
+                }
+                if (candidate == kInvalidNode) {
+                    incremental = false;
+                    break;
+                }
+                roots.push_back(candidate);
+            }
+        }
+        if (incremental && !roots.empty()) {
+            auto order_pos = [&](NodeId id) -> int32_t {
+                if (id >= idx_by_id.size()) return 0x7fffffff;
+                const int32_t p = idx_by_id[id];
+                return p < 0 ? 0x7fffffff : p;
+            };
+            std::sort(roots.begin(), roots.end(), [&](NodeId a, NodeId b) {
+                return order_pos(a) < order_pos(b);
+            });
+            std::vector<NodeId> unique;
+            for (NodeId r : roots) {
+                bool covered = false;
+                for (NodeId other : unique) {
+                    for (NodeId cur = r; cur != kInvalidNode; cur = frame.node(cur).parent) {
+                        if (cur == other) { covered = true; break; }
+                        if (cur == root) break;
+                    }
+                    if (covered) break;
+                }
+                if (!covered) unique.push_back(r);
+            }
+            roots.swap(unique);
+            if (roots.size() > 16) incremental = false;
+        }
+        if (incremental && !roots.empty()) {
+            for (size_t i = 0; i < m_order.size(); ++i) {
+                if (prev_idx[i] >= 0) {
+                    apply_layout_data(frame.node(m_order[i]),
+                                      m_entries[size_t(prev_idx[i])]);
+                }
+            }
+            for (NodeId id : relaxed_text) refresh_text_layout(frame, id);
+            out.change = ChangeClass::Structural;
+            out.mode = LayoutMode::Incremental;
+            out.relayout_roots = std::move(roots);
+            out.layout_dirty = dirty.size();
+            out.paint_dirty = paint_dirty;
+            return out;
+        }
         out.change = ChangeClass::Structural;
         out.mode = LayoutMode::Full;
         out.layout_dirty = m_order.size();
         return out;
-    }
-    for (size_t i = 0; i < m_order.size(); ++i) {
-        const Node& n = frame.node(m_order[i]);
-        const Entry& p = m_entries[i];
-        if (p.kind != uint8_t(n.kind) || p.child_count != n.children.size() ||
-            p.key_hash != hash_key(n.key)) {
-            out.change = ChangeClass::Structural;
-            out.mode = LayoutMode::Full;
-            out.layout_dirty = m_order.size();
-            return out;
-        }
     }
 
     std::vector<NodeId> dirty;
@@ -460,7 +629,6 @@ Analysis RetainedScene::analyze(Frame& frame, NodeId root, const LayoutContext& 
             layout_changed = true;
         }
         if (layout_changed) dirty.push_back(id);
-        else if (m_hashes[i] != p.layout_hash) ++paint_dirty;
     }
     if (dirty.empty()) {
         for (size_t i = 0; i < m_order.size(); ++i) {
@@ -473,19 +641,9 @@ Analysis RetainedScene::analyze(Frame& frame, NodeId root, const LayoutContext& 
         return out;
     }
 
-    // Incremental layout: a changed node can be re-laid out in place when it
-    // lives inside a fixed box (definite width and height) whose own layout
-    // hash did not change. The box keeps its outer geometry, so relayouting it
-    // cannot affect its ancestors or siblings; everything outside keeps the
-    // previous geometry. Anything less certain falls back to full layout.
-    static const bool incremental_env = [] {
-        const char* e = std::getenv("BAMBOO_LAYOUT_INCREMENTAL");
-        return !e || std::atoi(e) != 0;
-    }();
     bool incremental = incremental_env && !scroll_changed;
     std::vector<NodeId> roots;
     if (incremental) {
-        // Current node id -> preorder index (nodes are dense).
         std::vector<int32_t> at(frame.node_count(), -1);
         for (size_t i = 0; i < m_order.size(); ++i) at[m_order[i]] = int32_t(i);
         for (NodeId dirty_id : dirty) {
@@ -502,7 +660,6 @@ Analysis RetainedScene::analyze(Frame& frame, NodeId root, const LayoutContext& 
                     candidate = cur;
                     break;
                 }
-                // Do not climb out of the analyzed root.
                 if (cur == root) break;
                 cur = cn.parent;
             }
@@ -514,12 +671,11 @@ Analysis RetainedScene::analyze(Frame& frame, NodeId root, const LayoutContext& 
         }
     }
     if (incremental && !roots.empty()) {
-        // Drop roots covered by another root (ancestor relayout includes them).
+        std::vector<int32_t> pos(frame.node_count(), 0x7fffffff);
+        for (size_t i = 0; i < m_order.size(); ++i) pos[m_order[i]] = int32_t(i);
         std::sort(roots.begin(), roots.end(), [&](NodeId a, NodeId b) {
-            return m_order.size() && std::find(m_order.begin(), m_order.end(), a) <
-                                         std::find(m_order.begin(), m_order.end(), b);
+            return pos[a] < pos[b];
         });
-        std::unordered_set<NodeId> seen;
         std::vector<NodeId> unique;
         for (NodeId r : roots) {
             bool covered = false;
@@ -530,10 +686,7 @@ Analysis RetainedScene::analyze(Frame& frame, NodeId root, const LayoutContext& 
                 }
                 if (covered) break;
             }
-            if (!covered) {
-                seen.insert(r);
-                unique.push_back(r);
-            }
+            if (!covered) unique.push_back(r);
         }
         roots.swap(unique);
         if (roots.size() > 16) incremental = false;
@@ -564,13 +717,27 @@ void RetainedScene::finalize(const Frame& frame, NodeId root, const LayoutContex
         return;
     }
     std::vector<NodeId> order;
+    std::vector<uint64_t> paths;
+    std::vector<uint64_t> childs;
     order.reserve(m_order.capacity());
-    auto walk = [&](auto&& self, NodeId id) -> void {
+    paths.reserve(m_order.capacity());
+    childs.reserve(m_order.capacity());
+    auto walk = [&](auto&& self, NodeId id, uint64_t path_hash) -> void {
+        const size_t idx = order.size();
         order.push_back(id);
+        paths.push_back(path_hash);
+        childs.push_back(0x9e3779b97f4a7c15ull);
         const Node& n = frame.node(id);
-        for (NodeId child : n.children) self(self, child);
+        uint64_t child_sig = 0x9e3779b97f4a7c15ull;
+        for (size_t i = 0; i < n.children.size(); ++i) {
+            const NodeId cid = n.children[i];
+            const uint64_t cpath = child_path(path_hash, i, frame.node(cid));
+            child_sig = mix_pair(child_sig, cpath);
+            self(self, cid, cpath);
+        }
+        childs[idx] = child_sig;
     };
-    walk(walk, root);
+    walk(walk, root, 0x726f6f7400000000ull);
 
     // Keep memory bounded: a one-off huge tree does not pin its vector forever.
     if (m_entries.capacity() > 8192 && order.size() * 4 < m_entries.capacity()) {
@@ -578,10 +745,12 @@ void RetainedScene::finalize(const Frame& frame, NodeId root, const LayoutContex
     }
     m_entries.clear();
     m_entries.reserve(order.size());
-    for (NodeId id : order) {
-        const Node& n = frame.node(id);
+    for (size_t idx = 0; idx < order.size(); ++idx) {
+        const Node& n = frame.node(order[idx]);
         Entry e;
         e.key_hash = hash_key(n.key);
+        e.path_hash = paths[idx];
+        e.child_paths_hash = childs[idx];
         e.layout_hash = node_layout_hash(n);
         e.text_hash = hash_text(n.text);
         e.child_count = uint32_t(n.children.size());
@@ -619,6 +788,8 @@ void RetainedScene::finalize(const Frame& frame, NodeId root, const LayoutContex
     m_order.clear();
     m_hashes.clear();
     m_text_hashes.clear();
+    m_path_hashes.clear();
+    m_child_hashes.clear();
 }
 
 } // namespace bamboo::retained

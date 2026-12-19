@@ -6,6 +6,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace bamboo::bindings {
@@ -280,6 +283,8 @@ void BindingEngine::apply_entry(Frame& frame, const Entry& e, bool record_damage
 Update BindingEngine::evaluate(Frame& frame, const SignalBase* signal,
                                const std::string_view* state_key, bool include_bounds,
                                bool record_damage) {
+    static const bool binding_trace = std::getenv("BAMBOO_BINDING_TRACE") != nullptr;
+    const auto trace_t0 = std::chrono::steady_clock::now();
     Update update;
     if (m_entries.empty()) return update;
 
@@ -302,19 +307,34 @@ Update BindingEngine::evaluate(Frame& frame, const SignalBase* signal,
     if (signal || state_key) {
         std::sort(indices.begin(), indices.end());
     }
+    double text_us = 0.0, bounds_us = 0.0, style_us = 0.0;
+    size_t text_changed = 0, bounds_changed = 0;
     for (size_t idx : indices) {
         const Entry& e = m_entries[idx];
         if (e.kind == BindingKind::Bounds && !include_bounds) continue;
-        if (e.kind != BindingKind::Bounds && include_bounds == true &&
-            signal == nullptr && state_key == nullptr) {
-            // Unfiltered "bounds only" pass is expressed with include_bounds;
-            // still run style/text too when explicitly requested below via
-            // apply_all(false/true) callers. Here include_bounds simply adds
-            // bounds, while source-filtered updates always run every matching
-            // binding.
-        }
+        const auto eb = binding_trace ? std::chrono::steady_clock::now()
+                                      : std::chrono::steady_clock::time_point{};
+        const bool was_changed = update.changed;
+        const size_t old_damage = update.damage.size();
         apply_entry(frame, e, record_damage, update);
+        if (binding_trace) {
+            const double us = std::chrono::duration<double, std::micro>(
+                                  std::chrono::steady_clock::now() - eb)
+                                  .count();
+            if (e.kind == BindingKind::Text) {
+                text_us += us;
+                if (update.damage.size() != old_damage || (update.changed && !was_changed))
+                    ++text_changed;
+            } else if (e.kind == BindingKind::Bounds) {
+                bounds_us += us;
+                if (update.damage.size() != old_damage || (update.changed && !was_changed))
+                    ++bounds_changed;
+            } else {
+                style_us += us;
+            }
+        }
     }
+    const auto trace_t1 = std::chrono::steady_clock::now();
     if (update.layout_changed) {
         // The app will run layout; damage rects from the partial pass are not
         // used and full/relayout rendering covers the change.
@@ -322,6 +342,16 @@ Update BindingEngine::evaluate(Frame& frame, const SignalBase* signal,
         update.full = false;
     } else if (record_damage) {
         reduce_damage(frame, update);
+    }
+    if (binding_trace) {
+        const auto trace_t2 = std::chrono::steady_clock::now();
+        const auto us = [](auto x, auto y) {
+            return std::chrono::duration<double, std::micro>(y - x).count();
+        };
+        std::fprintf(stderr, "[bindings] apply=%.1fus reduce=%.1fus entries=%zu damage=%zu text=%.1fus(%zu) bounds=%.1fus(%zu) style=%.1fus\n",
+                     us(trace_t0, trace_t1), us(trace_t1, trace_t2), indices.size(),
+                     update.damage.size(), text_us, text_changed, bounds_us,
+                     bounds_changed, style_us);
     }
     return update;
 }
