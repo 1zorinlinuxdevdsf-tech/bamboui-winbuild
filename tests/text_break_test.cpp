@@ -1173,8 +1173,10 @@ int main() {
     // is what lets a menu open under the pointer.
     float press_x = -1.0f;
     float press_y = -1.0f;
-    bamboo::Element zone =
-        bamboo::div().w(bamboo::px(120.0f)).h(bamboo::px(80.0f));
+    bamboo::Element zone = bamboo::div()
+                               .w(bamboo::px(120.0f))
+                               .h(bamboo::px(80.0f))
+                               .shrink(0.0f);
     zone.on_right_click([&press_x, &press_y](float x, float y) {
         press_x = x;
         press_y = y;
@@ -1469,7 +1471,8 @@ int main() {
                                    .wrap()
                                    .gap(4.0f)
                                    .w(bamboo::px(120.0f))
-                                   .h(bamboo::px(160.0f));
+                                   .h(bamboo::px(160.0f))
+                                   .shrink(0.0f);
     bamboo::Element wrap_a = bamboo::div().w(bamboo::px(50.0f)).h(bamboo::px(30.0f));
     bamboo::Element wrap_b = bamboo::div().w(bamboo::px(50.0f)).h(bamboo::px(30.0f));
     bamboo::Element wrap_c = bamboo::div().w(bamboo::px(50.0f)).h(bamboo::px(30.0f));
@@ -1489,7 +1492,8 @@ int main() {
                                    .wrap()
                                    .gap(4.0f)
                                    .w(bamboo::px(160.0f))
-                                   .h(bamboo::px(100.0f));
+                                   .h(bamboo::px(100.0f))
+                                   .shrink(0.0f);
     bamboo::Element col_a = bamboo::div().w(bamboo::px(40.0f)).h(bamboo::px(46.0f));
     bamboo::Element col_b = bamboo::div().w(bamboo::px(40.0f)).h(bamboo::px(46.0f));
     bamboo::Element col_c = bamboo::div().w(bamboo::px(40.0f)).h(bamboo::px(46.0f));

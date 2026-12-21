@@ -7,6 +7,7 @@
 #include "server.hpp"
 #include "session.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -150,6 +151,8 @@ bool picking() { return detail::picking(); }
 void set_picking(bool on) { detail::set_picking(on); }
 NodeId selected() { return detail::selected(); }
 void select(NodeId id) { detail::select(id); }
+bool layout_overlay() { return detail::layout_overlay(); }
+void set_layout_overlay(bool on) { detail::set_layout_overlay(on, true); }
 
 bool open() {
     if (g_server) return true;
@@ -162,6 +165,9 @@ bool open() {
     set_log_sink(forward_log);
     if (!spawn_window(g_server->port())) {
         BAMBOO_WARN("devtools: inspector window could not be started on this platform");
+    }
+    if (const char* overlay = std::getenv("BAMBOO_DEVTOOLS_LAYOUT_OVERLAY")) {
+        if (*overlay && std::atoi(overlay) != 0) detail::set_layout_overlay(true);
     }
     BAMBOO_INFO("devtools: inspector on 127.0.0.1:%d (F12 toggles)", g_server->port());
     return true;
@@ -208,6 +214,7 @@ void publish(const Frame& frame, std::string_view title, float scale) {
     field_int(out, "hover", int(detail::hovered()));
     field_int(out, "sel", int(detail::selected()));
     field_text(out, "update", update_mode_name(frame.update_mode()));
+    field_int(out, "overlay", detail::layout_overlay() ? 1 : 0);
     out += '\n';
 
     for (NodeId id = 0; id < frame.node_count(); ++id) {
@@ -228,6 +235,22 @@ void publish(const Frame& frame, std::string_view title, float scale) {
         field_int(out, "shape", int(node.shape_paint.kind));
         field_int(out, "caret", int(node.caret));
         field_int(out, "focused", node.focused ? 1 : 0);
+        bool overflow = false;
+        float overflow_px = 0.0f;
+        if (node.parent != kInvalidNode && node.parent != id &&
+            node.parent < frame.node_count() &&
+            !frame.node(node.parent).inspector_chrome &&
+            rect_overflows_parent(node.rect, frame.node(node.parent).rect)) {
+            const Rect& parent_rect = frame.node(node.parent).rect;
+            overflow = true;
+            overflow_px = std::max(
+                {parent_rect.x - node.rect.x, parent_rect.y - node.rect.y,
+                 node.rect.x + node.rect.w - (parent_rect.x + parent_rect.w),
+                 node.rect.y + node.rect.h - (parent_rect.y + parent_rect.h)});
+            overflow_px = std::max(0.0f, overflow_px);
+        }
+        field_int(out, "overflow", overflow ? 1 : 0);
+        if (overflow) field_number(out, "overflow_px", overflow_px);
         if (!node.key.empty()) field_text(out, "key", clip(node.key, 48));
         if (!node.text.empty()) field_text(out, "text", clip(node.text, 96));
         out += '\n';

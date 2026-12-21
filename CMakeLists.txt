@@ -773,6 +773,20 @@ target_include_directories(bamboo_terminal_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/libvterm/include)
 add_test(NAME terminal COMMAND bamboo_terminal_tests)
 
+# Layout engine suite: CSS-compatible shrink, wrap/grid, absolute/relative
+# boxes, aspect-ratio, auto margins, fit-content, measure memo and dirty
+# subtree relayout.
+add_executable(bamboo_layout_tests tests/layout_test.cpp)
+target_link_libraries(bamboo_layout_tests PRIVATE bamboo)
+target_include_directories(bamboo_layout_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_test(NAME layout COMMAND bamboo_layout_tests)
+
+# Layout microbenchmark (P2.1): heap allocations/bytes and wall time per
+# layout::compute() pass on a deterministic container tree.
+add_executable(bamboo_layout_bench tests/layout_bench.cpp)
+target_link_libraries(bamboo_layout_bench PRIVATE bamboo)
+target_include_directories(bamboo_layout_bench PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+
 # Code editor decorations: whitespace markers and their modes.
 add_executable(bamboo_code_editor_tests tests/code_editor_test.cpp)
 target_link_libraries(bamboo_code_editor_tests PRIVATE bamboo bamboo_treesitter)

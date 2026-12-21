@@ -6,6 +6,7 @@
 #include "view.hpp"
 
 #include "client.hpp"
+#include "devtools/labels.hpp"
 
 #include <bamboo/components/shapes/ShapesApi.hpp>
 
@@ -21,12 +22,19 @@ using namespace bamboo;
 namespace devtools_app {
 
 namespace protocol = bamboo::devtools::protocol;
+namespace labels = bamboo::devtools::labels;
 
 namespace {
 
 protocol::DevSnapshot g_snapshot{};
 std::vector<protocol::DevLog> g_logs{};
 int g_depth_cap = 24;
+constexpr float kCanvasShapeMinSize = 1.0f;
+constexpr float kCanvasShapeRadius = 1.0f;
+constexpr float kCanvasStrokeSelected = 2.0f;
+constexpr float kCanvasStrokeHovered = 1.4f;
+constexpr float kCanvasStrokeNormal = 1.0f;
+constexpr float kCanvasStrokeOverflow = 1.6f;
 
 void poll(Ui& ui) {
     if (client().poll(g_snapshot, g_logs)) ui.request_repaint();
@@ -92,6 +100,10 @@ std::string describe_node(const protocol::DevNode& node) {
     out += "  gap " + dims(node.gap);
     out += "  pad " + dims(node.pad);
     if (!node.text.empty()) out += "  \"" + clip_text(node.text, 24) + "\"";
+    if (node.overflow) {
+        out += "  " + std::string(labels::kOverflowLabel) + " +" +
+               dims(node.overflow_px) + std::string(labels::kOverflowSuffix);
+    }
     return out;
 }
 
@@ -132,6 +144,27 @@ Element pick_button(Ui& ui, const Theme& t, bool picking) {
         // Optimistic locally, then the app confirms with its own pick echo.
         client().set_picking(next);
         client().send(next ? "pick\tmode=1\n" : "pick\tmode=0\n");
+        ui.request_repaint();
+    });
+    return button;
+}
+
+Element overlay_button(Ui& ui, const Theme& t, bool overlay) {
+    Element button = ui.components().create(
+        "button", ui,
+        Props{}
+            .set("value", std::string(labels::kLayoutOverlayButton))
+            .set("height", 32.0)
+            .set("size", 13.0)
+            .set("padding_x", 14.0)
+            .set("border", false)
+            .set("radius", 8.0)
+            .set("background", hex_of(overlay ? t.primary : t.surface_alt))
+            .set("text_color", hex_of(overlay ? t.primary_fg : t.fg)));
+    button.on_click([&ui, overlay] {
+        const bool next = !overlay;
+        client().set_layout_overlay(next);
+        client().send(next ? "overlay\tmode=1\n" : "overlay\tmode=0\n");
         ui.request_repaint();
     });
     return button;
@@ -218,6 +251,16 @@ Element tree_panel(Ui& ui, const Theme& t, const protocol::DevSnapshot& snapshot
                 .set("size", 11.0));
         tag.text_color(node.kind == 1 ? t.primary : t.fg_muted);
         row.child(tag);
+        if (node.overflow) {
+            Element flag = ui.components().create(
+                "text", ui,
+                Props{}
+                    .set("value", std::string(labels::kOverflowMarker))
+                    .set("size", 11.0)
+                    .set("markdown", false));
+            flag.text_color(t.danger);
+            row.child(flag);
+        }
 
         std::string label = label_for(node);
         if (label.empty()) label = "#" + std::to_string(node.id);
@@ -255,6 +298,15 @@ Element canvas_panel(Ui& ui, const Theme& t, const protocol::DevSnapshot& snapsh
                                "×" + std::to_string(int(std::lround(app_h))) + " · " +
                                std::to_string(snapshot.nodes.size()) + " nodos";
     if (!snapshot.update.empty()) caption_text += " · update=" + snapshot.update;
+    int overflow_count = 0;
+    const size_t count_limit = std::min<size_t>(snapshot.nodes.size(), 400);
+    for (size_t i = 0; i < count_limit; ++i) {
+        if (snapshot.nodes[i].overflow) ++overflow_count;
+    }
+    if (overflow_count > 0) {
+        caption_text += " · " + std::to_string(overflow_count) + " " +
+                        std::string(labels::kOverflowLabel);
+    }
     if (const protocol::DevNode* node = find_node(snapshot, selected)) {
         caption_text += "   ·   " + describe_node(*node);
     }
@@ -290,14 +342,21 @@ Element canvas_panel(Ui& ui, const Theme& t, const protocol::DevSnapshot& snapsh
 
         shapes::ShapesProps outline;
         outline.shape = shapes::Shape::Rect;
-        outline.width = std::max(1.0f, node.w * fit);
-        outline.height = std::max(1.0f, node.h * fit);
-        outline.radius = 1.0f;
+        outline.width = std::max(kCanvasShapeMinSize, node.w * fit);
+        outline.height = std::max(kCanvasShapeMinSize, node.h * fit);
+        outline.radius = kCanvasShapeRadius;
         outline.fill = node.shape != 0 ? "surface_alt" : "none";
         const bool is_selected = node.id == selected;
         const bool is_hovered = node.id == hovered;
-        outline.thickness = is_selected ? 2.0f : (is_hovered ? 1.4f : 1.0f);
-        outline.stroke = is_selected || is_hovered ? "primary" : "border";
+        const bool is_overflow = node.overflow != 0;
+        outline.thickness = is_selected
+                                ? kCanvasStrokeSelected
+                                : (is_hovered ? kCanvasStrokeHovered
+                                              : (is_overflow ? kCanvasStrokeOverflow
+                                                             : kCanvasStrokeNormal));
+        outline.stroke = is_selected || is_hovered
+                             ? "primary"
+                             : (is_overflow ? "danger" : "border");
 
         Element box = shapes::build(outline)
                           .absolute()
@@ -386,6 +445,7 @@ Element view(Ui& ui) {
     // canvas captions already say what this window is showing.
     header.child(title)
         .child(spacer())
+        .child(overlay_button(ui, t, client().layout_overlay()))
         .child(pick_button(ui, t, client().picking()))
         .child(tab_button(ui, t, "Inspector", 0, tab))
         .child(tab_button(ui, t, "Consola", 1, tab));

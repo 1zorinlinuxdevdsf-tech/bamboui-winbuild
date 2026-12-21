@@ -20,6 +20,7 @@ button::ButtonProps to_button_props(const Props& props) {
     out.weight = props.string("weight", out.weight);
     out.leading = static_cast<float>(props.number("leading", out.leading));
     out.width = static_cast<float>(props.number("width", out.width));
+    out.fit_content = props.boolean("fit_content", out.fit_content);
     out.height = static_cast<float>(props.number("height", out.height));
     out.padding_x = static_cast<float>(props.number("padding_x", out.padding_x));
     out.padding_left = static_cast<float>(props.number("padding_left", out.padding_left));

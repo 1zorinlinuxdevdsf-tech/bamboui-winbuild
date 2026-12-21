@@ -53,6 +53,15 @@ void set_picking(bool on);
 [[nodiscard]] NodeId selected();
 void select(NodeId id);
 
+// ── layout overlay ──────────────────────────────────────────────────────────
+// Optional diagnostic overlay painted as core chrome in the app: one outline
+// per laid-out box (theme primary) and a danger-coloured outline + label for
+// children whose rect exceeds their parent's rect. Off by default. Toggle via
+// this API, the inspector's command (protocol "overlay\tmode=1/0") or
+// BAMBOO_DEVTOOLS_LAYOUT_OVERLAY=1 at open().
+[[nodiscard]] bool layout_overlay();
+void set_layout_overlay(bool on);
+
 // True when the app was started with BAMBOO_DEVTOOLS=1. App::run uses it to
 // open the inspector on startup, so a run configuration can ask for it without
 // touching app code.

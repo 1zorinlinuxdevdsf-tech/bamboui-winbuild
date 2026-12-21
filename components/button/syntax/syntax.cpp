@@ -148,7 +148,14 @@ void apply(Element& el, const ButtonProps& props) {
         .text_offset(props.text_x, props.text_y)
         .opacity(1.0f);
 
-    if (props.width > 0.0f) el.w(px(props.width));
+    // Explicit sizing path: fit_content asks for Length::Fit; width > 0 is a
+    // fixed px box. width <= 0 without fit_content keeps the old "leave the
+    // width auto" behaviour for compatibility (deprecated, see button.md).
+    if (props.fit_content) {
+        el.fit_width();
+    } else if (props.width > 0.0f) {
+        el.w(px(props.width));
+    }
     if (height > 0.0f) el.h(px(height));
 
     // Before the hover copy, so the elevation survives the swap.

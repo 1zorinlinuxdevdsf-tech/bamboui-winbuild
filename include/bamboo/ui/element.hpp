@@ -102,6 +102,15 @@ public:
     Element& min_h(Length v) { st().min_h = v; return *this; }
     Element& max_w(Length v) { st().max_w = v; return *this; }
     Element& max_h(Length v) { st().max_h = v; return *this; }
+    // Explicit shrink-to-content intent (Length::Fit): measures from the
+    // node's own content and is not stretched by the parent's cross axis.
+    Element& fit_content() {
+        st().width = fit_length();
+        st().height = fit_length();
+        return *this;
+    }
+    Element& fit_width() { st().width = fit_length(); return *this; }
+    Element& fit_height() { st().height = fit_length(); return *this; }
 
     // ── spacing ────────────────────────────────────────────────────────────
     Element& p(float v) { st().padding = all(v); return *this; }
@@ -986,6 +995,15 @@ public:
 
     Element& key(std::string_view k) {
         detail::frame().node(m_id).key.assign(k);
+        return *this;
+    }
+
+    // Marks this node's subtree dirty for layout::relayout_dirty(). The dirty
+    // node must sit inside a box with definite width and height (itself or an
+    // ancestor); otherwise relayout_dirty() returns false and full layout is
+    // required. Cleared after relayout or a complete layout::compute().
+    Element& layout_dirty(bool dirty = true) {
+        detail::frame().node(m_id).layout_dirty = dirty;
         return *this;
     }
 

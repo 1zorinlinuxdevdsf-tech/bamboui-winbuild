@@ -47,6 +47,19 @@ void dump_node(const Frame& frame, NodeId id, int depth, const InspectOptions& o
                       node.scroll_offset, node.scroll_max);
         out += scroll;
     }
+    if (node.parent != kInvalidNode && node.parent != id &&
+        node.parent < frame.node_count() &&
+        rect_overflows_parent(node.rect, frame.node(node.parent).rect)) {
+        const Rect& parent_rect = frame.node(node.parent).rect;
+        const float excess = std::max(
+            {parent_rect.x - node.rect.x, parent_rect.y - node.rect.y,
+             node.rect.x + node.rect.w - (parent_rect.x + parent_rect.w),
+             node.rect.y + node.rect.h - (parent_rect.y + parent_rect.h)});
+        char overflow[48];
+        std::snprintf(overflow, sizeof(overflow), " overflow=+%.1f",
+                      std::max(0.0f, excess));
+        out += overflow;
+    }
     std::string text = node.text;
     if (node.runs.size() > 1) {
         text.clear();

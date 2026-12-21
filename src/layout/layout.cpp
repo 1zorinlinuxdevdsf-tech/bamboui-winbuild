@@ -5,9 +5,14 @@
 #include "../text/text_internal.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <limits>
+#include <memory>
+#include <new>
 #include <vector>
 
 namespace bamboo::layout {
@@ -18,7 +23,231 @@ float resolve_length(Length length, float base, float fallback) {
     switch (length.unit) {
         case Length::Unit::Px: return length.value;
         case Length::Unit::Percent: return base * (length.value / 100.0f);
+        case Length::Unit::Fit:
+        case Length::Unit::Auto:
         default: return fallback;
+    }
+}
+
+// ── Per-pass scratch (P2.1) ────────────────────────────────────────────────
+// Chunked bump arena reused across layout passes (thread_local; reset at the
+// start of each top-level measure/arrange pass). Chunks never move, so raw
+// pointers stay valid across recursive calls. ScratchGuard rewinds to its mark
+// on return, reusing memory between siblings; steady-state passes allocate
+// nothing here.
+class ScratchArena {
+public:
+    static constexpr size_t kChunkBytes = 64 * 1024;
+    struct Mark {
+        size_t block = 0;
+        size_t offset = 0;
+    };
+    struct Block {
+        std::unique_ptr<std::byte[]> data{};
+        size_t size = 0;
+    };
+
+    void reset() {
+        m_block = 0;
+        m_offset = 0;
+    }
+    [[nodiscard]] Mark mark() const { return {m_block, m_offset}; }
+    void rewind(Mark mark) {
+        m_block = mark.block;
+        m_offset = mark.offset;
+    }
+
+    template <typename T>
+    T* alloc(size_t count) {
+        if (count == 0) return nullptr;
+        const size_t bytes = count * sizeof(T);
+        const size_t align = alignof(T);
+        for (;;) {
+            if (m_block >= m_blocks.size()) {
+                const size_t size = std::max(kChunkBytes, bytes + align);
+                auto data = std::make_unique<std::byte[]>(size);
+                m_blocks.push_back(Block{std::move(data), size});
+            }
+            Block& block = m_blocks[m_block];
+            const size_t offset = (m_offset + align - 1) / align * align;
+            if (offset + bytes <= block.size) {
+                m_offset = offset + bytes;
+                T* ptr = reinterpret_cast<T*>(block.data.get() + offset);
+                // Scratch entries are trivially copyable pods; zero the block
+                // exactly like the zero-initialized vectors they replaced.
+                std::memset(static_cast<void*>(ptr), 0, bytes);
+                return ptr;
+            }
+            ++m_block;
+            m_offset = 0;
+        }
+    }
+
+private:
+    std::vector<Block> m_blocks{};
+    size_t m_block = 0;
+    size_t m_offset = 0;
+};
+
+struct LayoutScratch {
+    ScratchArena arena{};
+    // Reused occupancy map for grid placement; capacity survives passes.
+    std::vector<uint8_t> grid_occupied{};
+};
+
+LayoutScratch& layout_scratch() {
+    thread_local LayoutScratch scratch;
+    return scratch;
+}
+
+struct ScratchGuard {
+    ScratchArena& arena;
+    ScratchArena::Mark mark;
+    explicit ScratchGuard(ScratchArena& a) : arena(a), mark(a.mark()) {}
+    ~ScratchGuard() { arena.rewind(mark); }
+    ScratchGuard(const ScratchGuard&) = delete;
+    ScratchGuard& operator=(const ScratchGuard&) = delete;
+};
+
+// Shared flex main-axis sizing (P1.2): one item struct and one resolver used
+// by measure, arrange and wrapped layout for basis/grow/shrink. Shrink applies
+// to every flex item (CSS-style shrink*base weights, floored by min main size)
+// unless the caller disables it (scroll containers keep natural content size;
+// block flow is not flex).
+struct FlexItem {
+    NodeId id = kInvalidNode;
+    float base = 0.0f;
+    float grow = 0.0f;
+    float shrink = 0.0f;
+    float margin = 0.0f;
+    float floor = 0.0f;
+    float shrink_weight = 0.0f; // internal: shrink * initial base
+};
+
+struct FlexLineResult {
+    float total = 0.0f;    // pre-distribution main size incl. margins/gaps
+    float free = 0.0f;     // avail_main - total before distribution
+    float total_grow = 0.0f;
+    float total_shrink = 0.0f;
+    float used = 0.0f;     // post-distribution main size incl. margins/gaps
+    float residual = 0.0f; // avail_main - used; negative = still overflowing
+};
+
+inline float apply_flex_basis(float base, const Style& style, float avail_main) {
+    if (!style.flex_basis.is_definite()) return base;
+    return resolve_length(style.flex_basis, avail_main, base);
+}
+
+FlexLineResult resolve_flex_line(FlexItem* items, size_t count, float avail_main, float gap,
+                                 bool allow_shrink) {
+    FlexLineResult out;
+    out.total = gap * float(count > 1 ? count - 1 : 0);
+    for (size_t i = 0; i < count; ++i) {
+        FlexItem& item = items[i];
+        out.total += item.base + item.margin;
+        out.total_grow += item.grow;
+        item.shrink_weight = item.shrink > 0.0f && item.base > 0.0f
+                                 ? item.shrink * item.base
+                                 : 0.0f;
+        out.total_shrink += item.shrink_weight;
+    }
+    out.free = avail_main - out.total;
+
+    if (out.free > 0.0f && out.total_grow > 0.0f) {
+        for (size_t i = 0; i < count; ++i) {
+            FlexItem& item = items[i];
+            if (item.grow > 0.0f) item.base += out.free * (item.grow / out.total_grow);
+        }
+    } else if (out.free < 0.0f && allow_shrink && out.total_shrink > 0.0f) {
+        constexpr float kShrinkEps = 0.001f;
+        float deficit = -out.free;
+        // Iterative freeze at min floors: CSS flex-shrink redistributes the
+        // deficit among the items that still have room instead of stopping at
+        // the first item clamped by its min size.
+        for (size_t pass = 0; pass <= count && deficit > kShrinkEps; ++pass) {
+            float active_weight = 0.0f;
+            for (size_t i = 0; i < count; ++i) {
+                const FlexItem& item = items[i];
+                if (item.shrink_weight > 0.0f && item.base > item.floor + kShrinkEps) {
+                    active_weight += item.shrink_weight;
+                }
+            }
+            if (!(active_weight > 0.0f)) break;
+            const float round_deficit = deficit;
+            float applied_total = 0.0f;
+            for (size_t i = 0; i < count; ++i) {
+                FlexItem& item = items[i];
+                if (!(item.shrink_weight > 0.0f && item.base > item.floor + kShrinkEps)) {
+                    continue;
+                }
+                const float share =
+                    round_deficit * (item.shrink_weight / active_weight);
+                const float room = std::max(0.0f, item.base - item.floor);
+                const float applied = std::min(share, room);
+                item.base -= applied;
+                applied_total += applied;
+            }
+            if (!(applied_total > kShrinkEps)) break;
+            deficit = std::max(0.0f, deficit - applied_total);
+        }
+    }
+
+    out.used = gap * float(count > 1 ? count - 1 : 0);
+    for (size_t i = 0; i < count; ++i) {
+        out.used += items[i].base + items[i].margin;
+    }
+    out.residual = avail_main - out.used;
+    return out;
+}
+
+// Overflow diagnostics (P0.3): controlled by BAMBOO_LAYOUT_DEBUG, cached once.
+// 0/off/false disables; 1/true warns on residual overflow after shrink; 2 also
+// prints per-item detail and overflows that shrink resolved. Unset defaults to
+// level 1 in debug builds (!NDEBUG) and 0 in release builds.
+int layout_debug_level() {
+    static const int level = [] {
+        const char* value = std::getenv("BAMBOO_LAYOUT_DEBUG");
+        if (value && *value) {
+            if (std::strcmp(value, "0") == 0 || std::strcmp(value, "false") == 0 ||
+                std::strcmp(value, "off") == 0) {
+                return 0;
+            }
+            const int parsed = std::atoi(value);
+            return parsed < 0 ? 0 : parsed;
+        }
+#ifdef NDEBUG
+        return 0;
+#else
+        return 1;
+#endif
+    }();
+    return level;
+}
+
+void log_layout_overflow(NodeId parent, const FlexLineResult& result,
+                         const FlexItem* items, size_t count) {
+    const int level = layout_debug_level();
+    if (level <= 0) return;
+    if (result.residual < -1.0f) {
+        std::fprintf(stderr,
+                     "[overflow] parent=%u avail=%.1f total=%.1f free=%.1f used=%.1f "
+                     "residual=%.1f total_shrink=%.1f kids=%zu\n",
+                     parent, result.used + result.residual, result.total, result.free,
+                     result.used, result.residual, result.total_shrink, count);
+        if (level >= 2) {
+            for (size_t i = 0; i < count; ++i) {
+                const FlexItem& item = items[i];
+                std::fprintf(stderr,
+                             "   child=%u base=%.1f grow=%.1f shrink=%.1f floor=%.1f\n",
+                             item.id, item.base, item.grow, item.shrink, item.floor);
+            }
+        }
+    } else if (level >= 2 && result.free < -1.0f) {
+        std::fprintf(stderr,
+                     "[overflow:shrunk] parent=%u avail=%.1f free=%.1f residual=%.1f "
+                     "total_shrink=%.1f kids=%zu\n",
+                     parent, result.used + result.residual, result.free, result.residual,
+                     result.total_shrink, count);
     }
 }
 
@@ -157,20 +386,29 @@ float cross_margin(const Style& s, bool row) {
                : margin_or0(s.margin.left) + margin_or0(s.margin.right);
 }
 
-// Stable CSS `order` for flex/grid items; tree order wins ties.
-void order_flow(Frame& frame, std::vector<NodeId>& flow) {
-    if (flow.size() < 2) return;
+// Stable CSS `order` for flex/grid items; tree order wins ties. Insertion
+// sort is allocation-free (std::stable_sort may allocate a temporary buffer
+// per node per pass).
+void order_flow(Frame& frame, NodeId* flow, size_t count) {
+    if (count < 2) return;
     bool any = false;
-    for (const NodeId id : flow) {
-        if (frame.node(id).style.order != 0) {
+    for (size_t i = 0; i < count; ++i) {
+        if (frame.node(flow[i]).style.order != 0) {
             any = true;
             break;
         }
     }
     if (!any) return;
-    std::stable_sort(flow.begin(), flow.end(), [&frame](NodeId a, NodeId b) {
-        return frame.node(a).style.order < frame.node(b).style.order;
-    });
+    for (size_t i = 1; i < count; ++i) {
+        const NodeId key = flow[i];
+        const int key_order = frame.node(key).style.order;
+        size_t j = i;
+        while (j > 0 && frame.node(flow[j - 1]).style.order > key_order) {
+            flow[j] = flow[j - 1];
+            --j;
+        }
+        flow[j] = key;
+    }
 }
 
 // Tail shared by every measure branch: definite sizes win (a percentage still
@@ -233,7 +471,7 @@ float scroll_gutter_x(const Style& style) {
     return std::max(style.scroll.width, style.scroll.hover_width) + style.scroll.inset + 2.0f;
 }
 
-void measure_grid(Frame& frame, NodeId id, float avail_w);
+void measure_grid(Frame& frame, NodeId id, float avail_w, LayoutScratch& scratch);
 
 void invalidate_measure_subtree(Frame& frame, NodeId id) {
     Node& n = frame.node(id);
@@ -252,18 +490,22 @@ struct MeasureMemo {
     ~MeasureMemo() {
         node.measure_valid = true;
         node.measure_avail_w = avail_w;
+        node.measure_avail_h = avail_h;
     }
-    // (avail_h is not part of the key: a node's height limit only matters to
-    // wrapped containers, which are measured again at their final width.)
+    // The key is the exact (avail_w, avail_h) pair: the height limit matters
+    // for wrapped columns (line capacity) and percent-height behavior, so a
+    // measurement at another height must not be reused. Exact float equality
+    // is deliberate (same tradeoff as the old width-only key): it needs no
+    // epsilon bookkeeping and only loses reuse on sub-ULP width changes, which
+    // are far cheaper than a wrong measurement.
 };
 
-void measure(Frame& frame, NodeId id, float avail_w,
+void measure(Frame& frame, NodeId id, float avail_w, LayoutScratch& scratch,
              float avail_h = std::numeric_limits<float>::infinity()) {
+    ScratchGuard guard(scratch.arena);
     Node& node = frame.node(id);
-    // Widths that differ by less than a pixel wrap text the same way; treating
-    // them as one measurement collapses the re-measure fan-out without a
-    // visible difference.
-    if (node.measure_valid && node.measure_avail_w == avail_w) {
+    if (node.measure_valid && node.measure_avail_w == avail_w &&
+        node.measure_avail_h == avail_h) {
         return;
     }
     const MeasureMemo memo{node, avail_w, avail_h};
@@ -310,7 +552,7 @@ void measure(Frame& frame, NodeId id, float avail_w,
     const bool row = !block && style.direction == FlexDirection::Row;
 
     if (style.display == Display::Grid) {
-        measure_grid(frame, id, inner_avail);
+        measure_grid(frame, id, inner_avail, scratch);
         return;
     }
 
@@ -328,7 +570,7 @@ void measure(Frame& frame, NodeId id, float avail_w,
         int lines = 0;
 
         for (const NodeId child : node.children) {
-            measure(frame, child, inner_avail,
+            measure(frame, child, inner_avail, scratch,
                     row ? std::numeric_limits<float>::infinity() : inner_avail_h);
             const Node& cn = frame.node(child);
             if (cn.style.position == PositionMode::Absolute) continue;
@@ -337,7 +579,7 @@ void measure(Frame& frame, NodeId id, float avail_w,
             // A fixed-width card must be measured at that width, not at the
             // container width, or wrapped text under-reports its line height.
             if (cw != inner_avail) {
-                measure(frame, child, cw,
+                measure(frame, child, cw, scratch,
                         row ? std::numeric_limits<float>::infinity() : inner_avail_h);
             }
             const float ch = intrinsic_height(cn);
@@ -407,18 +649,14 @@ void measure(Frame& frame, NodeId id, float avail_w,
     // height) can be known: two `flex: 1 1 0%` columns each get half the row,
     // and measuring either at the full row width under-reports the height of
     // its wrapped text, so the next section paints on top of it. Resolve the
-    // bases and distribute the free space exactly like arrange() does.
-    struct RowItem {
-        NodeId id = kInvalidNode;
-        float base = 0.0f;
-        float grow = 0.0f;
-        float shrink = 0.0f;
-        float margin = 0.0f;
-    };
-    std::vector<RowItem> row_items;
+    // bases and distribute the free space with the shared sizing pass used by
+    // arrange() (P1.2).
+    FlexItem* row_items =
+        row ? scratch.arena.alloc<FlexItem>(node.children.size()) : nullptr;
+    size_t row_count = 0;
 
     for (const NodeId child : node.children) {
-        measure(frame, child, inner_avail,
+        measure(frame, child, inner_avail, scratch,
                 row ? std::numeric_limits<float>::infinity() : inner_avail_h);
         const Node& cn = frame.node(child);
         if (cn.style.position == PositionMode::Absolute) continue;
@@ -429,7 +667,7 @@ void measure(Frame& frame, NodeId id, float avail_w,
             // wraps like it will once arranged, but contribute only the
             // shrink-to-fit width to the parent's intrinsic size.
             cw = std::max(0.0f, inner_avail - cross_margin(cn.style, row));
-            measure(frame, child, cw, inner_avail_h);
+            measure(frame, child, cw, scratch, inner_avail_h);
         }
         const float ch = intrinsic_height(frame.node(child));
         const float main = row ? cw : ch;
@@ -440,53 +678,25 @@ void measure(Frame& frame, NodeId id, float avail_w,
         ++in_flow;
 
         if (!row) continue;
-        RowItem item;
+        FlexItem& item = row_items[row_count++];
         item.id = child;
-        item.base = main;
-        if (cn.style.flex_basis.is_definite()) {
-            item.base = resolve_length(cn.style.flex_basis, inner_avail, item.base);
-        }
+        item.base = clamp_size(apply_flex_basis(main, cn.style, inner_avail),
+                               cn.style, inner_avail, inner_avail, true);
         item.grow = cn.style.grow;
-        item.shrink = cn.style.shrink;
+        item.shrink = cn.resizable ? 0.0f : cn.style.shrink;
         item.margin = main_margin(cn.style, row);
-        row_items.push_back(item);
+        item.floor = resolve_length(cn.style.min_w, inner_avail, 0.0f);
     }
 
-    if (row && !row_items.empty() && std::isfinite(inner_avail)) {
-        float flex_total = 0.0f;
-        float total_grow = 0.0f;
-        float total_shrink = 0.0f;
-        for (const RowItem& item : row_items) {
-            flex_total += item.base + item.margin;
-            total_grow += item.grow;
-            if (item.grow > 0.0f) total_shrink += item.shrink * item.base;
-        }
-        if (row_items.size() > 1) {
-            flex_total += style.gap * float(row_items.size() - 1);
-        }
-        const float free = inner_avail - flex_total;
-        if (free > 0.0f && total_grow > 0.0f) {
-            for (RowItem& item : row_items) {
-                if (item.grow > 0.0f) item.base += free * (item.grow / total_grow);
-            }
-        } else if (free < 0.0f && !style.scroll.enabled && total_shrink > 0.0f) {
-            float deficit = -free;
-            for (RowItem& item : row_items) {
-                if (item.grow <= 0.0f || item.shrink <= 0.0f || item.base <= 0.0f) continue;
-                const float floor = resolve_length(frame.node(item.id).style.min_w,
-                                                   inner_avail, 0.0f);
-                const float wanted = deficit * (item.shrink * item.base) / total_shrink;
-                const float applied = std::min(wanted, std::max(0.0f, item.base - floor));
-                item.base -= applied;
-                deficit -= applied;
-                if (deficit <= 0.0f) break;
-            }
-        }
+    if (row && row_count > 0 && std::isfinite(inner_avail)) {
+        resolve_flex_line(row_items, row_count, inner_avail, style.gap,
+                          !style.scroll.enabled);
         // The arranged width decides how text wraps, so the cross size must be
         // measured at that width instead of the max-content one.
         max_cross = 0.0f;
-        for (const RowItem& item : row_items) {
-            measure(frame, item.id, item.base);
+        for (size_t i = 0; i < row_count; ++i) {
+            const FlexItem& item = row_items[i];
+            measure(frame, item.id, item.base, scratch);
             const Node& cn = frame.node(item.id);
             max_cross = std::max(max_cross,
                                  intrinsic_height(cn) + cross_margin(cn.style, row));
@@ -529,35 +739,40 @@ bool overlaps(const Rect& a, const Rect& b) {
     return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 }
 
-void arrange(Frame& frame, NodeId id, Rect rect, Rect containing);
+void arrange(Frame& frame, NodeId id, Rect rect, Rect containing, LayoutScratch& scratch);
 
 // Wrapped flow. Lines are formed on the main axis, then each line distributes
-// its own free space (grow/justify) before the next line is placed on the
-// cross axis. This is the part that turns a vertical list into a grid.
+// its own free space (grow/shrink/justify) before the next line is placed on
+// the cross axis. This is the part that turns a vertical list into a grid.
 void arrange_wrapped(Frame& frame, NodeId id, Rect content, const Rect& viewport,
-                     Rect containing) {
+                     Rect containing, LayoutScratch& scratch) {
+    ScratchGuard guard(scratch.arena);
     Node& node = frame.node(id);
     const Style& style = node.style;
     const bool row = style.direction == FlexDirection::Row;
     const float avail_main = row ? content.w : content.h;
     const float avail_cross = row ? content.h : content.w;
+    const size_t child_capacity = node.children.size();
 
-    std::vector<NodeId> flow;
-    flow.reserve(node.children.size());
+    NodeId* flow = scratch.arena.alloc<NodeId>(child_capacity);
+    size_t flow_count = 0;
     for (const NodeId child : node.children) {
-        if (frame.node(child).style.position != PositionMode::Absolute) flow.push_back(child);
+        if (frame.node(child).style.position != PositionMode::Absolute) {
+            flow[flow_count++] = child;
+        }
     }
-    order_flow(frame, flow);
+    order_flow(frame, flow, flow_count);
 
     // A wrapped column needs a width before it can know the height of each
     // child, so measure at the resolved cross width first. A wrapped row waits
     // until flex growth has fixed the final widths.
     if (!row) {
-        for (const NodeId child_id : flow) {
+        for (size_t fi = 0; fi < flow_count; ++fi) {
+            const NodeId child_id = flow[fi];
             const Node& child = frame.node(child_id);
             const float width =
                 resolve_length(child.style.width, avail_cross, child.intrinsic_w);
-            measure(frame, child_id, width, avail_main);
+            measure(frame, child_id, width, scratch, avail_main);
         }
     }
 
@@ -568,20 +783,21 @@ void arrange_wrapped(Frame& frame, NodeId id, Rect content, const Rect& viewport
         float main_margin = 0.0f;
         float cross_margin = 0.0f;
         float grow = 0.0f;
+        float shrink = 0.0f;
+        float floor = 0.0f;
     };
     struct WrapLine {
         size_t begin = 0;
         size_t end = 0;
         float main = 0.0f;
         float cross = 0.0f;
-        float grow = 0.0f;
         float cursor = 0.0f;
         float extra_gap = 0.0f;
     };
 
-    std::vector<WrapItem> items;
-    items.reserve(flow.size());
-    for (const NodeId child_id : flow) {
+    WrapItem* items = scratch.arena.alloc<WrapItem>(flow_count);
+    for (size_t fi = 0; fi < flow_count; ++fi) {
+        const NodeId child_id = flow[fi];
         const Node& child = frame.node(child_id);
         const Style& cs = child.style;
 
@@ -589,11 +805,10 @@ void arrange_wrapped(Frame& frame, NodeId id, Rect content, const Rect& viewport
                          : (height_behaves_auto(node, cs)
                                 ? child.intrinsic_h
                                 : resolve_length(cs.height, avail_main, child.intrinsic_h));
-        if (cs.flex_basis.is_definite()) {
-            base = resolve_length(cs.flex_basis, avail_main, base);
-        }
+        base = clamp_size(apply_flex_basis(base, cs, avail_main), cs, avail_main,
+                          avail_main, row);
 
-        WrapItem item;
+        WrapItem& item = items[fi];
         item.id = child_id;
         item.base = base;
         item.cross = row ? (height_behaves_auto(node, cs)
@@ -603,47 +818,64 @@ void arrange_wrapped(Frame& frame, NodeId id, Rect content, const Rect& viewport
         item.main_margin = main_margin(cs, row);
         item.cross_margin = cross_margin(cs, row);
         item.grow = cs.grow;
-        items.push_back(item);
+        item.shrink = child.resizable ? 0.0f : cs.shrink;
+        item.floor = resolve_length(row ? cs.min_w : cs.min_h, avail_main, 0.0f);
     }
 
-    std::vector<WrapLine> lines;
-    WrapLine line;
+    WrapLine* lines = scratch.arena.alloc<WrapLine>(flow_count);
+    size_t line_count = 0;
+    WrapLine line{};
     bool line_open = false;
-    for (size_t i = 0; i < items.size(); ++i) {
+    for (size_t i = 0; i < flow_count; ++i) {
         const float used = items[i].base + items[i].main_margin;
         if (line_open && line.main + style.gap + used > avail_main + 0.01f) {
-            lines.push_back(line);
+            lines[line_count++] = line;
             line = WrapLine{};
             line.begin = i;
             line_open = false;
         }
         if (line_open) line.main += style.gap;
         line.main += used;
-        line.grow += items[i].grow;
         line.end = i + 1;
         line_open = true;
     }
-    if (line_open) lines.push_back(line);
+    if (line_open) lines[line_count++] = line;
 
-    for (WrapLine& current : lines) {
-        const float free = avail_main - current.main;
-        if (free > 0.0f && current.grow > 0.0f) {
-            for (size_t i = current.begin; i < current.end; ++i) {
-                items[i].base += free * (items[i].grow / current.grow);
-            }
-            current.main = avail_main;
-        } else if (free > 0.0f) {
+    FlexItem* line_items = scratch.arena.alloc<FlexItem>(flow_count);
+    for (size_t li = 0; li < line_count; ++li) {
+        WrapLine& current = lines[li];
+        const size_t line_len = current.end - current.begin;
+        for (size_t k = 0; k < line_len; ++k) {
+            const WrapItem& wrap = items[current.begin + k];
+            FlexItem& item = line_items[k];
+            item.id = wrap.id;
+            item.base = wrap.base;
+            item.grow = wrap.grow;
+            item.shrink = wrap.shrink;
+            item.margin = wrap.main_margin;
+            item.floor = wrap.floor;
+        }
+        const FlexLineResult sizing = resolve_flex_line(
+            line_items, line_len, avail_main, style.gap, !style.scroll.enabled);
+        for (size_t k = 0; k < line_len; ++k) {
+            items[current.begin + k].base = line_items[k].base;
+        }
+        current.main = sizing.used;
+        if (!style.scroll.enabled) {
+            log_layout_overflow(id, sizing, line_items, line_len);
+        }
+        if (sizing.free > 0.0f && sizing.total_grow <= 0.0f) {
             switch (style.justify) {
-                case Justify::Center: current.cursor = free * 0.5f; break;
-                case Justify::End: current.cursor = free; break;
+                case Justify::Center: current.cursor = sizing.free * 0.5f; break;
+                case Justify::End: current.cursor = sizing.free; break;
                 case Justify::SpaceBetween:
-                    if (current.end - current.begin > 1) {
-                        current.extra_gap = free / float(current.end - current.begin - 1);
+                    if (line_len > 1) {
+                        current.extra_gap = sizing.free / float(line_len - 1);
                     }
                     break;
                 case Justify::SpaceAround:
-                    if (current.end > current.begin) {
-                        current.extra_gap = free / float(current.end - current.begin);
+                    if (line_len > 0) {
+                        current.extra_gap = sizing.free / float(line_len);
                         current.cursor = current.extra_gap * 0.5f;
                     }
                     break;
@@ -656,7 +888,7 @@ void arrange_wrapped(Frame& frame, NodeId id, Rect content, const Rect& viewport
         if (row) {
             for (size_t i = current.begin; i < current.end; ++i) {
                 const Node& child = frame.node(items[i].id);
-                measure(frame, items[i].id, items[i].base, avail_cross);
+                measure(frame, items[i].id, items[i].base, scratch, avail_cross);
                 items[i].cross = resolve_length(child.style.height, avail_cross,
                                                 frame.node(items[i].id).intrinsic_h);
                 current.cross = std::max(current.cross,
@@ -675,18 +907,19 @@ void arrange_wrapped(Frame& frame, NodeId id, Rect content, const Rect& viewport
             const Style& cs = frame.node(item.id).style;
             Align align = style.align_items;
             if (cs.align_self != Align::Auto) align = cs.align_self;
+            const bool cross_fit = row ? cs.height.is_fit() : cs.width.is_fit();
             const bool cross_definite =
                 row ? (cs.height.is_definite() && !height_behaves_auto(node, cs))
                     : cs.width.is_definite();
-            if (align == Align::Stretch && !cross_definite) {
+            if (align == Align::Stretch && !cross_definite && !cross_fit) {
                 item.cross = std::max(0.0f, current.cross - item.cross_margin);
             }
         }
     }
 
     float content_main = 0.0f;
-    for (const WrapLine& current : lines) {
-        content_main = std::max(content_main, current.main);
+    for (size_t li = 0; li < line_count; ++li) {
+        content_main = std::max(content_main, lines[li].main);
     }
 
     if (!row && style.scroll.enabled) {
@@ -741,8 +974,8 @@ void arrange_wrapped(Frame& frame, NodeId id, Rect content, const Rect& viewport
     const float content_y = content.y - (row ? 0.0f : node.scroll_offset);
 
     // align-content distributes the wrapped lines in the leftover cross space.
-    float total_cross = style.gap * float(lines.empty() ? 0 : lines.size() - 1);
-    for (const WrapLine& current : lines) total_cross += current.cross;
+    float total_cross = style.gap * float(line_count > 1 ? line_count - 1 : 0);
+    for (size_t li = 0; li < line_count; ++li) total_cross += lines[li].cross;
     float cross_cursor = 0.0f;
     float line_extra_gap = 0.0f;
     float line_grow = 0.0f;
@@ -752,23 +985,24 @@ void arrange_wrapped(Frame& frame, NodeId id, Rect content, const Rect& viewport
             case AlignContent::Center: cross_cursor = cross_free * 0.5f; break;
             case AlignContent::End: cross_cursor = cross_free; break;
             case AlignContent::SpaceBetween:
-                if (lines.size() > 1) line_extra_gap = cross_free / float(lines.size() - 1);
+                if (line_count > 1) line_extra_gap = cross_free / float(line_count - 1);
                 break;
             case AlignContent::SpaceAround:
-                if (!lines.empty()) {
-                    line_extra_gap = cross_free / float(lines.size());
+                if (line_count > 0) {
+                    line_extra_gap = cross_free / float(line_count);
                     cross_cursor = line_extra_gap * 0.5f;
                 }
                 break;
             case AlignContent::Stretch:
-                if (!lines.empty()) line_grow = cross_free / float(lines.size());
+                if (line_count > 0) line_grow = cross_free / float(line_count);
                 break;
             default: break;
         }
     }
-    std::vector<Rect> placed;
+    Rect* placed = scratch.arena.alloc<Rect>(flow_count);
+    size_t placed_count = 0;
 
-    for (size_t li = 0; li < lines.size(); ++li) {
+    for (size_t li = 0; li < line_count; ++li) {
         WrapLine& current = lines[li];
         const float line_cross = current.cross + line_grow;
         const float line_cross_start = (row ? content.y : content.x) + cross_cursor;
@@ -816,9 +1050,10 @@ void arrange_wrapped(Frame& frame, NodeId id, Rect content, const Rect& viewport
             if (cs.overlap == Overlap::Avoid) {
                 bool collision = true;
                 int guard = 0;
-                while (collision && guard++ < int(placed.size()) + 2) {
+                while (collision && guard++ < int(placed_count) + 2) {
                     collision = false;
-                    for (const Rect& previous : placed) {
+                    for (size_t pi = 0; pi < placed_count; ++pi) {
+                        const Rect& previous = placed[pi];
                         if (!overlaps(child_rect, previous)) continue;
                         const float delta = row
                                                 ? previous.x + previous.w + style.gap - child_rect.x
@@ -832,15 +1067,15 @@ void arrange_wrapped(Frame& frame, NodeId id, Rect content, const Rect& viewport
                         break;
                     }
                 }
-                placed.push_back(child_rect);
+                placed[placed_count++] = child_rect;
             }
 
-            arrange(frame, item.id, child_rect, containing);
+            arrange(frame, item.id, child_rect, containing, scratch);
             cursor += shifted + item.base + item.main_margin + style.gap + current.extra_gap;
         }
 
         cross_cursor += line_cross;
-        if (li + 1 < lines.size()) cross_cursor += style.gap + line_extra_gap;
+        if (li + 1 < line_count) cross_cursor += style.gap + line_extra_gap;
     }
 
     // Baseline of the box = baseline of its first in-flow child.
@@ -878,7 +1113,7 @@ void arrange_wrapped(Frame& frame, NodeId id, Rect content, const Rect& viewport
         if (cs.top != kAuto) y = box.y + cs.top;
         else if (cs.bottom != kAuto) y = box.y + box.h - ch - cs.bottom;
 
-        arrange(frame, child_id, Rect{x, y, cw, ch}, containing);
+        arrange(frame, child_id, Rect{x, y, cw, ch}, containing, scratch);
     }
 }
 
@@ -908,61 +1143,79 @@ int grid_column_count(const Style& style, float available) {
 }
 
 // Places every in-flow child. Explicit placements own their cells first, then
-// the rest flows row-major into the free ones (CSS sparse flow).
-std::vector<GridItem> place_grid_items(Frame& frame, NodeId id, int columns, int& out_rows) {
-    std::vector<GridItem> items;
-    std::vector<std::vector<bool>> occupied;
-
-    auto ensure = [&](int rows, int cols) {
-        if (int(occupied.size()) < rows) occupied.resize(size_t(rows));
-        for (auto& line : occupied) {
-            if (int(line.size()) < cols) line.resize(size_t(cols), false);
+// the rest flows row-major into the free ones (CSS sparse flow). Arrays live
+// in the per-pass scratch arena (P2.1); the occupancy bitmap is reused.
+size_t place_grid_items(Frame& frame, NodeId id, int columns, int& out_rows,
+                        LayoutScratch& scratch, GridItem* items) {
+    Node& parent = frame.node(id);
+    const size_t child_capacity = parent.children.size();
+    NodeId* flow = scratch.arena.alloc<NodeId>(child_capacity);
+    size_t flow_count = 0;
+    for (const NodeId child : parent.children) {
+        if (frame.node(child).style.position != PositionMode::Absolute) {
+            flow[flow_count++] = child;
         }
+    }
+    order_flow(frame, flow, flow_count);
+
+    int stride = std::max(1, columns);
+    for (size_t fi = 0; fi < flow_count; ++fi) {
+        const Style& cs = frame.node(flow[fi]).style;
+        if (cs.grid_row >= 0 || cs.grid_column >= 0) {
+            stride = std::max(stride, std::max(0, cs.grid_column) +
+                                          std::max(1, cs.grid_column_span));
+        }
+    }
+    std::vector<uint8_t>& occupied = scratch.grid_occupied;
+    occupied.clear();
+    int occ_rows = 0;
+    auto ensure = [&](int rows) {
+        if (rows <= occ_rows) return;
+        occupied.resize(size_t(rows) * size_t(stride), 0);
+        occ_rows = rows;
+    };
+    auto at = [&](int row, int col) -> uint8_t& {
+        return occupied[size_t(row) * size_t(stride) + size_t(col)];
     };
     auto fits = [&](int row, int col, int row_span, int col_span) {
-        ensure(row + row_span, col + col_span);
+        ensure(row + row_span);
         for (int r = row; r < row + row_span; ++r) {
             for (int c = col; c < col + col_span; ++c) {
-                if (occupied[size_t(r)][size_t(c)]) return false;
+                if (at(r, c)) return false;
             }
         }
         return true;
     };
     auto mark = [&](const GridItem& item) {
-        ensure(item.row + item.row_span, item.col + item.col_span);
+        ensure(item.row + item.row_span);
         for (int r = item.row; r < item.row + item.row_span; ++r) {
             for (int c = item.col; c < item.col + item.col_span; ++c) {
-                occupied[size_t(r)][size_t(c)] = true;
+                at(r, c) = 1;
             }
         }
     };
 
-    std::vector<NodeId> flow;
-    flow.reserve(frame.node(id).children.size());
-    for (const NodeId child : frame.node(id).children) {
-        if (frame.node(child).style.position != PositionMode::Absolute) flow.push_back(child);
-    }
-    order_flow(frame, flow);
-
-    for (const NodeId child : flow) {
+    size_t count = 0;
+    for (size_t fi = 0; fi < flow_count; ++fi) {
+        const NodeId child = flow[fi];
         const Style& cs = frame.node(child).style;
         if (cs.grid_row < 0 && cs.grid_column < 0) continue;
-        GridItem item;
+        GridItem& item = items[count++];
         item.id = child;
         item.col = std::max(0, cs.grid_column);
         item.row = std::max(0, cs.grid_row);
         item.col_span = std::clamp(cs.grid_column_span, 1, columns);
         item.row_span = std::max(1, cs.grid_row_span);
         mark(item);
-        items.push_back(item);
     }
 
     int cursor_row = 0;
     int cursor_col = 0;
-    for (const NodeId child : flow) {
+    for (size_t fi = 0; fi < flow_count; ++fi) {
+        const NodeId child = flow[fi];
         const Style& cs = frame.node(child).style;
         if (cs.grid_row >= 0 || cs.grid_column >= 0) continue;
-        GridItem item;
+        GridItem& item = items[count++];
         item.id = child;
         item.col_span = std::clamp(cs.grid_column_span, 1, columns);
         item.row_span = std::max(1, cs.grid_row_span);
@@ -978,7 +1231,6 @@ std::vector<GridItem> place_grid_items(Frame& frame, NodeId id, int columns, int
         item.row = row;
         item.col = col;
         mark(item);
-        items.push_back(item);
         cursor_row = row;
         cursor_col = col + item.col_span;
         while (cursor_col >= columns) {
@@ -987,20 +1239,20 @@ std::vector<GridItem> place_grid_items(Frame& frame, NodeId id, int columns, int
         }
     }
 
-    out_rows = int(occupied.size());
-    return items;
+    out_rows = occ_rows;
+    return count;
 }
 
 // Resolves one template into track sizes. Fixed tracks keep their size, auto
 // tracks take their content size, and fractions split whatever is left.
 void resolve_grid_tracks(const GridTemplate& tpl, float available, float gap, int count,
-                         const std::vector<float>& auto_sizes, std::vector<float>& out) {
-    out.assign(size_t(count), 0.0f);
+                         const float* auto_sizes, int auto_count, float* out) {
+    for (int i = 0; i < count; ++i) out[i] = 0.0f;
     if (tpl.auto_fill > 0.0f) {
         const float total_gap = gap * float(std::max(0, count - 1));
         const float each =
             std::max(tpl.auto_fill, (available - total_gap) / float(std::max(1, count)));
-        for (float& value : out) value = each;
+        for (int i = 0; i < count; ++i) out[i] = each;
         return;
     }
 
@@ -1014,12 +1266,12 @@ void resolve_grid_tracks(const GridTemplate& tpl, float available, float gap, in
             i < int(tpl.count) ? tpl.tracks[i] : GridTrack{GridTrack::Unit::Auto, 0.0f};
         switch (track.unit) {
             case GridTrack::Unit::Px:
-                out[size_t(i)] = std::max(0.0f, track.value);
-                fixed += out[size_t(i)];
+                out[i] = std::max(0.0f, track.value);
+                fixed += out[i];
                 break;
             case GridTrack::Unit::Auto:
-                out[size_t(i)] = i < int(auto_sizes.size()) ? auto_sizes[size_t(i)] : 0.0f;
-                fixed += out[size_t(i)];
+                out[i] = i < auto_count ? auto_sizes[i] : 0.0f;
+                fixed += out[i];
                 break;
             case GridTrack::Unit::Fr:
                 total_fr += std::max(0.0f, track.value);
@@ -1034,60 +1286,69 @@ void resolve_grid_tracks(const GridTemplate& tpl, float available, float gap, in
         const GridTrack track =
             i < int(tpl.count) ? tpl.tracks[i] : GridTrack{GridTrack::Unit::Auto, 0.0f};
         if (track.unit != GridTrack::Unit::Fr) continue;
-        out[size_t(i)] = leftover * (std::max(0.0f, track.value) / total_fr);
+        out[i] = leftover * (std::max(0.0f, track.value) / total_fr);
     }
 }
 
-float grid_span_size(const std::vector<float>& tracks, int start, int span, float gap) {
+float grid_span_size(const float* tracks, int track_count, int start, int span, float gap) {
     float total = 0.0f;
-    for (int i = start; i < start + span && i < int(tracks.size()); ++i) total += tracks[size_t(i)];
-    if (span > 1) total += gap * float(std::min(span, int(tracks.size()) - start) - 1);
+    for (int i = start; i < start + span && i < track_count; ++i) total += tracks[i];
+    if (span > 1) {
+        total += gap * float(std::min(span, track_count - start) - 1);
+    }
     return total;
 }
 
-void measure_grid(Frame& frame, NodeId id, float avail_w) {
+void measure_grid(Frame& frame, NodeId id, float avail_w, LayoutScratch& scratch) {
+    ScratchGuard guard(scratch.arena);
     Node& node = frame.node(id);
     const Style& style = node.style;
     const float inner = std::max(0.0f, avail_w - padding_w(style));
 
     const int columns = grid_column_count(style, inner);
     int rows = 0;
-    const std::vector<GridItem> items = place_grid_items(frame, id, columns, rows);
+    GridItem* items = scratch.arena.alloc<GridItem>(node.children.size());
+    const size_t item_count = place_grid_items(frame, id, columns, rows, scratch, items);
 
     // Content sizes per auto track, from max-content widths.
-    std::vector<float> auto_cols(size_t(columns), 0.0f);
-    for (const GridItem& item : items) {
+    float* auto_cols = scratch.arena.alloc<float>(size_t(columns));
+    for (size_t ii = 0; ii < item_count; ++ii) {
+        const GridItem& item = items[ii];
         if (item.col_span != 1) continue;
         const Node& child = frame.node(item.id);
-        measure(frame, item.id, inner);
+        measure(frame, item.id, inner, scratch);
         auto_cols[size_t(std::min(item.col, columns - 1))] =
             std::max(auto_cols[size_t(std::min(item.col, columns - 1))],
                      child.intrinsic_w + cross_margin(child.style, true));
     }
 
-    std::vector<float> cols;
-    resolve_grid_tracks(style.grid_cols, inner, style.gap, columns, auto_cols, cols);
+    float* cols = scratch.arena.alloc<float>(size_t(columns));
+    resolve_grid_tracks(style.grid_cols, inner, style.gap, columns, auto_cols, columns,
+                        cols);
 
     // Row sizes from the items measured at their final column widths.
-    std::vector<float> row_sizes(size_t(std::max(rows, 1)), 0.0f);
-    for (const GridItem& item : items) {
-        const float cell_w = grid_span_size(cols, item.col, item.col_span, style.gap);
-        measure(frame, item.id, std::max(0.0f, cell_w));
+    const int row_count = std::max(rows, 1);
+    float* row_sizes = scratch.arena.alloc<float>(size_t(row_count));
+    for (size_t ii = 0; ii < item_count; ++ii) {
+        const GridItem& item = items[ii];
+        const float cell_w =
+            grid_span_size(cols, columns, item.col, item.col_span, style.gap);
+        measure(frame, item.id, std::max(0.0f, cell_w), scratch);
         const Node& child = frame.node(item.id);
         const float height = child.intrinsic_h + cross_margin(child.style, false);
-        const int last = std::min(item.row + item.row_span - 1, int(row_sizes.size()) - 1);
-        row_sizes[size_t(last)] = std::max(row_sizes[size_t(last)], height);
+        const int last = std::min(item.row + item.row_span - 1, row_count - 1);
+        row_sizes[last] = std::max(row_sizes[last], height);
     }
-    std::vector<float> grid_rows;
+    float* grid_rows = scratch.arena.alloc<float>(size_t(row_count));
     // Intrinsic sizing: fr rows have no space to claim yet, so only fixed and
     // content rows contribute to the intrinsic height.
-    resolve_grid_tracks(style.grid_rows, 0.0f, style.gap, int(row_sizes.size()),
-                        row_sizes, grid_rows);
+    resolve_grid_tracks(style.grid_rows, 0.0f, style.gap, row_count, row_sizes,
+                        row_count, grid_rows);
 
     float width = style.gap * float(std::max(0, columns - 1));
-    for (const float value : cols) width += value;
-    float height = style.gap * float(std::max(0, int(grid_rows.size()) - 1));
-    for (const float value : grid_rows) height += value;
+    for (int i = 0; i < columns; ++i) width += cols[i];
+    float height = style.gap * float(std::max(0, row_count - 1));
+    for (int i = 0; i < row_count; ++i) height += grid_rows[i];
 
     node.intrinsic_w = width + padding_w(style);
     node.intrinsic_h = height + padding_h(style);
@@ -1095,56 +1356,68 @@ void measure_grid(Frame& frame, NodeId id, float avail_w) {
 }
 
 void arrange_grid(Frame& frame, NodeId id, Rect content, const Rect& viewport,
-                  Rect containing) {
+                  Rect containing, LayoutScratch& scratch) {
+    ScratchGuard guard(scratch.arena);
     Node& node = frame.node(id);
     const Style& style = node.style;
 
     const int columns = grid_column_count(style, content.w);
     int rows = 0;
-    const std::vector<GridItem> items = place_grid_items(frame, id, columns, rows);
+    GridItem* items = scratch.arena.alloc<GridItem>(node.children.size());
+    const size_t item_count = place_grid_items(frame, id, columns, rows, scratch, items);
 
-    std::vector<float> auto_cols(size_t(columns), 0.0f);
-    for (const GridItem& item : items) {
+    float* auto_cols = scratch.arena.alloc<float>(size_t(columns));
+    for (size_t ii = 0; ii < item_count; ++ii) {
+        const GridItem& item = items[ii];
         if (item.col_span != 1) continue;
         const Node& child = frame.node(item.id);
-        measure(frame, item.id, content.w);
+        measure(frame, item.id, content.w, scratch);
         auto_cols[size_t(std::min(item.col, columns - 1))] =
             std::max(auto_cols[size_t(std::min(item.col, columns - 1))],
                      child.intrinsic_w + cross_margin(child.style, true));
     }
-    std::vector<float> cols;
-    resolve_grid_tracks(style.grid_cols, content.w, style.gap, columns, auto_cols, cols);
+    float* cols = scratch.arena.alloc<float>(size_t(columns));
+    resolve_grid_tracks(style.grid_cols, content.w, style.gap, columns, auto_cols,
+                        columns, cols);
 
-    std::vector<float> row_sizes(size_t(std::max(rows, 1)), 0.0f);
-    for (const GridItem& item : items) {
-        const float cell_w = grid_span_size(cols, item.col, item.col_span, style.gap);
-        measure(frame, item.id, std::max(0.0f, cell_w));
+    const int row_count = std::max(rows, 1);
+    float* row_sizes = scratch.arena.alloc<float>(size_t(row_count));
+    for (size_t ii = 0; ii < item_count; ++ii) {
+        const GridItem& item = items[ii];
+        const float cell_w =
+            grid_span_size(cols, columns, item.col, item.col_span, style.gap);
+        measure(frame, item.id, std::max(0.0f, cell_w), scratch);
         const Node& child = frame.node(item.id);
         const float height = child.intrinsic_h + cross_margin(child.style, false);
-        const int last = std::min(item.row + item.row_span - 1, int(row_sizes.size()) - 1);
-        row_sizes[size_t(last)] = std::max(row_sizes[size_t(last)], height);
+        const int last = std::min(item.row + item.row_span - 1, row_count - 1);
+        row_sizes[last] = std::max(row_sizes[last], height);
     }
-    std::vector<float> grid_rows;
-    resolve_grid_tracks(style.grid_rows, content.h, style.gap, int(row_sizes.size()),
-                        row_sizes, grid_rows);
+    float* grid_rows = scratch.arena.alloc<float>(size_t(row_count));
+    resolve_grid_tracks(style.grid_rows, content.h, style.gap, row_count, row_sizes,
+                        row_count, grid_rows);
 
-    std::vector<float> col_pos(cols.size() + 1, content.x);
-    for (size_t i = 0; i < cols.size(); ++i) {
+    float* col_pos = scratch.arena.alloc<float>(size_t(columns) + 1);
+    col_pos[0] = content.x;
+    for (int i = 0; i < columns; ++i) {
         col_pos[i + 1] = col_pos[i] + cols[i] + style.gap;
     }
-    std::vector<float> row_pos(grid_rows.size() + 1, content.y);
-    for (size_t i = 0; i < grid_rows.size(); ++i) {
+    float* row_pos = scratch.arena.alloc<float>(size_t(row_count) + 1);
+    row_pos[0] = content.y;
+    for (int i = 0; i < row_count; ++i) {
         row_pos[i + 1] = row_pos[i] + grid_rows[i] + style.gap;
     }
 
-    for (const GridItem& item : items) {
+    for (size_t ii = 0; ii < item_count; ++ii) {
+        const GridItem& item = items[ii];
         const Style& cs = frame.node(item.id).style;
-        const int col = std::min(item.col, int(cols.size()) - 1);
-        const int row = std::min(item.row, int(grid_rows.size()) - 1);
-        const float cell_x = col_pos[size_t(col)];
-        const float cell_y = row_pos[size_t(row)];
-        const float cell_w = grid_span_size(cols, col, item.col_span, style.gap);
-        const float cell_h = grid_span_size(grid_rows, row, item.row_span, style.gap);
+        const int col = std::min(item.col, columns - 1);
+        const int row = std::min(item.row, row_count - 1);
+        const float cell_x = col_pos[col];
+        const float cell_y = row_pos[row];
+        const float cell_w =
+            grid_span_size(cols, columns, col, item.col_span, style.gap);
+        const float cell_h =
+            grid_span_size(grid_rows, row_count, row, item.row_span, style.gap);
 
         const Node& child = frame.node(item.id);
         float w = resolve_length(cs.width, cell_w, child.intrinsic_w);
@@ -1162,7 +1435,7 @@ void arrange_grid(Frame& frame, NodeId id, Rect content, const Rect& viewport,
 
         const Rect child_rect{cell_x + margin_or0(cs.margin.left),
                               cell_y + offset_y + margin_or0(cs.margin.top), w, h};
-        arrange(frame, item.id, child_rect, containing);
+        arrange(frame, item.id, child_rect, containing, scratch);
     }
 
     // Absolutely positioned children resolve against the padding box.
@@ -1187,7 +1460,7 @@ void arrange_grid(Frame& frame, NodeId id, Rect content, const Rect& viewport,
         else if (cs.right != kAuto) x = box.x + box.w - cw - cs.right;
         if (cs.top != kAuto) y = box.y + cs.top;
         else if (cs.bottom != kAuto) y = box.y + box.h - ch - cs.bottom;
-        arrange(frame, child_id, Rect{x, y, cw, ch}, containing);
+        arrange(frame, child_id, Rect{x, y, cw, ch}, containing, scratch);
     }
     (void)viewport;
 
@@ -1201,7 +1474,8 @@ void arrange_grid(Frame& frame, NodeId id, Rect content, const Rect& viewport,
     }
 }
 
-void arrange(Frame& frame, NodeId id, Rect rect, Rect containing) {
+void arrange(Frame& frame, NodeId id, Rect rect, Rect containing, LayoutScratch& scratch) {
+    ScratchGuard guard(scratch.arena);
     Node& node = frame.node(id);
     const Style& style = node.style;
     // An aspect ratio fills the axis CSS leaves auto. This is what keeps an
@@ -1209,6 +1483,15 @@ void arrange(Frame& frame, NodeId id, Rect rect, Rect containing) {
     if (style.aspect_ratio > 0.0f) {
         if (style.height.is_auto()) rect.h = rect.w / style.aspect_ratio;
         else if (style.width.is_auto()) rect.w = rect.h * style.aspect_ratio;
+    }
+    // Relative positioning offsets the painted/arranged box without changing
+    // the sibling flow (the parent already assigned this slot). right/bottom
+    // invert the offset, matching CSS inset semantics.
+    if (style.position == PositionMode::Relative) {
+        if (style.left != kAuto) rect.x += style.left;
+        else if (style.right != kAuto) rect.x -= style.right;
+        if (style.top != kAuto) rect.y += style.top;
+        else if (style.bottom != kAuto) rect.y -= style.bottom;
     }
     // CSS transforms never reflow siblings; shifting this node's box before its
     // children are arranged moves the whole subtree, which is the same paint
@@ -1327,38 +1610,39 @@ void arrange(Frame& frame, NodeId id, Rect rect, Rect containing) {
 
     const bool block = style.display == Display::Block;
     if (style.display == Display::Grid) {
-        arrange_grid(frame, id, content, viewport, child_containing);
+        arrange_grid(frame, id, content, viewport, child_containing, scratch);
         return;
     }
     if (!block && style.wrap == FlexWrap::Wrap) {
-        arrange_wrapped(frame, id, content, viewport, child_containing);
+        arrange_wrapped(frame, id, content, viewport, child_containing, scratch);
         return;
     }
 
     const bool row = !block && style.direction == FlexDirection::Row;
 
-    std::vector<NodeId> flow;
-    flow.reserve(node.children.size());
+    const size_t flow_capacity = node.children.size();
+    NodeId* flow = scratch.arena.alloc<NodeId>(flow_capacity);
+    size_t flow_count = 0;
     for (const NodeId child : node.children) {
-        if (frame.node(child).style.position != PositionMode::Absolute) flow.push_back(child);
+        if (frame.node(child).style.position != PositionMode::Absolute) {
+            flow[flow_count++] = child;
+        }
     }
-    order_flow(frame, flow);
+    order_flow(frame, flow, flow_count);
 
     const float avail_main = row ? content.w : content.h;
     const float avail_cross = row ? content.h : content.w;
 
-    std::vector<float> bases(flow.size(), 0.0f);
-    std::vector<float> crosses(flow.size(), 0.0f);
-    float total = 0.0f;
-    float total_grow = 0.0f;
-    float total_shrink = 0.0f;
+    float* bases = scratch.arena.alloc<float>(flow_count);
+    float* crosses = scratch.arena.alloc<float>(flow_count);
+    FlexItem* items = scratch.arena.alloc<FlexItem>(flow_count);
 
     // A column knows its final width before its final height. Re-measure every
     // child at that width so wrapped text contributes its real line count to
     // the main axis; otherwise a label measured at the wide provisional width
     // keeps a one-line height and the next sibling is drawn over its new lines.
     if (!row) {
-        for (size_t i = 0; i < flow.size(); ++i) {
+        for (size_t i = 0; i < flow_count; ++i) {
             const NodeId child_id = flow[i];
             const Node& child = frame.node(child_id);
             const Style& cs = child.style;
@@ -1367,8 +1651,10 @@ void arrange(Frame& frame, NodeId id, Rect rect, Rect containing) {
             if (cs.align_self != Align::Auto) align = cs.align_self;
 
             float cross = resolve_length(cs.width, avail_cross, child.intrinsic_w);
-            // Block boxes fill their line whatever align-items says.
-            if ((block || align == Align::Stretch) && !cs.width.is_definite()) {
+            // Block boxes fill their line whatever align-items says; Fit
+            // (shrink-to-content) opts out of cross-axis stretching.
+            if ((block || align == Align::Stretch) && !cs.width.is_definite() &&
+                !cs.width.is_fit()) {
                 cross = std::max(0.0f, avail_cross - cross_margin(cs, row));
             }
             // min_w/max_w are constraints, not hints: a child that is wider
@@ -1379,44 +1665,42 @@ void arrange(Frame& frame, NodeId id, Rect rect, Rect containing) {
             // Stretching an auto-width block changes how its text wraps, and a
             // stale one-line height is exactly what makes the next sibling
             // paint on top of it.
-            measure(frame, child_id, cross, avail_main);
+            measure(frame, child_id, cross, scratch, avail_main);
             crosses[i] = cross;
         }
     }
 
-    for (size_t i = 0; i < flow.size(); ++i) {
+    for (size_t i = 0; i < flow_count; ++i) {
         const Node& child = frame.node(flow[i]);
         const Style& cs = child.style;
 
-        float base = row ? resolve_length(cs.width, avail_main, child.intrinsic_w)
-                         : (height_behaves_auto(node, cs)
-                                ? child.intrinsic_h
-                                : resolve_length(cs.height, avail_main, child.intrinsic_h));
-        if (cs.flex_basis.is_definite()) {
-            base = resolve_length(cs.flex_basis, avail_main, base);
-        }
-        bases[i] = base;
-
-        total += base + main_margin(cs, row);
-        total_grow += cs.grow;
-        // Only flexible items (grow > 0) give space back when the row/column
-        // overflows. Fixed and content-sized items keep their natural size:
-        // callers rely on that to let scroll views and auto-sized cards carry
-        // content past the viewport.
-        if (cs.grow > 0.0f && !block) total_shrink += cs.shrink * base;
+        const float raw_base =
+            row ? resolve_length(cs.width, avail_main, child.intrinsic_w)
+                : (height_behaves_auto(node, cs)
+                       ? child.intrinsic_h
+                       : resolve_length(cs.height, avail_main, child.intrinsic_h));
+        FlexItem& item = items[i];
+        item.id = flow[i];
+        item.base = clamp_size(apply_flex_basis(raw_base, cs, avail_main), cs,
+                               avail_main, avail_main, row);
+        item.grow = cs.grow;
+        item.shrink = child.resizable ? 0.0f : cs.shrink;
+        item.margin = main_margin(cs, row);
+        item.floor = resolve_length(row ? cs.min_w : cs.min_h, avail_main, 0.0f);
     }
-    if (flow.size() > 1) total += style.gap * float(flow.size() - 1);
 
-    const float free_space = avail_main - total;
-    if (std::getenv("BAMBOO_LAYOUT_DEBUG") && free_space < -1.0f) {
-        std::fprintf(stderr,
-                     "[overflow] parent=%u avail=%.1f total=%.1f free=%.1f total_shrink=%.1f kids=%zu\n",
-                     id, avail_main, total, free_space, total_shrink, flow.size());
-        for (size_t i = 0; i < flow.size(); ++i) {
-            const Style& cs = frame.node(flow[i]).style;
-            std::fprintf(stderr, "   child=%u base=%.1f grow=%.1f shrink=%.1f h=%.1f\n",
-                         flow[i], bases[i], cs.grow, cs.shrink, cs.height.value);
-        }
+    // Shared sizing pass (P1.2): grow when there is slack; CSS-compatible
+    // shrink for every flex item when content overflows, except scroll
+    // containers (which keep their natural content size) and block flow.
+    const FlexLineResult sizing =
+        resolve_flex_line(items, flow_count, avail_main, style.gap,
+                          !block && !style.scroll.enabled);
+    for (size_t i = 0; i < flow_count; ++i) bases[i] = items[i].base;
+    const float total = sizing.total;
+    const float total_grow = sizing.total_grow;
+    const float free_space = sizing.free;
+    if (!block && !style.scroll.enabled) {
+        log_layout_overflow(id, sizing, items, flow_count);
     }
     // Short content in an auto_bottom viewport sits at the bottom (Discord's
     // chat does) instead of at the top.
@@ -1470,7 +1754,7 @@ void arrange(Frame& frame, NodeId id, Rect rect, Rect containing) {
         // and the bar at the bottom reaches whatever overflows the viewport.
         float content_cross = 0.0f;
         if (style.scroll.axis != ScrollAxis::Vertical) {
-            for (size_t i = 0; i < flow.size(); ++i) {
+            for (size_t i = 0; i < flow_count; ++i) {
                 content_cross = std::max(
                     content_cross,
                     crosses[i] + cross_margin(frame.node(flow[i]).style, row));
@@ -1529,56 +1813,31 @@ void arrange(Frame& frame, NodeId id, Rect rect, Rect containing) {
         node.scrollbar_x_thumb = Rect{};
     }
 
-    if (free_space > 0.0f) {
-        if (total_grow > 0.0f) {
-            for (size_t i = 0; i < flow.size(); ++i) {
-                const float grow = frame.node(flow[i]).style.grow;
-                if (grow > 0.0f) bases[i] += free_space * (grow / total_grow);
-            }
-        } else {
-            switch (style.justify) {
-                case Justify::Center: cursor = free_space * 0.5f; break;
-                case Justify::End: cursor = free_space; break;
-                case Justify::SpaceBetween:
-                    if (flow.size() > 1) extra_gap = free_space / float(flow.size() - 1);
-                    break;
-                case Justify::SpaceAround:
-                    if (!flow.empty()) {
-                        extra_gap = free_space / float(flow.size());
-                        cursor = extra_gap * 0.5f;
-                    }
-                    break;
-                default: break;
-            }
-        }
-    } else if (free_space < 0.0f && !style.scroll.enabled) {
-        // Give space back to flexible items when their intrinsic size (often
-        // measured from a child with a percentage size) leaves no room for
-        // fixed-width siblings. Without this the grow item keeps its whole
-        // intrinsic width and pushes the following siblings outside the parent.
-        // Scrollable boxes are exempt: their content must keep its natural size.
-        if (total_shrink > 0.0f) {
-            float deficit = -free_space;
-            for (size_t i = 0; i < flow.size(); ++i) {
-                const Style& cs = frame.node(flow[i]).style;
-                if (cs.grow <= 0.0f || cs.shrink <= 0.0f || bases[i] <= 0.0f) continue;
-                const float floor = resolve_length(row ? cs.min_w : cs.min_h,
-                                                   avail_main, 0.0f);
-                const float wanted = deficit * (cs.shrink * bases[i]) / total_shrink;
-                const float applied = std::min(wanted, std::max(0.0f, bases[i] - floor));
-                bases[i] -= applied;
-                deficit -= applied;
-                if (deficit <= 0.0f) break;
-            }
+    // Grow and shrink were already applied by the shared sizing pass. Here we
+    // only distribute leftover slack with justify-content when no item grew.
+    if (free_space > 0.0f && total_grow <= 0.0f) {
+        switch (style.justify) {
+            case Justify::Center: cursor = free_space * 0.5f; break;
+            case Justify::End: cursor = free_space; break;
+            case Justify::SpaceBetween:
+                if (flow_count > 1) extra_gap = free_space / float(flow_count - 1);
+                break;
+            case Justify::SpaceAround:
+                if (flow_count > 0) {
+                    extra_gap = free_space / float(flow_count);
+                    cursor = extra_gap * 0.5f;
+                }
+                break;
+            default: break;
         }
     }
 
-    // A row learns its children's final widths only after flex growth. Measure
-    // again at those widths before resolving their cross-axis heights.
+    // A row learns its children's final widths only after flex growth/shrink.
+    // Measure again at those widths before resolving cross-axis heights.
     if (row) {
-        for (size_t i = 0; i < flow.size(); ++i) {
+        for (size_t i = 0; i < flow_count; ++i) {
             const NodeId child_id = flow[i];
-            measure(frame, child_id, bases[i], avail_cross);
+            measure(frame, child_id, bases[i], scratch, avail_cross);
             const Node& child = frame.node(child_id);
             const Style& cs = child.style;
 
@@ -1588,7 +1847,7 @@ void arrange(Frame& frame, NodeId id, Rect rect, Rect containing) {
             float cross = height_behaves_auto(node, cs)
                               ? child.intrinsic_h
                               : resolve_length(cs.height, avail_cross, child.intrinsic_h);
-            if (align == Align::Stretch &&
+            if (align == Align::Stretch && !cs.height.is_fit() &&
                 (!cs.height.is_definite() || height_behaves_auto(node, cs))) {
                 cross = std::max(0.0f, avail_cross - cross_margin(cs, row));
             }
@@ -1602,15 +1861,16 @@ void arrange(Frame& frame, NodeId id, Rect rect, Rect containing) {
     // Horizontal scroll shifts the whole content box, so flow and absolute
     // children move together instead of each carrying its own offset.
     if (!row && style.scroll.enabled) content.x -= node.scroll_offset_x;
-    std::vector<Rect> placed;
+    Rect* placed = scratch.arena.alloc<Rect>(flow_count);
+    size_t placed_count = 0;
 
     // Auto margins absorb free space before justify-content (CSS). A margin of
     // kAuto is a request for slack, not a real inset, so it never adds to the
     // box sums above.
-    std::vector<float> lead(flow.size(), 0.0f);
-    std::vector<float> trail(flow.size(), 0.0f);
+    float* lead = scratch.arena.alloc<float>(flow_count);
+    float* trail = scratch.arena.alloc<float>(flow_count);
     int auto_count = 0;
-    for (size_t i = 0; i < flow.size(); ++i) {
+    for (size_t i = 0; i < flow_count; ++i) {
         const Style& cs = frame.node(flow[i]).style;
         lead[i] = row ? margin_or0(cs.margin.left) : margin_or0(cs.margin.top);
         trail[i] = row ? margin_or0(cs.margin.right) : margin_or0(cs.margin.bottom);
@@ -1619,7 +1879,7 @@ void arrange(Frame& frame, NodeId id, Rect rect, Rect containing) {
     }
     if (auto_count > 0 && free_space > 0.0f && total_grow <= 0.0f) {
         const float share = free_space / float(auto_count);
-        for (size_t i = 0; i < flow.size(); ++i) {
+        for (size_t i = 0; i < flow_count; ++i) {
             const Style& cs = frame.node(flow[i]).style;
             if (row ? auto_margin(cs.margin.left) : auto_margin(cs.margin.top)) lead[i] += share;
             if (row ? auto_margin(cs.margin.right) : auto_margin(cs.margin.bottom)) trail[i] += share;
@@ -1628,9 +1888,9 @@ void arrange(Frame& frame, NodeId id, Rect rect, Rect containing) {
         extra_gap = 0.0f;
     }
 
-    std::vector<Rect> child_rects(flow.size());
+    Rect* child_rects = scratch.arena.alloc<Rect>(flow_count);
     bool any_baseline = false;
-    for (size_t i = 0; i < flow.size(); ++i) {
+    for (size_t i = 0; i < flow_count; ++i) {
         const NodeId child_id = flow[i];
         const Style& cs = frame.node(child_id).style;
 
@@ -1639,10 +1899,11 @@ void arrange(Frame& frame, NodeId id, Rect rect, Rect containing) {
         if (row && align == Align::Baseline) any_baseline = true;
 
         float cross = crosses[i];
+        const bool cross_fit = row ? cs.height.is_fit() : cs.width.is_fit();
         const bool cross_definite =
             row ? (cs.height.is_definite() && !height_behaves_auto(node, cs))
                 : cs.width.is_definite();
-        if (align == Align::Stretch && !cross_definite) {
+        if (align == Align::Stretch && !cross_definite && !cross_fit) {
             cross = std::max(0.0f, avail_cross - cross_margin(cs, row));
         }
         if (!row) cross = clamp_size(cross, cs, avail_cross, avail_main, true);
@@ -1706,9 +1967,10 @@ void arrange(Frame& frame, NodeId id, Rect rect, Rect containing) {
         if (cs.overlap == Overlap::Avoid) {
             bool collision = true;
             int guard = 0;
-            while (collision && guard++ < int(placed.size()) + 2) {
+            while (collision && guard++ < int(placed_count) + 2) {
                 collision = false;
-                for (const Rect& previous : placed) {
+                for (size_t pi = 0; pi < placed_count; ++pi) {
+                    const Rect& previous = placed[pi];
                     if (!overlaps(child_rect, previous)) continue;
                     const float delta = row
                                             ? previous.x + previous.w + style.gap - child_rect.x
@@ -1722,29 +1984,29 @@ void arrange(Frame& frame, NodeId id, Rect rect, Rect containing) {
                     break;
                 }
             }
-            placed.push_back(child_rect);
+            placed[placed_count++] = child_rect;
         }
 
         child_rects[i] = child_rect;
         cursor += shifted + lead[i] + bases[i] + trail[i] + style.gap + extra_gap;
     }
 
-    for (size_t i = 0; i < flow.size(); ++i) {
-        arrange(frame, flow[i], child_rects[i], child_containing);
+    for (size_t i = 0; i < flow_count; ++i) {
+        arrange(frame, flow[i], child_rects[i], child_containing, scratch);
     }
 
     // Baseline alignment: arrange once, line the first baselines up, and
     // re-arrange only the items that actually move.
     if (row && any_baseline) {
         float max_baseline = -std::numeric_limits<float>::max();
-        for (size_t i = 0; i < flow.size(); ++i) {
+        for (size_t i = 0; i < flow_count; ++i) {
             const Style& cs = frame.node(flow[i]).style;
             Align align = style.align_items;
             if (cs.align_self != Align::Auto) align = cs.align_self;
             if (align != Align::Baseline) continue;
             max_baseline = std::max(max_baseline, child_rects[i].y + frame.node(flow[i]).baseline);
         }
-        for (size_t i = 0; i < flow.size(); ++i) {
+        for (size_t i = 0; i < flow_count; ++i) {
             const Style& cs = frame.node(flow[i]).style;
             Align align = style.align_items;
             if (cs.align_self != Align::Auto) align = cs.align_self;
@@ -1752,7 +2014,7 @@ void arrange(Frame& frame, NodeId id, Rect rect, Rect containing) {
             const float delta = max_baseline - (child_rects[i].y + frame.node(flow[i]).baseline);
             if (std::abs(delta) < 0.01f) continue;
             child_rects[i].y += delta;
-            arrange(frame, flow[i], child_rects[i], child_containing);
+            arrange(frame, flow[i], child_rects[i], child_containing, scratch);
         }
     }
 
@@ -1805,7 +2067,7 @@ void arrange(Frame& frame, NodeId id, Rect rect, Rect containing) {
         if (cs.top != kAuto) y = box.y + cs.top;
         else if (cs.bottom != kAuto) y = box.y + box.h - ch - cs.bottom;
 
-        arrange(frame, child_id, Rect{x, y, cw, ch}, child_containing);
+        arrange(frame, child_id, Rect{x, y, cw, ch}, child_containing, scratch);
     }
 }
 
@@ -1830,15 +2092,19 @@ void compute(Frame& frame, NodeId root, float width, float height, float scale) 
     // The root fills the viewport, so it counts as a definite-height
     // container even when its style is auto.
     frame.node(root).height_filled = true;
-    measure(frame, root, width);
+    LayoutScratch& scratch = layout_scratch();
+    scratch.arena.reset();
+    measure(frame, root, width, scratch);
+    scratch.arena.reset();
     arrange(frame, root, Rect{0.0f, 0.0f, width, height},
-            Rect{0.0f, 0.0f, width, height});
+            Rect{0.0f, 0.0f, width, height}, scratch);
     // Post-layout hooks see final boxes (terminals derive their grid from the
     // area the frame actually gave them). They run after arrange, so a hook
     // that schedules a repaint cannot invalidate this pass.
     for (NodeId id = 0; id < frame.node_count(); ++id) {
         Node& node = frame.node(id);
         if (node.on_layout) node.on_layout(node.rect);
+        node.layout_dirty = false;
     }
     frame.bump_layout_epoch();
 }
@@ -1864,8 +2130,109 @@ bool relayout_subtree(Frame& frame, NodeId root, float scale) {
     const Rect box = node.rect;
     if (box.w <= 0.0f && box.h <= 0.0f) return false;
     invalidate_measure_subtree(frame, root);
-    measure(frame, root, box.w, box.h);
-    arrange(frame, root, box, box);
+    LayoutScratch& scratch = layout_scratch();
+    scratch.arena.reset();
+    measure(frame, root, box.w, scratch, box.h);
+    scratch.arena.reset();
+    arrange(frame, root, box, box, scratch);
+    frame.bump_layout_epoch();
+    return true;
+}
+
+namespace {
+
+void collect_dirty_nodes(Frame& frame, NodeId id, std::vector<NodeId>& out) {
+    Node& node = frame.node(id);
+    if (node.layout_dirty) out.push_back(id);
+    for (const NodeId child : node.children) collect_dirty_nodes(frame, child, out);
+}
+
+void clear_dirty_subtree(Frame& frame, NodeId id) {
+    Node& node = frame.node(id);
+    node.layout_dirty = false;
+    for (const NodeId child : node.children) clear_dirty_subtree(frame, child);
+}
+
+void run_hooks_subtree(Frame& frame, NodeId id) {
+    Node& node = frame.node(id);
+    if (node.on_layout) node.on_layout(node.rect);
+    for (const NodeId child : node.children) run_hooks_subtree(frame, child);
+}
+
+} // namespace
+
+bool relayout_dirty(Frame& frame, NodeId root, float scale) {
+    (void)scale;
+    if (root == kInvalidNode) root = frame.root();
+    if (root == kInvalidNode || root >= frame.node_count()) return false;
+    // The contract requires an already measured frame in the same generation
+    // and shape: non-dirty subtrees keep their memo/geometry from that pass.
+    if (frame.measured_generation() != frame.generation() ||
+        frame.measured_node_count() != frame.node_count()) {
+        return false;
+    }
+
+    static thread_local std::vector<NodeId> dirty;
+    static thread_local std::vector<NodeId> candidates;
+    static thread_local std::vector<NodeId> roots;
+    dirty.clear();
+    candidates.clear();
+    roots.clear();
+    collect_dirty_nodes(frame, root, dirty);
+    if (dirty.empty()) return false;
+
+    for (const NodeId dirty_id : dirty) {
+        NodeId candidate = kInvalidNode;
+        NodeId cur = dirty_id;
+        while (cur != kInvalidNode && cur < frame.node_count()) {
+            const Node& node = frame.node(cur);
+            if (node.style.width.is_definite() && node.style.height.is_definite()) {
+                candidate = cur;
+                break;
+            }
+            if (cur == root) break;
+            const NodeId parent = node.parent;
+            if (parent == kInvalidNode || parent >= frame.node_count()) break;
+            cur = parent;
+        }
+        if (candidate == kInvalidNode) return false;
+        candidates.push_back(candidate);
+    }
+
+    // Keep only topmost roots (preorder: an ancestor covers its descendants).
+    for (const NodeId candidate : candidates) {
+        bool covered = false;
+        for (const NodeId existing : roots) {
+            for (NodeId cur = candidate; cur != kInvalidNode;
+                 cur = frame.node(cur).parent) {
+                if (cur == existing) {
+                    covered = true;
+                    break;
+                }
+                if (cur == root) break;
+            }
+            if (covered) break;
+        }
+        if (!covered) roots.push_back(candidate);
+    }
+
+    for (const NodeId candidate : roots) {
+        const Rect box = frame.node(candidate).rect;
+        if (box.w <= 0.0f && box.h <= 0.0f) return false;
+    }
+
+    resolve_inheritance(frame, root);
+    clear_dirty_subtree(frame, root);
+    LayoutScratch& scratch = layout_scratch();
+    for (const NodeId candidate : roots) {
+        const Rect box = frame.node(candidate).rect;
+        invalidate_measure_subtree(frame, candidate);
+        scratch.arena.reset();
+        measure(frame, candidate, box.w, scratch, box.h);
+        scratch.arena.reset();
+        arrange(frame, candidate, box, box, scratch);
+        run_hooks_subtree(frame, candidate);
+    }
     frame.bump_layout_epoch();
     return true;
 }

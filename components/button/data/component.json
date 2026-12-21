@@ -21,6 +21,10 @@
       "type": "number",
       "default": 0
     },
+    "fit_content": {
+      "type": "boolean",
+      "default": false
+    },
     "height": {
       "type": "number",
       "default": 40

@@ -143,6 +143,7 @@ NodeId Frame::create(NodeKind kind, std::string_view text) {
     n.measure_avail_w = -1.0f;
     n.measure_avail_h = -1.0f;
     n.measure_calls = 0;
+    n.layout_dirty = false;
     n.height_filled = false;
     n.text_layout_valid = false;
     n.text_layout_gen = 0;

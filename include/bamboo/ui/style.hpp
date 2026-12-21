@@ -212,6 +212,9 @@ struct Style {
     float aspect_ratio = 0.0f;
 
     float grow = 0.0f;
+    // CSS flex-shrink: every flex item participates with its weight (default 1)
+    // when the container overflows, except inside scroll containers (which keep
+    // their natural content size). shrink(0) opts out explicitly.
     float shrink = 1.0f;
 
     // spacing

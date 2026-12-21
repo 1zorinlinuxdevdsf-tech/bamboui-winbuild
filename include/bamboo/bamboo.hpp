@@ -23,6 +23,7 @@
 #include <bamboo/core/shortcuts.hpp>
 #include <bamboo/ui/color.hpp>
 #include <bamboo/ui/element.hpp>
+#include <bamboo/ui/layout.hpp>
 #include <bamboo/ui/signal.hpp>
 #include <bamboo/ui/style.hpp>
 #include <bamboo/ui/scroll.hpp>

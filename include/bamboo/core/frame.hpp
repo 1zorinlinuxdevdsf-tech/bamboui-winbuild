@@ -31,6 +31,18 @@ struct Rect {
     }
 };
 
+// Logical-px tolerance used by overflow diagnostics (layout overlay, devtools
+// payload and textual inspector) so subpixel rounding is not reported.
+inline constexpr float kLayoutOverflowEpsilon = 0.5f;
+
+// True when a child rect extends past its parent rect by more than epsilon.
+[[nodiscard]] inline bool rect_overflows_parent(
+    const Rect& child, const Rect& parent, float epsilon = kLayoutOverflowEpsilon) {
+    return child.x < parent.x - epsilon || child.y < parent.y - epsilon ||
+           child.x + child.w > parent.x + parent.w + epsilon ||
+           child.y + child.h > parent.y + parent.h + epsilon;
+}
+
 // Clickable area of one inline link run, in window coordinates.
 struct LinkRegion {
     Rect rect{};
@@ -353,6 +365,9 @@ struct Node {
     float measure_avail_h = -1.0f;
     // How many times this node was measured in the frame (profiling aid).
     uint32_t measure_calls = 0;
+    // Marks this subtree as dirty for layout::relayout_dirty(): only marked
+    // subtrees inside a definite-size ancestor are measured/arranged again.
+    bool layout_dirty = false;
 
     // Vertical scroll state resolved by layout. offset is a content-space
     // position in logical pixels, not a normalized fraction.
