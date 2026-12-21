@@ -1177,14 +1177,18 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
             write_color(instance.shadow_color, shadow, op);
             write_clip(instance.clip, clip, has_clip);
 
-            const bool can_hole = opaque_fill && shw > hole_inset * 2.0f &&
-                                  shh > hole_inset * 2.0f;
-            if (!can_hole) {
+            // Split into the four bands outside the node's box plus up to
+            // four small corner squares inside it (where the rounded fill
+            // leaves the shadow visible). On large panels this removes almost
+            // all of the hidden interior while keeping the 1:1 pixel result.
+            const bool can_split = opaque_fill && shw > hole_inset * 2.0f &&
+                                   shh > hole_inset * 2.0f;
+            if (!can_split) {
                 rects.push_back(instance);
                 continue;
             }
-            // Mirror the vertex shader's padded quad so the strips tile it
-            // exactly. A geometry clip (params xy + wh) trims each strip; the
+            // Mirror the vertex shader's padded quad so the pieces tile it
+            // exactly. A geometry clip (params xy + wh) trims each piece; the
             // shared edges use identical coordinates, so every pixel is still
             // rasterised once with the same interpolated world position.
             const float grow = std::max(std::max(gx, gy), 0.0f);
@@ -1194,14 +1198,6 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
             const float qy0 = shy - pad;
             const float qx1 = shx + shw + pad;
             const float qy1 = shy + shh + pad;
-            const float hx0 = std::max(shx + hole_inset, qx0);
-            const float hy0 = std::max(shy + hole_inset, qy0);
-            const float hx1 = std::min(shx + shw - hole_inset, qx1);
-            const float hy1 = std::min(shy + shh - hole_inset, qy1);
-            if (hx1 <= hx0 || hy1 <= hy0) {
-                rects.push_back(instance);
-                continue;
-            }
             auto emit = [&](float x, float y, float w, float h) {
                 if (w <= 0.0f || h <= 0.0f) return;
                 RectInstance piece = instance;
@@ -1211,10 +1207,17 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
                 piece.params[3] = h;
                 rects.push_back(piece);
             };
-            emit(qx0, qy0, qx1 - qx0, hy0 - qy0); // above the hole
-            emit(qx0, hy1, qx1 - qx0, qy1 - hy1); // below the hole
-            emit(qx0, hy0, hx0 - qx0, hy1 - hy0); // left of the hole
-            emit(hx1, hy0, qx1 - hx1, hy1 - hy0); // right of the hole
+            emit(qx0, qy0, qx1 - qx0, shy - qy0); // above the box
+            emit(qx0, shy + shh, qx1 - qx0, qy1 - (shy + shh)); // below
+            emit(qx0, shy, shx - qx0, shh); // left of the box
+            emit(shx + shw, shy, qx1 - (shx + shw), shh); // right of the box
+            if (max_fill_radius > 0.0f) {
+                const float ci = hole_inset;
+                emit(shx, shy, ci, ci); // top-left rounded cutout
+                emit(shx + shw - ci, shy, ci, ci); // top-right
+                emit(shx, shy + shh - ci, ci, ci); // bottom-left
+                emit(shx + shw - ci, shy + shh - ci, ci, ci); // bottom-right
+            }
         }
 
         if ((has_bg || has_border) && (!m_partial || damage_intersects(box))) {
@@ -2678,6 +2681,8 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                         visual = union_rect(visual,
                                             style_visual_bounds(prect, n.hover_style));
                     }
+                    Rect children_visual{};
+                    bool has_children_visual = false;
                     // Mirror paint()'s child clip so the snapshot knows the
                     // effective visible region of every subtree.
                     Rect child_clip = clip;
@@ -2770,10 +2775,23 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                              acc_dx + n.style.anim_offset_x,
                              acc_dy + n.style.anim_offset_y,
                              child_clip, child_has_clip, child_bounds);
-                        visual = union_rect(visual, child_bounds);
+                        if (!has_children_visual) {
+                            children_visual = child_bounds;
+                            has_children_visual = true;
+                        } else {
+                            children_visual = union_rect(children_visual, child_bounds);
+                        }
                         sub_hash ^= child_sub + 0x9e3779b97f4a7c15ull +
                                     (sub_hash << 6) + (sub_hash >> 2);
                         scratch.resize(base);
+                    }
+                    if (has_children_visual) {
+                        // Descendants are clipped to this node's clip/scroll
+                        // viewport; their unclipped overflow is not painted
+                        // and must not bloat damage rects on scroll containers.
+                        if (child_has_clip)
+                            children_visual = intersect_rect(children_visual, child_clip);
+                        visual = union_rect(visual, children_visual);
                     }
                     if (has_clip) visual = intersect_rect(visual, clip);
                     out_bounds = visual;
@@ -2927,8 +2945,6 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
             bool full = full_reason != 0;
             std::vector<Rect> changed;
             if (!full) {
-                const size_t total =
-                    std::max(cur_snapshot.size(), m_prev_snapshot.size());
                 std::vector<std::string_view> changed_paths;
                 const uint32_t gen = ++m_snapshot_gen;
                 auto pi_of = [](const PrevEntry& e) {
@@ -3331,12 +3347,7 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                         }
                     }
                 }
-                if (use_translation) {
-                    // changed already holds the exposed strips.
-                } else if (total > 0 && changed_paths.size() * 4 > total) {
-                    full = true;
-                    full_reason |= 8;
-                } else {
+                if (!use_translation) {
                     auto inflated = [&](Rect r) {
                         r.x -= 1.0f;
                         r.y -= 1.0f;
@@ -3392,14 +3403,16 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                     std::vector<std::pair<Rect, uint32_t>> changed_sources;
                     changed_sources.reserve(64);
                     for (const auto& [pth, entry] : cur_snapshot) {
-                        if (damaged(pth)) {
+                        if (damaged(pth) && entry.sub_rect.w > 0.0f &&
+                            entry.sub_rect.h > 0.0f) {
                             Rect r = inflated(entry.sub_rect);
                             changed.push_back(r);
                             changed_sources.emplace_back(r, entry.dfs_index);
                         }
                     }
                     for (const auto& [pth, entry] : m_prev_snapshot) {
-                        if (damaged(pth)) {
+                        if (damaged(pth) && entry.sub_rect.w > 0.0f &&
+                            entry.sub_rect.h > 0.0f) {
                             Rect r = inflated(entry.sub_rect);
                             changed.push_back(r);
                             changed_sources.emplace_back(r, entry.dfs_index);

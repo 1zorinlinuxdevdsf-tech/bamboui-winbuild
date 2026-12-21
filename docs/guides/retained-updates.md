@@ -219,8 +219,11 @@ campo/línea adicional.
 - La reconciliación estructural keyed reutiliza ramas dentro de cajas fijas; un
   alta/baja que cruza un contenedor auto-sized hace layout completo (seguro).
 - Los frames con efectos de backdrop/blur/vibrancy/liquid glass usan el
-  snapshot clásico por ruta estructural y redibujo completo seguro; un
-  `DamageHint` explícito no se usa en esos frames.
+  snapshot clásico por ruta estructural (un `DamageHint` explícito no se usa en
+  esos frames). Si el daño queda por debajo del 60 % del viewport se repinta
+  por scissor y se propaga el rect de cada efecto cuyo backdrop cambió; si no,
+  cae a frame completo seguro. Los descendientes de un contenedor con clip/scroll
+  acotan su daño al viewport visible, así el scroll general no fuerza full frame.
 - Los clips de estado de componentes que se muestrean durante `build()`
   (p. ej. `switch` y `checkbox`) siguen pidiendo rebuild mientras están
   activos: es un límite conocido, no se migraron a bindings en esta rama.
