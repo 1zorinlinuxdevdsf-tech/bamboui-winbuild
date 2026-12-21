@@ -204,6 +204,7 @@ campo/línea adicional.
 | `BAMBOO_PAINT_AUDIT=1` | Verificación debug del escape hatch manual: avisa `[paint-audit]` si cambia campos de layout, estructura, métricas de texto fuera de caja o geometría fuera de una caja fija. Apagado: sin coste en régimen. |
 | `BAMBOO_LAYOUT_INCREMENTAL=0` | Desactiva el relayout incremental (siempre full si hay layout). |
 | `BAMBOO_LAYOUT_REUSE=0` | Fuerza layout completo en cada rebuild (verificación A/B). |
+| `BAMBOO_LAYOUT_DEBUG=0/1/2` | Aviso `[overflow]` del motor: `1` residual tras shrink (default en debug), `2` detalle por ítem, `0` apagado (default en release). |
 | `BAMBOO_PARTIAL=0` | Fuerza redraw completo directo (verificación A/B). |
 | `BAMBOO_DAMAGE_DEBUG=1` | Vuelca rects de daño, partial/full y `update=<modo>`. |
 
@@ -222,6 +223,12 @@ campo/línea adicional.
   un contenedor auto-sized hace layout completo. En un tick de binding que
   cambia layout, el motor actual hace `layout::compute()` completo (no
   incremental) y lo expone como `global`.
+- La misma idea está expuesta como API pública para hosts que marcan sus
+  propios cambios: `Element::layout_dirty()` + `layout::relayout_dirty()`
+  (cabecera `<bamboo/ui/layout.hpp>`, test `layout` y límites en
+  [Layout](layout.md#relayout-incremental-por-subárboles-sucios)). Requiere
+  cajas con tamaño definido y que el box exterior del subárbol sucio no cambie;
+  el camino retenido automático sigue usando `relayout_subtree()`.
 - La reconciliación estructural keyed reutiliza ramas dentro de cajas fijas; un
   alta/baja que cruza un contenedor auto-sized hace layout completo (seguro).
 - Los frames con efectos de backdrop/blur/vibrancy/liquid glass usan el

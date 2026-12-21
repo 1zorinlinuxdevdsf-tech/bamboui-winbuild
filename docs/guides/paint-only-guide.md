@@ -143,7 +143,8 @@ convierte el paint-only manual en la opción recomendada.
 | `BAMBOO_DAMAGE_DEBUG=1` | Frame partial/full, rects de daño y `update=<modo>`. |
 | `BAMBOO_PARTIAL=0` | Fuerza redraw completo directo (A/B de render parcial). |
 | `BAMBOO_LAYOUT_INCREMENTAL=0` / `BAMBOO_LAYOUT_REUSE=0` | Desactiva relayout incremental / fuerza layout completo en cada rebuild (A/B de retención). |
-| `BAMBOO_DEVTOOLS=1` | Abre devtools y muestra `update=…` en cada snapshot. |
+| `BAMBOO_LAYOUT_DEBUG=0/1/2` | Aviso de overflow del motor (`1` residual tras shrink, `2` detalle; default `1` en debug y `0` en release). |
+| `BAMBOO_DEVTOOLS=1` | Abre devtools y muestra `update=…` en cada snapshot; `BAMBOO_DEVTOOLS_LAYOUT_OVERLAY=1` o el botón `Recuadros` enciende el overlay de rects/overflow. |
 
 **Qué estadísticas son comparables.** Compará siempre mismo binario, misma
 escena, misma carga y mismas variables de entorno; no mezcles filas de

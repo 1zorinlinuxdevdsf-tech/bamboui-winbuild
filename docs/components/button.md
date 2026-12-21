@@ -17,6 +17,17 @@ Clickable single-line label with theme paint, configurable border and hover.
 
 button::build(props) devuelve un Element listo para on_click(fn). El color vacío en props string significa token del tema.
 
+### Ancho: `fit_content` explícito y `width` legacy
+
+- `fit_content = true` es el camino nuevo y explícito: el botón mide su
+  etiqueta + padding con `Length::Fit` (`Element::fit_width()`) y no se estira
+  en el eje cruzado.
+- `width > 0` fija un ancho en píxeles lógicos.
+- **Deprecado:** `width <= 0` (default del manifiesto `0`) sigue dejando el
+  ancho en `Auto` por compatibilidad, pero ya no es la vía recomendada; si
+  migrás código, reemplazá `width = 0` / condicionales por
+  `fit_content = true`.
+
 Por el registro (defaults del manifiesto + tus props encima):
 
 ```cpp
@@ -33,6 +44,7 @@ Tabla generada desde `components/button/data/component.json`: tipo y default exa
 | `size` | number | `15` |
 | `weight` | string | `"semibold"` |
 | `width` | number | `0` |
+| `fit_content` | boolean | `false` |
 | `height` | number | `40` |
 | `padding_x` | number | `16` |
 | `compact` | boolean | `false` |

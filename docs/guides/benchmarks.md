@@ -89,6 +89,30 @@ taskset si quieres eliminar migraciones de núcleo.
 Salida: `build/bench/results.json` (datos crudos + percentiles) y
 `build/bench/report.md` (tabla de medianas).
 
+## Microbench de layout
+
+Para medir solo el motor de layout (sin ventana, GPU ni texto), el test binario
+`tests/layout_bench.cpp` (target `bamboo_layout_bench`) ejecuta pasadas de
+`layout::compute()` sobre un árbol determinista de 191 nodos contenedores con
+flex, wrap y grid, variando el ancho para forzar measure+arrange, y cuenta
+allocations de heap con `operator new` instrumentado:
+
+```bash
+cmake --build build --target bamboo_layout_bench
+./build/bamboo_layout_bench 300
+# layout_bench nodes=191 iterations=300 allocs_per_pass=... bytes_per_pass=... ms_per_pass=...
+```
+
+Referencia medida en esta máquina (misma sesión, build Release): antes de la
+arena por pase (P2.1) daba `allocs_per_pass=1821.0`,
+`bytes_per_pass=63915` y `~0.23 ms/pass`; después da `allocs_per_pass=0.0`,
+`bytes_per_pass=0` y `~0.31–0.32 ms/pass` en este árbol de contenedores (las
+pasadas ya no asignan heap en measure/arrange; el tiempo sube algo porque el
+memo P1.1 incluye `avail_h` y re-mide casos que antes se reusaban a distinto
+alto, un tradeoff aceptado a cambio de correctness en wrap/columnas). El coste
+de tiempo se mide de nuevo en cada corrida y no es comparable entre máquinas.
+Ver [Layout](layout.md#medir-el-motor).
+
 ## Cómo leer las fases
 
 | fase | qué mide | quién la paga |

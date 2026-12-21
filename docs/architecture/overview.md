@@ -48,8 +48,9 @@ animación por diseño.
 ## Layout: medir, colocar, desplazar (y reutilizar)
 
 `layout::compute` (`src/layout/layout.cpp`) recorre el árbol dos
-veces: medir (tamaños intrínsecos, con memo por generación y ancho disponible)
-y colocar (rects finales). El texto se mide a través de la pila de texto.
+veces: medir (tamaños intrínsecos, con memo por generación y `avail_w`+`avail_h`
+exactos) y colocar (rects finales, con la misma pasada de sizing flex y arena
+de scratch por pase). El texto se mide a través de la pila de texto.
 
 `RetainedScene` (`src/core/retained.{hpp,cpp}`) guarda por nodo su firma de
 layout y sus medidas/geometría. Si un rebuild no cambia ninguna firma de layout,
@@ -58,7 +59,9 @@ layout cae dentro de una caja con ancho y alto definidos, `relayout_subtree()`
 recoloca solo esa rama (`LayoutMode::Incremental`); si cruza un contenedor
 auto-sized, se hace layout completo. Un cambio estructural se reconcilia por
 identidad de ruta persistente (clave o índice): dentro de una caja fija se
-recoloca solo esa rama, fuera de ella se cae al camino completo seguro.
+recoloca solo esa rama, fuera de ella se cae al camino completo seguro. Para
+hosts que marcan sus propios cambios existe la misma idea como API pública:
+`Element::layout_dirty()` + `layout::relayout_dirty()` (`<bamboo/ui/layout.hpp>`).
 
 El scroll suave no entra aquí: `step_scroll` desplaza rects ya colocados
 por el delta eased, sin re-medir nada. Detalle en

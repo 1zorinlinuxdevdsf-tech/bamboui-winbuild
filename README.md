@@ -37,7 +37,7 @@ P0 — skeleton + renderer + text.
 | GPU context (Dawn) | Linux (Vulkan), surface from X11/Wayland |
 | Rounded rects | instanced SDF: fill, border, per-corner radius, shadow, AA |
 | Text | FreeType + HarfBuzz, inline markdown, instanced glyph quads, R8 atlas |
-| Layout | flexbox subset: row/column, grow, gap, padding, margin, align, justify, absolute |
+| Layout | flex row/column with CSS-compatible shrink (default on, scroll-exempt), grow/basis, wrap, min/max, aspect-ratio, auto-margins, relative/absolute (padding box), block and grid (tracks/fr/auto-fill/span), `fit_content()` |
 | Reactivity | `Signal<T>` + `Ui::state()` + retained bindings, automatic paint/layout/structural classification |
 | Components | folder discovery + `data/component.json`; `base` (window surface) and `text` |
 

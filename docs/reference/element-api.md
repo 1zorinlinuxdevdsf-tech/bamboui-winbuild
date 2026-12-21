@@ -21,7 +21,7 @@ Primitivas: `div()` (contenedor), `row()` (div en fila),
 ## Flex y flujo
 
 `flex()` / `flex_row()`, `flex_col()`, `grow(v)`,
-`shrink(v)`, `basis(len)`, `wrap()` / `nowrap()`
+`shrink(v)` (default 1; `shrink(0)` opt-out), `basis(len)`, `wrap()` / `nowrap()`
 `items(Align)` + items_start/center/end/stretch/baseline()`
 `justify(Justify)` + justify_start/center/end/between()`
 `gap(v)` + gap_1..gap_6()` (4 a 24 px por paso de 4)
@@ -37,16 +37,25 @@ Primitivas: `div()` (contenedor), `row()` (div en fila),
 ## Tamaño y espaciado
 
 `w(len)`, `h(len)`, `size(w, h)`, `size_full()`,
-`full_width()`, `aspect_ratio(v)`, `min_w/min_h(len)`,
-`max_w/max_h(len)`
+`full_width()`, `fit_content()`, `fit_width()`, `fit_height()` (intención
+explícita `Length::Fit`, no se estiran en el eje cruzado), `aspect_ratio(v)`,
+`min_w/min_h(len)`, `max_w/max_h(len)`
 `p/px/py/pt/pr/pb/pl(v)` + p_1/p_2/p_3/p_4/p_5/p_6/p_8()`
 `m(v)`, `mx(v)`, `my(v)`
 
 ## Posición y capas
 
 `absolute()`, `allow_overlap(bool)` (default: no solapar en flujo)
-`top/right/bottom/left(v)`
+`top/right/bottom/left(v)` (en flujo relativo desplazan sin mover hermanos; en
+absoluto resuelven contra el padding box del contenedor)
 `index(n)` — capa de paint del subárbol (0 = orden del árbol; kOverlayIndex = 1000 para overlays de ventana)
+
+## Layout incremental
+
+`layout_dirty(bool = true)` — marca este subárbol para
+`layout::relayout_dirty()` (`<bamboo/ui/layout.hpp>`): se re-mide/coloca solo
+el ancestro con ancho y alto definidos, sin tocar hermanos no sucios. Límites y
+fallback en [Layout](../guides/layout.md#relayout-incremental-por-subárboles-sucios).
 
 ## Pintura
 

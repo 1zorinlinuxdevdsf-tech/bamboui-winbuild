@@ -52,7 +52,7 @@ int main() {
 
 | Documento | Qué cubre |
 | --- | --- |
-| [Layout](guides/layout.md) | Flex, block, grid, tamaños, espaciado, posición absoluta y capas de paint. |
+| [Layout](guides/layout.md) | Flex con shrink CSS, block, grid, tamaños y `fit_content`, espaciado, posición absoluta/relativa, relayout por subárboles sucios y diagnóstico de overflow. |
 | [Estilo y tema](guides/styling-and-theme.md) | `Theme`, tokens, `Color`, gradientes, radios, bordes y la gramática de colores string. |
 | [Texto](guides/text.md) | El nodo primitivo, el componente `text`, markdown inline, wrap/ellipsis/clamp y medición. |
 | [Markdown](components/markdown.md) | Documento completo: parser GFM + Obsidian, renderer por bloques, código resaltado, tablas, callouts, math, anclas, outline, streaming, edición por bloques y virtualización. |
@@ -70,7 +70,7 @@ int main() {
 | [Embebido](guides/embedding.md) | `Embedded::offscreen/overlay/attach`, el ABI C y cuándo no usar `App::run()`. |
 | [Hot-reload](guides/hot-reload.md) | Editar la vista con la ventana abierta: módulo compartido, REPL en proceso y contrato ABI. |
 | [Porter (HTML/CSS → C++)](guides/porter.md) | El CLI `bui`: registro de equivalencias, gaps declarados y cómo ejecutar lo portado. |
-| [Devtools](guides/devtools.md) | El inspector en un segundo proceso: árbol, picker, consola y formato de cable. |
+| [Devtools](guides/devtools.md) | El inspector en un segundo proceso: árbol, picker, overlay de layout/overflow, consola y formato de cable. |
 | [Benchmarks](guides/benchmarks.md) | Warm start, fases de arranque, contadores de trabajo y cómo leer `bench.py` sin engañarte. |
 
 ### Componentes
