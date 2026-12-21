@@ -11,16 +11,17 @@ Este catálogo se genera desde los JSON de `animations/` y los enlaces de
 `components/*/data/component.json`. Cada clip es dato puro: el runtime no
 conoce ninguno por nombre. La app [`examples/anim_gallery/`](../../examples/anim_gallery/)
 muestra todos los clips (id, descripción, disparador, duración, canales e
-inspiración salen del propio JSON) con una previsualización del objeto de su
-ámbito derivada por scope/rol/canales/trigger: caja de checkbox con tick,
-track+thumb de switch/slider, campo de texto, editor con caret, terminal con
-cursor, menú, modal, tooltip, zona de drop punteada, handle de resize,
-viewport con scrollbar, título con controles, paleta de color, icono, forma,
-marco de imagen/GIF/textura viva, documento markdown, panel, y arquetipos
-globales (lista, caja de error, token de click, campo de drift, dots de
-pensamiento, etc.). El clip real del JSON anima ese objeto (hover/press/click/
-loop/entrada, y en `state`/`exit` la geometría del tick/thumb/caret o el
-dismiss) con «Reproducir», auto-play y pestañas por ámbito; el test
+inspiración salen del propio JSON) **sobre el componente real de su ámbito**:
+`button`, `checkbox`, `switch`, `slider`, `input`, `multilineinput`, `text`,
+`select`, `contextmenu`, `overlay`, `tooltip`, `code_editor`, `terminal`,
+`scroll`, `markdown`, `effects`, `containers`, `colorpicker`, `dragdrop`,
+`dynamicimage`, `gifviewer`, `imagecontainer`, `icon`, `shapes`, `resize`,
+`titlebar` y `base` se instancian con el registro o su API tipada y props de
+ejemplo; para `global` se usan componentes reales representativos (button,
+containers, shapes, text). El clip del JSON anima ese componente real
+(wrapper con `Motion.hpp` para hover/press/click/loop/entrada, estado real en
+checkbox/switch/slider, caret real en code_editor, o geometría dirigida para
+`exit`) con «Reproducir», auto-play y pestañas por ámbito; el test
 `tests/anim_test.cpp` comprueba que cada clip existe, se parsea, está
 referenciado por su componente y se reproduce de forma determinista.
 

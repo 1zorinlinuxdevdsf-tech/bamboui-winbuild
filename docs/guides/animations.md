@@ -181,17 +181,24 @@ cadencia, así el loop no despierta frames de más.
 3. Recompila: la tabla se regenera y el clip entra en vigor. `cmake/BambooAnims.cmake` valida id único, prefijo de scope, trigger conocido, descripción no vacía y presencia de `keys` o `channels`; `tests/anim_test.cpp` valida parseo, manifests, catálogo y reproducción.
 
 La galería `examples/anim_gallery/` (`bamboo_anim_gallery_example`) recorre
-`ui.anim().clips()` y muestra cada clip con una previsualización del objeto
-real de su ámbito: el arquetipo se deriva de `scope` con la tabla declarativa
-`kScopePreviews`/`PreviewKind` de `examples/anim_gallery/view.cpp` (y para
-`global` de `role`/`trigger`/canales), así que cualquier clip nuevo en
-`animations/<scope>/` hereda su preview sin tocar C++. El clip real se aplica
-al objeto con los helpers de `Motion.hpp` (hover, press, click, loop, entrada)
-o, en clips `state`/`exit` con geometría propia, con un player `play`
-determinista que mueve el tick, el thumb o el caret. Cada tarjeta conserva
-botón «Reproducir», auto-play global y pestañas por ámbito; el panel superior
-muestra componentes reales (checkbox, switch, slider, input, code editor,
-button) con interacción real. Las capturas de evidencia viven en
+`ui.anim().clips()` y muestra cada clip sobre **el componente real de su
+ámbito**: `build_real_component()` en `examples/anim_gallery/view.cpp`
+instancia el componente del registro (`ui.components().create(scope, ...)`)
+o la API tipada que lo requiere (select/contextmenu con filas reales,
+dynamicimage con textura viva, etc.) con props y contenido de ejemplo
+(checkbox/switch/slider con estado controlado, input/multiline editables,
+code_editor con caret/caret_line, terminal con comando real, imagecontainer/
+gifviewer con assets del repo, icon/shapes/titlebar/scroll/markdown/effects/
+containers/overlay/tooltip reales). Un clip nuevo en `animations/<scope>/`
+usa automáticamente el componente real de su scope sin tocar C++; para
+`global` se elige un componente real representativo según
+`role`/`trigger`/canales. El clip del JSON se aplica con los helpers de
+`Motion.hpp` (hover, press, click, loop, entrada) sobre una capa wrapper, o
+se consume internamente cuando el componente ya lo cablea (estado de
+checkbox/switch/slider, caret del editor, dots de resize, botones de
+titlebar, panel de select). Cada tarjeta conserva botón «Reproducir»,
+auto-play global y pestañas por ámbito; el panel superior muestra componentes
+reales con interacción. Las capturas de evidencia viven en
 `examples/anim_gallery/screenshots/`.
 
 Reglas para quien edita clips: un clip de scope switch/target switch solo puede sonar dentro del switch (todo lo demás lleva target asterisco); sin `duration_ms` la duración sale de los frames ((frames menos 1) dividido por tick_rate); y los ids son globales — si collides, renombra, no dupliques.
