@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -142,6 +143,14 @@ struct Node {
     std::vector<RectPaint> paint_rects{};
     // Raster image source. Empty for normal nodes; image components use this.
     std::string image_path{};
+    // Host-owned dynamic RGBA8 buffer (video frames, live previews). When set
+    // it wins over image_path; the renderer keeps one persistent texture per
+    // image_key and re-uploads only when image_generation changes.
+    std::shared_ptr<const std::vector<uint8_t>> image_rgba{};
+    int image_rgba_width = 0;
+    int image_rgba_height = 0;
+    uint64_t image_generation = 0;
+    std::string image_key{};
     ImageFit image_fit = ImageFit::Stretch;
     // Optional tint for icon_svg. Untinted icons keep every color from the SVG.
     Color icon_tint = colors::white;

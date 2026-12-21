@@ -556,6 +556,18 @@ add_custom_command(TARGET bamboo_deep_tree_bench_example POST_BUILD
     COMMENT "Copying BamboUI assets")
 
 # ── Snake example (playable game with public APIs) ───────────────────────
+add_executable(bamboo_dynamic_texture_example
+    examples/dynamic_texture/main.cpp
+    examples/dynamic_texture/view.cpp)
+target_link_libraries(bamboo_dynamic_texture_example PRIVATE bamboo)
+target_include_directories(bamboo_dynamic_texture_example PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/examples/dynamic_texture")
+add_custom_command(TARGET bamboo_dynamic_texture_example POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets"
+        "$<TARGET_FILE_DIR:bamboo_dynamic_texture_example>/assets"
+    COMMENT "Copying BamboUI assets")
+
 add_executable(bamboo_snake_example
     examples/snake/main.cpp
     examples/snake/view.cpp)

@@ -42,6 +42,7 @@ public:
         int height = 0;
         uint64_t last_use = 0;
         uint64_t bytes = 0; // frames * width * height * 4 (RGBA8, no mips)
+        uint64_t dynamic_generation = 0; // last generation uploaded by ensure_dynamic
 
         [[nodiscard]] bool animated() const { return frames.size() > 1; }
     };
@@ -51,6 +52,10 @@ public:
     // for the decode and only does the GPU upload on the render thread.
     void prefetch(std::string_view path);
     const Entry* ensure(std::string_view path);
+    // Persistent-texture variant for host-owned RGBA frames (video/preview):
+    // uploads into the existing texture only when generation changes.
+    const Entry* ensure_dynamic(std::string_view key, const uint8_t* rgba, int width, int height,
+                                uint64_t generation);
 
     // Animated GIFs advance on a per-path clock. `frame` returns the frame for
     // the supplied monotonic time; `next_frame_time` reports the same clock's

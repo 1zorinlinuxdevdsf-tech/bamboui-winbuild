@@ -54,9 +54,12 @@ T find_first(const Frame& frame, const Node& node, T miss, Fn&& query) {
 // An absolutely positioned child escapes its parent's box: that is how a menu
 // hangs below its trigger. Flow children stay inside the box they were laid
 // out in, so scrolled-out content is not clickable.
-bool reachable(const Frame& frame, NodeId child, bool contains) {
+bool reachable(const Frame& frame, NodeId child, bool contains, float x, float y) {
     if (contains) return true;
-    return frame.node(child).style.position == PositionMode::Absolute;
+    if (frame.node(child).style.position == PositionMode::Absolute) return true;
+    // A flow child still hosts absolutely positioned descendants (a menu
+    // hanging below a short row): descend when they cover the point.
+    return bounds_index().absolute_contains(child, x, y);
 }
 
 // Nearest ancestor-or-self with a paint index, matching how the renderer
@@ -105,7 +108,7 @@ NodeId hit_test_recursive(const Frame& frame, NodeId id, float x, float y, int l
 
     const NodeId hit = find_first<NodeId>(
         frame, node, kInvalidNode, [&](NodeId child) {
-            if (!reachable(frame, child, contains)) return kInvalidNode;
+            if (!reachable(frame, child, contains, x, y)) return kInvalidNode;
             return hit_test_recursive(frame, child, x, y, layer);
         });
     if (hit != kInvalidNode) return hit;
@@ -141,7 +144,7 @@ NodeId clickable_recursive(const Frame& frame, NodeId id, float x, float y, int 
     if (const NodeId hit = find_first<NodeId>(
             frame, node, kInvalidNode,
             [&](NodeId child) {
-                if (!reachable(frame, child, contains)) return kInvalidNode;
+                if (!reachable(frame, child, contains, x, y)) return kInvalidNode;
                 if (!bounds_index().contains(child, x, y)) return kInvalidNode;
                 return clickable_recursive(frame, child, x, y, layer);
             });
@@ -162,7 +165,7 @@ NodeId right_clickable_recursive(const Frame& frame, NodeId id, float x, float y
     if (const NodeId hit = find_first<NodeId>(
             frame, node, kInvalidNode,
             [&](NodeId child) {
-                if (!reachable(frame, child, contains)) return kInvalidNode;
+                if (!reachable(frame, child, contains, x, y)) return kInvalidNode;
                 if (!bounds_index().contains(child, x, y)) return kInvalidNode;
                 return right_clickable_recursive(frame, child, x, y, layer);
             });
@@ -196,7 +199,7 @@ DragHit draggable_recursive(const Frame& frame, NodeId id, float x, float y, int
     const DragHit hit = find_first<DragHit>(
         frame, node, DragHit{},
         [&](NodeId child) {
-            if (!reachable(frame, child, contains)) return DragHit{};
+            if (!reachable(frame, child, contains, x, y)) return DragHit{};
             if (!bounds_index().contains(child, x, y)) return DragHit{};
             return draggable_recursive(frame, child, x, y, layer);
         });
@@ -221,7 +224,7 @@ DragHit drag_source_recursive(const Frame& frame, NodeId id, float x, float y, i
     const DragHit hit = find_first<DragHit>(
         frame, node, DragHit{},
         [&](NodeId child) {
-            if (!reachable(frame, child, contains)) return DragHit{};
+            if (!reachable(frame, child, contains, x, y)) return DragHit{};
             if (!bounds_index().contains(child, x, y)) return DragHit{};
             return drag_source_recursive(frame, child, x, y, layer);
         });
@@ -243,7 +246,7 @@ NodeId drop_target_recursive(const Frame& frame, NodeId id, float x, float y, in
     if (const NodeId hit = find_first<NodeId>(
             frame, node, kInvalidNode,
             [&](NodeId child) {
-                if (!reachable(frame, child, contains)) return kInvalidNode;
+                if (!reachable(frame, child, contains, x, y)) return kInvalidNode;
                 if (!bounds_index().contains(child, x, y)) return kInvalidNode;
                 return drop_target_recursive(frame, child, x, y, layer, item, group);
             });
@@ -264,7 +267,7 @@ NodeId resize_grip_recursive(const Frame& frame, NodeId id, float x, float y, in
     if (const NodeId hit = find_first<NodeId>(
             frame, node, kInvalidNode,
             [&](NodeId child) {
-                if (!reachable(frame, child, contains)) return kInvalidNode;
+                if (!reachable(frame, child, contains, x, y)) return kInvalidNode;
                 if (!bounds_index().contains(child, x, y)) return kInvalidNode;
                 return resize_grip_recursive(frame, child, x, y, layer);
             });
@@ -295,7 +298,7 @@ NodeId splitter_recursive(const Frame& frame, NodeId id, float x, float y, int l
     if (const NodeId hit = find_first<NodeId>(
             frame, node, kInvalidNode,
             [&](NodeId child) {
-                if (!reachable(frame, child, contains)) return kInvalidNode;
+                if (!reachable(frame, child, contains, x, y)) return kInvalidNode;
                 if (!bounds_index().contains(child, x, y)) return kInvalidNode;
                 return splitter_recursive(frame, child, x, y, layer);
             });
@@ -358,7 +361,7 @@ NodeId scroll_recursive(const Frame& frame, NodeId id, float x, float y, int lay
     if (const NodeId hit = find_first<NodeId>(
             frame, node, kInvalidNode,
             [&](NodeId child) {
-                if (!reachable(frame, child, contains)) return kInvalidNode;
+                if (!reachable(frame, child, contains, x, y)) return kInvalidNode;
                 if (!bounds_index().contains(child, x, y)) return kInvalidNode;
                 return scroll_recursive(frame, child, x, y, layer);
             });
@@ -381,7 +384,7 @@ NodeId scrollbar_recursive(const Frame& frame, NodeId id, float x, float y, int 
     if (const NodeId hit = find_first<NodeId>(
             frame, node, kInvalidNode,
             [&](NodeId child) {
-                if (!reachable(frame, child, contains)) return kInvalidNode;
+                if (!reachable(frame, child, contains, x, y)) return kInvalidNode;
                 if (!bounds_index().contains(child, x, y)) return kInvalidNode;
                 return scrollbar_recursive(frame, child, x, y, layer);
             });
@@ -402,7 +405,7 @@ NodeId thumb_recursive(const Frame& frame, NodeId id, float x, float y, int laye
     if (const NodeId hit = find_first<NodeId>(
             frame, node, kInvalidNode,
             [&](NodeId child) {
-                if (!reachable(frame, child, contains)) return kInvalidNode;
+                if (!reachable(frame, child, contains, x, y)) return kInvalidNode;
                 if (!bounds_index().contains(child, x, y)) return kInvalidNode;
                 return thumb_recursive(frame, child, x, y, layer);
             });
@@ -434,7 +437,7 @@ NodeId scrollbar_x_recursive(const Frame& frame, NodeId id, float x, float y, in
     if (const NodeId hit = find_first<NodeId>(
             frame, node, kInvalidNode,
             [&](NodeId child) {
-                if (!reachable(frame, child, contains)) return kInvalidNode;
+                if (!reachable(frame, child, contains, x, y)) return kInvalidNode;
                 if (!bounds_index().contains(child, x, y)) return kInvalidNode;
                 return scrollbar_x_recursive(frame, child, x, y, layer);
             });
@@ -455,7 +458,7 @@ NodeId hoverable_recursive(const Frame& frame, NodeId id, float x, float y, int 
     if (const NodeId hit = find_first<NodeId>(
             frame, node, kInvalidNode,
             [&](NodeId child) {
-                if (!reachable(frame, child, contains)) return kInvalidNode;
+                if (!reachable(frame, child, contains, x, y)) return kInvalidNode;
                 if (!bounds_index().contains(child, x, y)) return kInvalidNode;
                 return hoverable_recursive(frame, child, x, y, layer);
             });

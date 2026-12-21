@@ -38,6 +38,31 @@ solo despierta en la siguiente deadline del GIF
 muestra a 24 frames con paneo animado; el componente no pide ningún tick
 manual.
 
+## Texturas dinámicas: dynamicimage
+
+Para lo que cambia en vivo —preview de captura, cámara, video, canvas— no
+hay archivo que decodificar: el host alimenta una `DynamicTexture` desde su
+hilo productor y el componente la presenta desde una textura GPU persistente
+que sólo se re-sube cuando la generación del frame avanza:
+
+```cpp
+#include <bamboo/components/dynamicimage/DynamicImageApi.hpp>
+
+auto preview = std::make_shared<bamboo::dynamicimage::DynamicTexture>();
+// Hilo productor: sólo el último frame cuenta (mailbox).
+preview->update(frame.data, frame.width, frame.height, frame.stride,
+                bamboo::dynamicimage::PixelFormat::BGRA8);
+
+// En la vista: se muestrea en cada build; repintá cuando generation() cambie.
+bamboo::dynamicimage::DynamicImageProps props;
+props.texture = preview;
+props.fit = bamboo::dynamicimage::Fit::Contain;
+root.child(bamboo::dynamicimage::build(props));
+```
+
+El contrato completo (hilos, formatos, límites) está en la página del
+componente [DynamicImage](../components/dynamicimage.md); el ejemplo
+`examples/dynamic_texture` lo ejercita a 60 fps con dos texturas (RGBA8 y BGRA8).
 ## Iconos SVG: el pack
 
 `imagecontainer` rasteriza una textura; los iconos viven de otra vía,

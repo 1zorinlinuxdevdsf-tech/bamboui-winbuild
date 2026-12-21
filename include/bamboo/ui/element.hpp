@@ -443,6 +443,23 @@ public:
         detail::frame().node(m_id).image_path = std::move(path);
         return *this;
     }
+    // Attaches a host-owned RGBA8 frame. The renderer uploads it into a
+    // persistent texture keyed by image_key (or the node key) only when the
+    // generation changes, so a 60 fps producer thread never re-creates
+    // textures or pays a full upload for static frames.
+    Element& image_rgba(std::shared_ptr<const std::vector<uint8_t>> rgba, int width,
+                        int height, uint64_t generation) {
+        Node& n = detail::frame().node(m_id);
+        n.image_rgba = std::move(rgba);
+        n.image_rgba_width = width;
+        n.image_rgba_height = height;
+        n.image_generation = generation;
+        return *this;
+    }
+    Element& image_key(std::string key) {
+        detail::frame().node(m_id).image_key = std::move(key);
+        return *this;
+    }
     Element& image_fit(ImageFit fit) {
         detail::frame().node(m_id).image_fit = fit;
         return *this;

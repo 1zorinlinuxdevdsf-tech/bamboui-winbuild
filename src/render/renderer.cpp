@@ -1414,7 +1414,7 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
         }
     }
 
-    if (!node.image_path.empty()) {
+    if (!node.image_path.empty() || node.image_rgba) {
         const float inner_x = box.x + paint_style.padding.left + paint_style.border_width;
         const float inner_y = box.y + paint_style.padding.top + paint_style.border_width;
         const float inner_w =
@@ -1423,7 +1423,18 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
         const float inner_h =
             std::max(0.0f, box.h - paint_style.padding.top - paint_style.padding.bottom -
                                paint_style.border_width * 2.0f);
-        const ImageCache::Entry* entry = m_image_cache.ensure(node.image_path);
+        const ImageCache::Entry* entry = nullptr;
+        if (node.image_rgba && node.image_rgba_width > 0 && node.image_rgba_height > 0 &&
+            node.image_rgba->size() >=
+                size_t(node.image_rgba_width) * size_t(node.image_rgba_height) * 4u) {
+            const std::string dyn_key = !node.image_key.empty() ? node.image_key
+                                        : (!node.key.empty() ? node.key : std::string("dynamic"));
+            entry = m_image_cache.ensure_dynamic(dyn_key, node.image_rgba->data(),
+                                                 node.image_rgba_width, node.image_rgba_height,
+                                                 node.image_generation);
+        } else if (!node.image_path.empty()) {
+            entry = m_image_cache.ensure(node.image_path);
+        }
         const ImageCache::Frame* image_frame =
             entry ? m_image_cache.frame(*entry, now_seconds) : nullptr;
         if (image_frame && entry->width > 0 && entry->height > 0 && inner_w > 0.0f &&
@@ -2339,6 +2350,17 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
     // Effect frames always render the full scene. Detect that up front so we
     // do not build the per-node damage snapshot only to discard it.
     const bool frame_effects = frame_has_any_effect(frame);
+    // Dynamic textures repaint through the full-frame path: their content
+    // changes outside the retained snapshot's paint inputs, and the partial
+    // damage path cannot know which rects the new frame invalidates (it
+    // left stale slices of the previous frame behind). Frames after a
+    // dynamic one also go full once, so toggling a preview off clears it.
+    bool frame_has_dynamic = false;
+    for (NodeId id = 0; id < frame.node_count(); ++id) {
+        if (frame.node(id).image_rgba) { frame_has_dynamic = true; break; }
+    }
+    const bool prev_frame_dynamic = m_prev_had_dynamic;
+    m_prev_had_dynamic = frame_has_dynamic;
     bool snapshot_built = false;
     uint64_t scene_hash = 1469598103934665603ull;
     auto scene_hash_mix = [&scene_hash](uint64_t v) {
@@ -2401,7 +2423,8 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
             const char* e = std::getenv("BAMBOO_PARTIAL");
             return !e || std::atoi(e) != 0;
         }();
-        const bool partial_enabled = partial_env && allow_partial;
+        const bool partial_enabled = partial_env && allow_partial && !frame_has_dynamic &&
+                                     !prev_frame_dynamic;
         const bool explicit_hint = hint != nullptr && partial_enabled && !frame_effects;
         bool blur_scan = frame_effects;
         const uint32_t phys_w =
@@ -2530,6 +2553,12 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                     if (run.link) combines(run.href);
                 }
                 combines(n.image_path);
+                if (n.image_rgba) {
+                    combines(n.image_key);
+                    combine(n.image_generation);
+                    combine(uint32_t(n.image_rgba_width));
+                    combine(uint32_t(n.image_rgba_height));
+                }
                 combines(n.icon_svg);
                 combinec(n.icon_tint);
                 combine(uint32_t(n.font));
@@ -2747,6 +2776,11 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                     };
                     fold_style_dyn(n.style);
                     if (n.has_hover_style) fold_style_dyn(n.hover_style);
+                    if (n.image_rgba) {
+                        mix_dyn(n.image_generation * 0x2545F4914F6CDD1Dull +
+                                uint64_t(uint32_t(n.image_rgba_width)) * 1099511628211ull +
+                                uint64_t(uint32_t(n.image_rgba_height)));
+                    }
                     if (!n.image_path.empty()) {
                         if (const ImageCache::Entry* img = m_image_cache.ensure(n.image_path);
                             img && img->animated()) {
@@ -3954,6 +3988,12 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                 for (const TextRun& run : n.runs)
                     if (!run.text.empty()) fold(run.text.data(), run.text.size());
                 if (!n.image_path.empty()) fold(n.image_path.data(), n.image_path.size());
+                if (n.image_rgba) {
+                    if (!n.image_key.empty()) fold(n.image_key.data(), n.image_key.size());
+                    fold(&n.image_generation, sizeof(n.image_generation));
+                    fold(&n.image_rgba_width, sizeof(n.image_rgba_width));
+                    fold(&n.image_rgba_height, sizeof(n.image_rgba_height));
+                }
                 if (!n.icon_svg.empty()) fold(n.icon_svg.data(), n.icon_svg.size());
             }
             m_frame_key = key;

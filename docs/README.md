@@ -35,7 +35,7 @@ int main() {
 2. **Primera ventana** — [Quick start](getting-started/quickstart.md): el `main.cpp` mínimo y qué hace cada línea.
 3. **Primera app real** — [Tu primera app](getting-started/your-first-app.md): un contador con slider y switch controlados desde el estado del host.
 4. **Layout** — [Layout](guides/layout.md): `div()`, `row()`, `col()`, flex, block y grid sin salir de `Element`.
-5. **Componentes** — [Índice de componentes](components/README.md): los 26 componentes descubiertos por carpeta, con sus props exactas.
+5. **Componentes** — [Índice de componentes](components/README.md): los 27 componentes descubiertos por carpeta, con sus props exactas.
 
 ## Mapa de la documentación
 
@@ -77,7 +77,7 @@ int main() {
 
 | Documento | Qué cubre |
 | --- | --- |
-| [Índice de componentes](components/README.md) | Los 24 ids de `components/*/data/component.json`, su namespace tipado y su página. |
+| [Índice de componentes](components/README.md) | Los 27 ids de `components/*/data/component.json`, su namespace tipado y su página. |
 | [Crear un componente](components/creating-a-component.md) | El contrato de carpeta `data/api/syntax/logic/ui`, el manifiesto y el entry C. |
 | Una página por componente (`components/<id>.md`) | Props exactas del manifiesto (tipo y default), API tipada mínima y ejemplo real de `examples/text/cards/`. |
 
