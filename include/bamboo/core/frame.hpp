@@ -346,10 +346,18 @@ struct Node {
     std::string motion_clip{};
     std::string motion_key{};
     bool motion_on_hover = false;
-    // Second motion slot used for press/click feedback on the same node.
+    // Second motion slot used for press feedback on the same node.
     std::string motion_press_clip{};
     std::string motion_press_key{};
     bool motion_on_press = false;
+    // Third motion slot: click/toggle feedback (pulse or target toggle).
+    std::string motion_click_clip{};
+    std::string motion_click_key{};
+    bool motion_on_click = false;
+    bool motion_click_toggle = false;
+    // Secondary general slot (enter/loop alongside a hover or another loop).
+    std::string motion_alt_clip{};
+    std::string motion_alt_key{};
 
     // Resolved during layout (inheritance from ancestors).
     uint32_t font = 0;

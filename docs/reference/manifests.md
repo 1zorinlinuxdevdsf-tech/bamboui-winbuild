@@ -23,7 +23,7 @@ su esquema completo; el contrato de carpetas está en
 | `entry` | string | No | Sufijo del símbolo C del entry point. Debe coincidir con el id (el símbolo deriva de él). Default: el id. |
 | `description` | string | No | Informativo. Es la frase que las páginas de componentes de esta doc reproducen. |
 | `props` | objeto | Sí en la práctica | Esquema de props: clave → especificación (abajo). |
-| `animations` | objeto | No | Mapa rol → id de clip (p. ej. state → switch/state/thumb). El registro lo expone por animation(id, rol). |
+| `animations` | objeto | No | Mapa rol → id de clip (p. ej. state → switch/state/thumb). El registro lo expone por animation(id, rol). Los roles canónicos `hover`, `hover_transition`, `press`, `click`, `toggle`, `loop` y `enter` los cablea automáticamente `src/anim/wiring.cpp` al crear el componente; los específicos (`state`, `caret`, `caret_line`, `caret_loop`, `menu_drop`, `hover_thumb`, `press_thumb`, `hover_dots`, `press_dot`, `press_capsule`, `btn_hover`, `exit`) los consume el componente o el host con `ui.components().animation(id, rol)`. |
 
 Cada entrada de `props`:
 
@@ -56,17 +56,31 @@ Comportamientos verificados en el sistema:
 | `scope` | string | Dueño del clip: global o el id del componente. Debe coincidir con el prefijo del id. |
 | `target` | string | Quién puede reproducirlo: asterisco para cualquiera, o el id de un solo componente. |
 | `role` | string | state, feedback, enter, exit, transition o loop (vocabulario del sistema). |
-| `description` | string | Nota para editores. |
-| `tick_rate` | number | Frames por segundo en la tabla almacenada (los clips del árbol usan 120). |
+| `trigger` | string | Opcional en el parser; presente en los 79 clips del árbol. Vocabulario cerrado: `hover`, `press`, `click`, `toggle`, `loop`, `enter`, `exit`, `state`, `manual`. Un valor desconocido lo rechaza el parser y CMake. |
+| `description` | string | Obligatorio en los clips del árbol (lo valida CMake). La galería y el catálogo lo leen como texto visible. |
+| `inspiration` | string | Opcional, recomendado: etiqueta de la fuente y enlace separados por ` — `. Lo muestran la galería y el catálogo. |
+| `tick_rate` | number | Frames por segundo en la tabla almacenada (los clips del árbol usan 120, o 60 en loops). |
 | `duration_ms` | number | Duración explícita opcional. Positiva: reescala la línea temporal conservando forma y easings, también en clips densos. |
-| `loop` | boolean | Capacidad de repetir. Nunca repite solo: quien reproduce debe pedirlo también. |
+| `loop` | boolean | Capacidad de repetir. Nunca repite solo: quien reproduce debe pedirlo también. Los clips con `trigger: loop` la declaran. |
 | `paint_hz` | number | Opcional, default 0. Cadencia de muestreo (Hz) para clips paint-only en loop (`Element::motion`); 0 = cada frame, p. ej. 30 para fondos. Debe ser >= 0. |
+| `direct` | boolean | Opcional, default `false`. `false` = modo progreso (`t` multiplica `offset_x/offset_y/scale` y `opacity` se muestrea sobre `t`); `true` = canales absolutos sobre la fase, para entradas, salidas, loops y pulsos de click. |
 | `channels` | objeto | Forma densa horneada: canal → { frames: [...] } uniformemente espaciados y ya eased. |
 | `keys` | array | Forma autoral dispersa: at (ms) → values por canal, con ease opcional por key. Se hornea a frames al cargar. |
 
 Easings conocidos (único vocabulario cerrado en código, junto a los canales):
-in_cubic, out_cubic, in_out_cubic, out_quint, in_out_sine, out_back (cualquier otro nombre, incluido `linear`, cae a la identidad). El canal
-`t` es la curva que todo componente consume como progreso.
+`linear`; `in_quad`, `out_quad`, `in_out_quad`; `in_cubic`, `out_cubic`,
+`in_out_cubic`; `in_quart`, `out_quart`, `in_out_quart`; `in_quint`,
+`out_quint`, `in_out_quint`; `in_sine`, `out_sine`, `in_out_sine`;
+`in_expo`, `out_expo`, `in_out_expo`; `in_circ`, `out_circ`,
+`in_out_circ`; `in_back`, `out_back`, `in_out_back`; `in_elastic`,
+`out_elastic`, `in_out_elastic`; `in_bounce`, `out_bounce`,
+`in_out_bounce`; `spring_soft` y `spring_snappy` (oscilador amortiguado
+normalizado, con overshoot, horneado a la densidad de `tick_rate`). Cualquier
+nombre desconocido cae a la identidad. El canal `t` es la curva que todo
+componente consume como progreso. Canales de paint que entiende el core:
+`offset_x`, `offset_y`, `scale`, `opacity` y `t`; los clips de estado
+pueden añadir canales propios que lee su componente (p. ej. `scale` en
+`checkbox/state/check`).
 
 Sin `duration_ms`, la duración de un clip denso se deriva como
 (frames menos 1) dividido por tick_rate, y la de uno de keys es la última key.
@@ -75,3 +89,4 @@ Sin `duration_ms`, la duración de un clip denso se deriva como
 
 - [Crear un componente](../components/creating-a-component.md) — el contrato de carpeta.
 - [Animaciones](../guides/animations.md) — cómo se reproducen.
+- [Catálogo de animaciones](../guides/animations-catalog.md) — los 79 clips del árbol con enlaces e inspiración.

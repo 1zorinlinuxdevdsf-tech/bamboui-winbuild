@@ -211,3 +211,10 @@ ANSI, texto de pantalla, resize y selección.
   composición en curso no se dibuja.
 - Sin lector de pantalla; el texto no participa de la selección global del
   core (el terminal tiene la suya).
+
+## Animaciones enlazadas
+
+- Rol `enter` → clip `terminal/enter/boot_fade` (cableado automático por el registro).
+- Rol `loop` → clip `terminal/loop/cursor_glow` (cableado automático por el registro).
+
+Son datos del manifiesto: cambiarlas recarga en caliente con la ventana abierta. Catálogo completo e inspiración en [Catálogo de animaciones](../guides/animations-catalog.md) y [guía de animaciones](../guides/animations.md).

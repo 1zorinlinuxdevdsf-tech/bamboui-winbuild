@@ -381,9 +381,18 @@ public:
         n.motion_key = step.key();
         if (step.clip()) n.motion_clip = step.clip()->id;
         if (step.clip()) {
-            const float op = step.clip()->sample("opacity", step.t(), -1.0f);
+            const float op = step.clip()->direct
+                                 ? step.clip()->sample("opacity", step.phase(), -1.0f)
+                                 : step.clip()->sample("opacity", step.t(), -1.0f);
             if (op >= 0.0f) st().opacity = op;
         }
+        return *this;
+    }
+
+    // Opt-in smooth hover: the core interpolates style -> hover_style with
+    // this clip's curve instead of snapping. Without it hover stays instant.
+    Element& hover_transition(std::string clip_id) {
+        detail::frame().node(m_id).hover_clip = std::move(clip_id);
         return *this;
     }
 

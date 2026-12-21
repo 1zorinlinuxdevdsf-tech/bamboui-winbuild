@@ -19,5 +19,9 @@
     "border_color": { "type": "string", "default": "" },
     "background": { "type": "string", "default": "" },
     "opacity": { "type": "number", "default": 1 }
+  },
+  "animations": {
+    "hover": "imagecontainer/feedback/hover_zoom",
+    "loop": "imagecontainer/loop/ken_burns"
   }
 }

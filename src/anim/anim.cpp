@@ -28,6 +28,12 @@ float clamp01(float u) { return u < 0.0f ? 0.0f : (u > 1.0f ? 1.0f : u); }
 Anim::Anim() : m_library(std::make_unique<anim::Library>()) {}
 Anim::~Anim() = default;
 
+double Anim::now_seconds() const {
+    return m_clock ? m_clock() : clock_seconds();
+}
+
+void Anim::set_clock(std::function<double()> clock) { m_clock = std::move(clock); }
+
 void Anim::attach(const ComponentRegistry& registry) {
     if (m_registry == &registry) return;
     m_registry = &registry;
@@ -117,7 +123,7 @@ void Anim::reject(std::string_view component, const anim::Clip& clip) const {
 
 AnimStep Anim::sampled(const std::string& key, const anim::Clip* clip, float target,
                        bool retain, bool loop, bool paint_only, float phase_offset) {
-    const double now = clock_seconds();
+    const double now = now_seconds();
     const bool want_loop = loop && clip->loop;
     if (loop && !clip->loop) {
         const std::string warning = clip->id + "|loop";
@@ -282,7 +288,7 @@ AnimStep Anim::sample(std::string_view key) const {
     if (it == m_players.end() || !it->second.clip) return AnimStep(0.0f);
 
     const Player& player = it->second;
-    double now = clock_seconds();
+    double now = now_seconds();
     const double duration = double(player.clip->duration);
     if (player.paint_only && player.looping && player.clip->paint_hz > 0.0f) {
         // Quantize the shared clock to the clip's paint cadence so every
@@ -314,7 +320,7 @@ AnimStep Anim::sample(std::string_view key) const {
 
 void Anim::touch(std::string_view key) {
     const auto it = m_players.find(std::string(key));
-    if (it != m_players.end()) it->second.touched = clock_seconds();
+    if (it != m_players.end()) it->second.touched = now_seconds();
 }
 
 void Anim::set_target(std::string_view key, float target) {
@@ -323,11 +329,11 @@ void Anim::set_target(std::string_view key, float target) {
     if (it == m_players.end() || !it->second.clip) return;
     Player& player = it->second;
     if (target == player.to && !player.looping) {
-        player.touched = clock_seconds();
+        player.touched = now_seconds();
         return;
     }
     player.looping = false;
-    retarget(player, target, clock_seconds());
+    retarget(player, target, now_seconds());
 }
 
 void Anim::toggle_target(std::string_view key) {
@@ -339,7 +345,7 @@ void Anim::snap(std::string_view key, float target) {
     const auto it = m_players.find(std::string(key));
     if (it == m_players.end() || !it->second.clip) return;
     Player& player = it->second;
-    const double now = clock_seconds();
+    const double now = now_seconds();
     player.from = target;
     player.to = target;
     player.out = target;
@@ -361,7 +367,12 @@ const anim::Clip* Anim::clip(std::string_view id) const {
     return m_library->find(id);
 }
 
-double Anim::now() const { return clock_seconds(); }
+std::vector<const anim::Clip*> Anim::clips() const {
+    ensure_loaded();
+    return m_library->clips();
+}
+
+double Anim::now() const { return now_seconds(); }
 
 float Anim::mix(std::string_view clip_id, float from, float to, double start) const {
     return mix(std::string_view{}, clip_id, from, to, start);
@@ -377,7 +388,7 @@ float Anim::mix(std::string_view component, std::string_view clip_id, float from
         return to;
     }
 
-    const double elapsed = clock_seconds() - start;
+    const double elapsed = now_seconds() - start;
     if (elapsed >= double(found->duration)) return to;
     if (elapsed <= 0.0) return from;
     const float u = float(elapsed / double(found->duration));
@@ -388,7 +399,7 @@ bool Anim::poll_assets(bool force) {
     if (!m_live) return false;
     ensure_loaded();
 
-    const double now = clock_seconds();
+    const double now = now_seconds();
     // Clip JSONs are assets edited by hand; a 1 s poll is plenty and keeps
     // file stats off the hot frame path.
     if (!force && now - m_last_poll < 1.0) return false;
@@ -419,7 +430,7 @@ void Anim::tick() {
         m_wake = 0.0;
         return;
     }
-    const double now = clock_seconds();
+    const double now = now_seconds();
     m_wake = 0.0;
     for (auto it = m_players.begin(); it != m_players.end();) {
         Player& player = it->second;

@@ -83,5 +83,9 @@
     "scrollbar_track_glass_shadow": { "type": "number", "default": 1 },
     "scrollbar_track_glass_opacity": { "type": "number", "default": 1 },
     "scroll_key": { "type": "string", "default": "" }
+  },
+  "animations": {
+    "enter": "containers/enter/panel_reveal",
+    "hover": "containers/feedback/hover_lift"
   }
 }

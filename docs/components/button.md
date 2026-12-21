@@ -78,9 +78,12 @@ Tabla generada desde `components/button/data/component.json`: tipo y default exa
 
 ## Animaciones enlazadas
 
-- Rol `hover` → clip `global/feedback/hover`
+- Rol `hover_transition` → clip `global/transition/hover_soft` (cableado automático por el registro).
+- Rol `hover` → clip `button/feedback/hover_nudge` (cableado automático por el registro).
+- Rol `press` → clip `button/feedback/press_compress` (cableado automático por el registro).
+- Rol `click` → clip `button/click/tap_pop` (cableado automático por el registro).
 
-Son datos del manifiesto: cambiarlas recarga en caliente con la ventana abierta (ver [guía de animaciones](../guides/animations.md)).
+Son datos del manifiesto: cambiarlas recarga en caliente con la ventana abierta. Catálogo completo e inspiración en [Catálogo de animaciones](../guides/animations-catalog.md) y [guía de animaciones](../guides/animations.md).
 
 ## Relacionado
 

@@ -43,6 +43,16 @@ Tabla generada desde `components/resize/data/component.json`: tipo y default exa
 | `animated` | boolean | `true` |
 | `key` | string | `""` |
 
+## Animaciones enlazadas
+
+- Rol `hover_dots` → clip `resize/feedback/hover` (consumido por el componente/host con `ui.components().animation()`).
+- Rol `press_dot` → clip `resize/feedback/press` (consumido por el componente/host con `ui.components().animation()`).
+- Rol `press_capsule` → clip `resize/feedback/press-capsule` (consumido por el componente/host con `ui.components().animation()`).
+- Rol `enter` → clip `resize/enter/handle_in` (cableado automático por el registro).
+- Rol `loop` → clip `resize/loop/handle_breathe` (cableado automático por el registro).
+
+Son datos del manifiesto: cambiarlas recarga en caliente con la ventana abierta. Catálogo completo e inspiración en [Catálogo de animaciones](../guides/animations-catalog.md) y [guía de animaciones](../guides/animations.md).
+
 ## Relacionado
 
 - [Índice de componentes](README.md)

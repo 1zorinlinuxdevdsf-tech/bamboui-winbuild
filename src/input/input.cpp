@@ -151,7 +151,10 @@ NodeId clickable_recursive(const Frame& frame, NodeId id, float x, float y, int 
         hit != kInvalidNode) {
         return hit;
     }
-    if (!contains || node.pointer_events_none || !node.on_click) return kInvalidNode;
+    if (!contains || node.pointer_events_none ||
+        (!node.on_click && !node.motion_on_click)) {
+        return kInvalidNode;
+    }
     return effective_layer(frame, id) == layer ? id : kInvalidNode;
 }
 
@@ -778,10 +781,10 @@ bool dispatch_click(Frame& frame, float x, float y) {
     const NodeId id = clickable_at(frame, x, y);
     if (id == kInvalidNode) return false;
     Node& node = frame.node(id);
-    if (!node.on_click) return false;
     auto handler = node.on_click; // the handler may rebuild the frame
-    handler();
-    return true;
+    const bool animated = node.motion_on_click;
+    if (handler) handler();
+    return handler || animated;
 }
 
 bool dispatch_right_click(Frame& frame, float x, float y) {

@@ -72,6 +72,14 @@ Tabla generada desde `components/contextmenu/data/component.json`: tipo y defaul
 | `shadow_opacity` | number | `1` |
 | `shadow_color` | string | `""` |
 
+## Animaciones enlazadas
+
+- Rol `enter` → clip `contextmenu/enter/panel_pop` (cableado automático por el registro).
+- Rol `hover` → clip `contextmenu/feedback/hover_lift` (cableado automático por el registro).
+- Rol `press` → clip `contextmenu/feedback/press_soft` (cableado automático por el registro).
+
+Son datos del manifiesto: cambiarlas recarga en caliente con la ventana abierta. Catálogo completo e inspiración en [Catálogo de animaciones](../guides/animations-catalog.md) y [guía de animaciones](../guides/animations.md).
+
 ## Relacionado
 
 - [Índice de componentes](README.md)

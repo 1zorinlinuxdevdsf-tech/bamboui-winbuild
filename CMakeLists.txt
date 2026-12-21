@@ -273,6 +273,7 @@ set(BAMBOO_CORE_SOURCES
     src/anim/clip.cpp
     src/anim/library.cpp
     src/anim/lift.cpp
+    src/anim/wiring.cpp
     src/input/input.cpp
     src/input/bounds_index.cpp
     src/ui/color.cpp
@@ -607,6 +608,19 @@ add_custom_command(TARGET bamboo_effects_lab_example POST_BUILD
         "$<TARGET_FILE_DIR:bamboo_effects_lab_example>/assets"
     COMMENT "Copying BamboUI assets")
 
+# ── Animation gallery (all clips, data-driven) ─────────────────────────────
+add_executable(bamboo_anim_gallery_example
+    examples/anim_gallery/main.cpp
+    examples/anim_gallery/view.cpp)
+target_link_libraries(bamboo_anim_gallery_example PRIVATE bamboo)
+target_include_directories(bamboo_anim_gallery_example PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/examples/anim_gallery")
+add_custom_command(TARGET bamboo_anim_gallery_example POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets"
+        "$<TARGET_FILE_DIR:bamboo_anim_gallery_example>/assets"
+    COMMENT "Copying BamboUI assets")
+
 # ── Tree-sitter runtime + C++ grammar (ported from InnertaEngine) ──────────
 set(INNERTA_DEPS /home/julian/Documentos/Proyectos/InnertaEngine/InnertaEngine-Linux/deps)
 add_library(bamboo_treesitter STATIC
@@ -794,6 +808,14 @@ add_test(NAME code_editor COMMAND bamboo_code_editor_tests)
 
 # Compiles real modules at run time, edits the source, recompiles and swaps:
 # the same path the window takes when a view is saved.
+# Animation clips, easings, manifest wiring and deterministic playback.
+add_executable(bamboo_anim_tests tests/anim_test.cpp)
+target_link_libraries(bamboo_anim_tests PRIVATE bamboo)
+target_include_directories(bamboo_anim_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_definitions(bamboo_anim_tests PRIVATE
+    BAMBOO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME anim COMMAND bamboo_anim_tests)
+
 add_executable(bamboo_hot_tests tests/hot_reload_test.cpp)
 target_link_libraries(bamboo_hot_tests PRIVATE bamboo)
 target_include_directories(bamboo_hot_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)

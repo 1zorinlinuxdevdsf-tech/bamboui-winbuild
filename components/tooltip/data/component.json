@@ -35,5 +35,9 @@
     "shadow_intensity": { "type": "number", "default": 1 },
     "shadow_opacity": { "type": "number", "default": 1 },
     "shadow_color": { "type": "string", "default": "" }
+  },
+  "animations": {
+    "enter": "tooltip/enter/rise_fade",
+    "exit": "tooltip/exit/fade_down"
   }
 }

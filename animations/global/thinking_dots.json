@@ -4,7 +4,9 @@
   "scope": "global",
   "target": "*",
   "role": "state",
+  "trigger": "loop",
   "description": "Paint-only Thinking lattice wave: t is the cell pulse curve (rest 0.20 to 1.0) and opacity maps t linearly across 0.20..1.0, matching Boreal's diagonal 1.7s wave with per-cell phase offsets.",
+  "inspiration": "Moonb: UI animation 12 real examples — https://www.moonb.io/blog/ui-animation",
   "tick_rate": 60,
   "loop": true,
   "channels": {

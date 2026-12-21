@@ -61,5 +61,9 @@
       "type": "boolean",
       "default": true
     }
+  },
+  "animations": {
+    "enter": "terminal/enter/boot_fade",
+    "loop": "terminal/loop/cursor_glow"
   }
 }

@@ -43,9 +43,11 @@ Tabla generada desde `components/checkbox/data/component.json`: tipo y default e
 
 ## Animaciones enlazadas
 
-- Rol `state` → clip `checkbox/state/check`
+- Rol `state` → clip `checkbox/state/check` (consumido por el componente con `ui.anim().step()`).
+- Rol `hover` → clip `checkbox/feedback/hover_pop` (cableado automático por el registro).
+- Rol `press` → clip `checkbox/feedback/press_squish` (cableado automático por el registro).
 
-Son datos del manifiesto: cambiarlas recarga en caliente con la ventana abierta (ver [guía de animaciones](../guides/animations.md)).
+Son datos del manifiesto: cambiarlas recarga en caliente con la ventana abierta. Catálogo completo e inspiración en [Catálogo de animaciones](../guides/animations-catalog.md) y [guía de animaciones](../guides/animations.md).
 
 ## Relacionado
 

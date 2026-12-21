@@ -147,6 +147,9 @@
     }
   },
   "animations": {
-    "hover": "global/feedback/hover"
+    "hover_transition": "global/transition/hover_soft",
+    "hover": "button/feedback/hover_nudge",
+    "press": "button/feedback/press_compress",
+    "click": "button/click/tap_pop"
   }
 }

@@ -17,5 +17,10 @@
     "orientation": { "type": "string", "default": "horizontal" },
     "radius": { "type": "number", "default": -1 },
     "disabled": { "type": "boolean", "default": false }
+  },
+  "animations": {
+    "state": "slider/state/thumb_glide",
+    "hover_thumb": "slider/feedback/thumb_hover",
+    "press_thumb": "slider/feedback/thumb_press"
   }
 }

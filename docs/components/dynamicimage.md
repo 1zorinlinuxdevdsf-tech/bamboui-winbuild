@@ -119,6 +119,13 @@ En la API tipada, `width`/`height` en 0 derivan del aspecto del frame vigente (o
 - La subida es del frame completo (sin rects sucios): para canvas gigantes con cambios locales conviene subdividir en varias texturas chicas.
 - Sin frame (o tras `clear()`), el nodo pinta sólo fondo/borde/radio: úsalo como placeholder natural mientras el productor arranca.
 
+## Animaciones enlazadas
+
+- Rol `enter` → clip `dynamicimage/enter/fade_scale` (cableado automático por el registro).
+- Rol `loop` → clip `dynamicimage/loop/live_breathe` (cableado automático por el registro).
+
+Son datos del manifiesto: cambiarlas recarga en caliente con la ventana abierta. Catálogo completo e inspiración en [Catálogo de animaciones](../guides/animations-catalog.md) y [guía de animaciones](../guides/animations.md).
+
 ## Relacionado
 
 - [Índice de componentes](README.md)

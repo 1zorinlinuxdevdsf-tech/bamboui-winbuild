@@ -19,10 +19,48 @@ constexpr float kPi = 3.14159265358979323846f;
 
 float clamp01(float u) { return u < 0.0f ? 0.0f : (u > 1.0f ? 1.0f : u); }
 
+// A normalized damped spring response, 0 at u=0 and exactly 1 at u=1 so it can
+// be baked into frames like any other easing. Overshoot is the visible part.
+float spring_value(float u, float damping, float frequency) {
+    const auto raw = [&](float x) {
+        return 1.0f - std::exp(-damping * x) * std::cos(frequency * x);
+    };
+    const float residual = 1.0f - raw(1.0f);
+    return raw(u) + residual * u;
+}
+
+float out_bounce(float u) {
+    constexpr float n1 = 7.5625f;
+    constexpr float d1 = 2.75f;
+    if (u < 1.0f / d1) return n1 * u * u;
+    if (u < 2.0f / d1) {
+        const float x = u - 1.5f / d1;
+        return n1 * x * x + 0.75f;
+    }
+    if (u < 2.5f / d1) {
+        const float x = u - 2.25f / d1;
+        return n1 * x * x + 0.9375f;
+    }
+    const float x = u - 2.625f / d1;
+    return n1 * x * x + 0.984375f;
+}
+
 // The easing vocabulary is closed on purpose: a clip names one of these, so a
-// new animation never needs new C++.
+// new animation never needs new C++. Any unknown name falls back to identity.
 float ease_value(std::string_view name, float u) {
     u = clamp01(u);
+    if (name == "linear") return u;
+
+    // Quad
+    if (name == "in_quad") return u * u;
+    if (name == "out_quad") {
+        const float x = 1.0f - u;
+        return 1.0f - x * x;
+    }
+    if (name == "in_out_quad") {
+        return u < 0.5f ? 2.0f * u * u : 1.0f - std::pow(-2.0f * u + 2.0f, 2.0f) * 0.5f;
+    }
+    // Cubic
     if (name == "in_cubic") return u * u * u;
     if (name == "out_cubic") {
         const float inverse = 1.0f - u;
@@ -31,22 +69,117 @@ float ease_value(std::string_view name, float u) {
     if (name == "in_out_cubic") {
         return u < 0.5f ? 4.0f * u * u * u : 1.0f - std::pow(-2.0f * u + 2.0f, 3.0f) * 0.5f;
     }
+    // Quart
+    if (name == "in_quart") return u * u * u * u;
+    if (name == "out_quart") {
+        const float x = 1.0f - u;
+        return 1.0f - x * x * x * x;
+    }
+    if (name == "in_out_quart") {
+        return u < 0.5f ? 8.0f * u * u * u * u
+                        : 1.0f - std::pow(-2.0f * u + 2.0f, 4.0f) * 0.5f;
+    }
+    // Quint
+    if (name == "in_quint") return std::pow(u, 5.0f);
     if (name == "out_quint") {
         const float inverse = 1.0f - u;
         return 1.0f - std::pow(inverse, 5.0f);
     }
-    if (name == "in_out_sine") {
-        return 0.5f - 0.5f * std::cos(u * kPi);
+    if (name == "in_out_quint") {
+        return u < 0.5f ? 16.0f * std::pow(u, 5.0f)
+                        : 1.0f - std::pow(-2.0f * u + 2.0f, 5.0f) * 0.5f;
     }
-    // Overshoot: the value passes its target and settles back. Baked into the
-    // frames, so the runtime still only ever lerps.
+    // Sine
+    if (name == "in_sine") return 1.0f - std::cos(u * kPi * 0.5f);
+    if (name == "out_sine") return std::sin(u * kPi * 0.5f);
+    if (name == "in_out_sine") return 0.5f - 0.5f * std::cos(u * kPi);
+    // Expo
+    if (name == "in_expo") {
+        return u <= 0.0f ? 0.0f : std::pow(2.0f, 10.0f * u - 10.0f);
+    }
+    if (name == "out_expo") {
+        return u >= 1.0f ? 1.0f : 1.0f - std::pow(2.0f, -10.0f * u);
+    }
+    if (name == "in_out_expo") {
+        if (u <= 0.0f) return 0.0f;
+        if (u >= 1.0f) return 1.0f;
+        return u < 0.5f ? std::pow(2.0f, 20.0f * u - 10.0f) * 0.5f
+                        : (2.0f - std::pow(2.0f, -20.0f * u + 10.0f)) * 0.5f;
+    }
+    // Circ
+    if (name == "in_circ") return 1.0f - std::sqrt(std::max(0.0f, 1.0f - u * u));
+    if (name == "out_circ") {
+        const float x = u - 1.0f;
+        return std::sqrt(std::max(0.0f, 1.0f - x * x));
+    }
+    if (name == "in_out_circ") {
+        return u < 0.5f
+                   ? (1.0f - std::sqrt(std::max(0.0f, 1.0f - 4.0f * u * u))) * 0.5f
+                   : (std::sqrt(std::max(0.0f, 1.0f - std::pow(-2.0f * u + 2.0f, 2.0f))) + 1.0f) * 0.5f;
+    }
+    // Back (overshoot)
+    if (name == "in_back") {
+        constexpr float c1 = 1.70158f;
+        constexpr float c3 = c1 + 1.0f;
+        return c3 * u * u * u - c1 * u * u;
+    }
     if (name == "out_back") {
         constexpr float c1 = 1.70158f;
         constexpr float c3 = c1 + 1.0f;
         const float x = u - 1.0f;
         return 1.0f + c3 * x * x * x + c1 * x * x;
     }
+    if (name == "in_out_back") {
+        constexpr float c1 = 1.70158f;
+        constexpr float c2 = c1 * 1.525f;
+        if (u < 0.5f) {
+            const float x = 2.0f * u;
+            return (x * x * ((c2 + 1.0f) * x - c2)) * 0.5f;
+        }
+        const float x = 2.0f * u - 2.0f;
+        return (x * x * ((c2 + 1.0f) * x + c2) + 2.0f) * 0.5f;
+    }
+    // Elastic / bounce
+    if (name == "out_elastic") {
+        if (u <= 0.0f) return 0.0f;
+        if (u >= 1.0f) return 1.0f;
+        constexpr float c4 = (2.0f * kPi) / 3.0f;
+        return std::pow(2.0f, -10.0f * u) * std::sin((u * 10.0f - 0.75f) * c4) + 1.0f;
+    }
+    if (name == "in_elastic") {
+        if (u <= 0.0f) return 0.0f;
+        if (u >= 1.0f) return 1.0f;
+        constexpr float c4 = (2.0f * kPi) / 3.0f;
+        return -std::pow(2.0f, 10.0f * u - 10.0f) *
+               std::sin((u * 10.0f - 10.75f) * c4);
+    }
+    if (name == "in_out_elastic") {
+        if (u <= 0.0f) return 0.0f;
+        if (u >= 1.0f) return 1.0f;
+        constexpr float c5 = (2.0f * kPi) / 4.5f;
+        if (u < 0.5f) {
+            return -(std::pow(2.0f, 20.0f * u - 10.0f) *
+                     std::sin((20.0f * u - 11.125f) * c5)) * 0.5f;
+        }
+        return (std::pow(2.0f, -20.0f * u + 10.0f) *
+                std::sin((20.0f * u - 11.125f) * c5)) * 0.5f + 1.0f;
+    }
+    if (name == "out_bounce") return out_bounce(u);
+    if (name == "in_bounce") return 1.0f - out_bounce(1.0f - u);
+    if (name == "in_out_bounce") {
+        return u < 0.5f ? (1.0f - out_bounce(1.0f - 2.0f * u)) * 0.5f
+                        : (1.0f + out_bounce(2.0f * u - 1.0f)) * 0.5f;
+    }
+    // Springs (damped oscillator baked into the frame table)
+    if (name == "spring_soft") return spring_value(u, 5.5f, 9.5f);
+    if (name == "spring_snappy") return spring_value(u, 9.0f, 14.0f);
     return u;
+}
+
+bool known_trigger(std::string_view trigger) {
+    return trigger == "hover" || trigger == "press" || trigger == "click" ||
+           trigger == "toggle" || trigger == "loop" || trigger == "enter" ||
+           trigger == "exit" || trigger == "state" || trigger == "manual";
 }
 
 std::string string_field(const Value& object, std::string_view key) {
@@ -192,10 +325,14 @@ std::optional<Clip> parse_clip(std::string_view text, std::string* error) {
     clip.scope = string_field(root, "scope");
     clip.target = string_field(root, "target");
     clip.role = string_field(root, "role");
+    clip.trigger = string_field(root, "trigger");
+    clip.description = string_field(root, "description");
+    clip.inspiration = string_field(root, "inspiration");
     clip.source = string_field(root, "source");
     clip.tick_rate = int(number_field(root, "tick_rate", 60.0));
     clip.paint_hz = float(number_field(root, "paint_hz", 0.0));
     clip.loop = bool_field(root, "loop", false);
+    clip.direct = bool_field(root, "direct", false);
 
     const bool has_duration = root.get("duration_ms") != nullptr;
     const double duration_ms = number_field(root, "duration_ms", 0.0);
@@ -225,6 +362,9 @@ std::optional<Clip> parse_clip(std::string_view text, std::string* error) {
     if (clip.tick_rate <= 0) return failure(error, "\"tick_rate\" must be positive");
     if (clip.paint_hz < 0.0f)
         return failure(error, "\"paint_hz\" must be zero or positive");
+    if (!clip.trigger.empty() && !known_trigger(clip.trigger)) {
+        return failure(error, "unknown \"trigger\": " + clip.trigger);
+    }
 
     // Dense tables first, so a clip can ship its channels and still add keys.
     if (const Value* channels = root.get("channels")) {

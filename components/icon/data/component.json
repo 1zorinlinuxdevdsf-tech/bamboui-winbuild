@@ -8,5 +8,9 @@
     "name": { "type": "string", "default": "home" },
     "size": { "type": "number", "default": 20 },
     "color": { "type": "string", "default": "" }
+  },
+  "animations": {
+    "hover": "icon/feedback/hover_pop",
+    "press": "icon/feedback/press_tap"
   }
 }

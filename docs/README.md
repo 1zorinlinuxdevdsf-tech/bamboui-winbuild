@@ -65,7 +65,8 @@ int main() {
 | [Sombras](guides/shadows.md) | El sistema único de sombras: presets, dirección, dispersión por eje, intensidad y opacidad. |
 | [Overlays, menús y tooltips](guides/overlays-menus-tooltips.md) | `overlay`, `contextmenu`, `select`, `tooltip` y `Ui::show_overlay()`. |
 | [Arrastrar y soltar](guides/drag-and-drop.md) | Items, grupos, targets, `DropEvent` y `dragdrop::apply()`. |
-| [Animaciones](guides/animations.md) | Clips como datos JSON, clips de estado, transiciones de hover y el lift genérico. |
+| [Animaciones](guides/animations.md) | Clips como datos JSON, easings, canales, roles de manifiesto, hover interpolado opt-in, motion helpers y lift. |
+| [Catálogo de animaciones](guides/animations-catalog.md) | Los 79 clips (13 históricos + 66 nuevos): id, trigger, qué hace, componente que los reproduce e inspiración con enlaces; galería `examples/anim_gallery/`. |
 | [Imágenes, iconos y formas](guides/images-icons-shapes.md) | `imagecontainer`, `gifviewer`, el pack de iconos SVG, `shapes` y blur de fondo. |
 | [Embebido](guides/embedding.md) | `Embedded::offscreen/overlay/attach`, el ABI C y cuándo no usar `App::run()`. |
 | [Hot-reload](guides/hot-reload.md) | Editar la vista con la ventana abierta: módulo compartido, REPL en proceso y contrato ABI. |

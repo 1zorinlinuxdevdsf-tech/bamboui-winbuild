@@ -48,6 +48,14 @@ Tabla generada desde `components/dragdrop/data/component.json`: tipo y default e
 | `radius` | number | `0` |
 | `clip` | boolean | `false` |
 
+## Animaciones enlazadas
+
+- Rol `hover` → clip `dragdrop/feedback/hover_target` (cableado automático por el registro).
+- Rol `loop` → clip `dragdrop/loop/drop_breathe` (cableado automático por el registro).
+- Rol `click` → clip `dragdrop/click/snap_bounce` (cableado automático por el registro).
+
+Son datos del manifiesto: cambiarlas recarga en caliente con la ventana abierta. Catálogo completo e inspiración en [Catálogo de animaciones](../guides/animations-catalog.md) y [guía de animaciones](../guides/animations.md).
+
 ## Relacionado
 
 - [Índice de componentes](README.md)

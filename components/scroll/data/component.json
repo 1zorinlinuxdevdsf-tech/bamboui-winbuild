@@ -74,5 +74,9 @@
     "scrollbar_track_glass_shadow": { "type": "number", "default": 1 },
     "scrollbar_track_glass_opacity": { "type": "number", "default": 1 },
     "scroll_key": { "type": "string", "default": "" }
+  },
+  "animations": {
+    "enter": "scroll/enter/viewport_reveal",
+    "hover": "scroll/feedback/hover_lift"
   }
 }

@@ -34,6 +34,7 @@ public:
     bool reload_if_changed();
 
     [[nodiscard]] const Clip* find(std::string_view id) const;
+    [[nodiscard]] std::vector<const Clip*> clips() const;
     [[nodiscard]] size_t size() const { return m_clips.size(); }
     void clear() { m_clips.clear(); m_hashes.clear(); m_roots.clear(); }
 

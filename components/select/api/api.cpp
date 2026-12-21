@@ -1,5 +1,6 @@
 #include <bamboo/components/select/SelectApi.hpp>
 
+#include <bamboo/anim/Motion.hpp>
 #include <bamboo/components/button/ButtonApi.hpp>
 #include <bamboo/components/contextmenu/ContextMenuApi.hpp>
 #include <bamboo/components/select/SelectLogic.hpp>
@@ -78,6 +79,12 @@ Element build(Ui& ui, const SelectProps& props) {
         ui.state().set_bool(key, false);
         ui.request_repaint();
     });
+    // The dropdown panel owns the entrance clip bound to the "menu_drop" role;
+    // the root select keeps its own hover/press motion from the generic roles.
+    const std::string menu_clip(ui.components().animation("select", "menu_drop"));
+    if (!menu_clip.empty()) {
+        anim::motion_enter(ui, panel_el, "select", "menu_drop", menu_clip);
+    }
     root.child(panel_el);
     return root;
 }

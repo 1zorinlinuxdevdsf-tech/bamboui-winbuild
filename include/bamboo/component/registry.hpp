@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace bamboo {
 
@@ -59,6 +60,9 @@ public:
     // component do not pay it mid-frame. App::run schedules it itself.
     void preload_parsed() const;
     [[nodiscard]] size_t size() const;
+    // Registered component ids, sorted. Data-driven galleries and catalog
+    // tests use it to walk every manifest without naming components.
+    [[nodiscard]] std::vector<std::string> ids() const;
 
 private:
     struct Component {

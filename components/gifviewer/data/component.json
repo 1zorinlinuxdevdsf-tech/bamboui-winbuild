@@ -19,5 +19,9 @@
     "border_color": { "type": "string", "default": "" },
     "background": { "type": "string", "default": "" },
     "opacity": { "type": "number", "default": 1 }
+  },
+  "animations": {
+    "enter": "gifviewer/enter/reveal",
+    "hover": "gifviewer/feedback/hover_zoom"
   }
 }

@@ -1,5 +1,6 @@
 #include "TitlebarUi.hpp"
 
+#include <bamboo/anim/Motion.hpp>
 #include <bamboo/component/entry.hpp>
 #include <bamboo/components/icon/IconApi.hpp>
 #include <bamboo/components/titlebar/TitlebarApi.hpp>
@@ -282,6 +283,10 @@ Element build(Ui& ui, const TitlebarProps& props) {
             hs.bg = with_alpha(fg, 26.0f / 255.0f);
         }
         btn.hover_style(hs);
+        const std::string hover_clip(ui.components().animation("titlebar", "btn_hover"));
+        if (!hover_clip.empty()) {
+            anim::motion_hover(ui, btn, "titlebar", "btn_hover", hover_clip);
+        }
         if (cb) btn.on_click(std::move(cb));
         return btn;
     };

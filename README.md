@@ -126,6 +126,8 @@ shaders/                         WGSL, compiled into a header at configure time
 examples/                        host windows that consume components
 ```
 
+Animations are data too: 79 JSON clips live in `animations/` (state, hover/press/click, entrances, loops, shake, spring easings), are validated and embedded by CMake, and are catalogued with sources and triggers in [docs/guides/animations-catalog.md](docs/guides/animations-catalog.md). `examples/anim_gallery/` (`bamboo_anim_gallery_example`) shows every clip with real interaction. See [docs/guides/animations.md](docs/guides/animations.md) for the runtime (progress/direct channels, opt-in hover interpolation, generic manifest wiring, lift).
+
 See the [official documentation](docs/README.md) — start with [Creating a component](docs/components/creating-a-component.md) for the folder and manifest contract, and the [component index](docs/components/README.md) for every component and its props.
 
 ## License

@@ -49,9 +49,11 @@ Tabla generada desde `components/switch/data/component.json`: tipo y default exa
 
 ## Animaciones enlazadas
 
-- Rol `state` → clip `switch/state/thumb`
+- Rol `state` → clip `switch/state/thumb` (consumido por el componente con `ui.anim().step()`).
+- Rol `hover` → clip `switch/feedback/hover_halo` (cableado automático por el registro).
+- Rol `press` → clip `switch/feedback/press_squish` (cableado automático por el registro).
 
-Son datos del manifiesto: cambiarlas recarga en caliente con la ventana abierta (ver [guía de animaciones](../guides/animations.md)).
+Son datos del manifiesto: cambiarlas recarga en caliente con la ventana abierta. Catálogo completo e inspiración en [Catálogo de animaciones](../guides/animations-catalog.md) y [guía de animaciones](../guides/animations.md).
 
 ## Relacionado
 

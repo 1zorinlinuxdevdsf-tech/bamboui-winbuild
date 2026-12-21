@@ -36,5 +36,10 @@
     "shadow_intensity": { "type": "number", "default": 1 },
     "shadow_opacity": { "type": "number", "default": 1 },
     "shadow_color": { "type": "string", "default": "" }
+  },
+  "animations": {
+    "menu_drop": "select/enter/menu_drop",
+    "hover": "select/feedback/hover_lift",
+    "press": "select/feedback/press_sink"
   }
 }

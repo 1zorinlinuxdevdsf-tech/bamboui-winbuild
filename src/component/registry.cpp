@@ -4,6 +4,8 @@
 #include <bamboo/core/frame.hpp>
 #include <bamboo/core/log.hpp>
 
+#include "anim/wiring.hpp"
+
 #include <utility>
 
 namespace bamboo {
@@ -167,6 +169,7 @@ Element ComponentRegistry::create(std::string_view id, Ui& ui, const Props& prop
     // core uses it to resolve per-component paint transitions (hover).
     if (root.valid()) {
         detail::frame().node(root.id()).component = man->id;
+        anim::wire_component_animations(ui, *man, root, merged);
         const std::string name = merged.string("name", "");
         if (!name.empty()) {
             bool editable = false;
@@ -177,5 +180,15 @@ Element ComponentRegistry::create(std::string_view id, Ui& ui, const Props& prop
 }
 
 size_t ComponentRegistry::size() const { return m_components.size(); }
+
+std::vector<std::string> ComponentRegistry::ids() const {
+    std::vector<std::string> out;
+    out.reserve(m_components.size());
+    for (const auto& [id, comp] : m_components) {
+        (void)comp;
+        out.push_back(id);
+    }
+    return out;
+}
 
 } // namespace bamboo

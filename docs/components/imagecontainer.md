@@ -44,6 +44,13 @@ Tabla generada desde `components/imagecontainer/data/component.json`: tipo y def
 | `background` | string | `""` |
 | `opacity` | number | `1` |
 
+## Animaciones enlazadas
+
+- Rol `hover` → clip `imagecontainer/feedback/hover_zoom` (cableado automático por el registro).
+- Rol `loop` → clip `imagecontainer/loop/ken_burns` (cableado automático por el registro).
+
+Son datos del manifiesto: cambiarlas recarga en caliente con la ventana abierta. Catálogo completo e inspiración en [Catálogo de animaciones](../guides/animations-catalog.md) y [guía de animaciones](../guides/animations.md).
+
 ## Relacionado
 
 - [Índice de componentes](README.md)

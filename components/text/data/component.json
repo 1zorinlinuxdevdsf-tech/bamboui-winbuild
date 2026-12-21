@@ -15,5 +15,9 @@
     "line_clamp": { "type": "number", "default": 0 },
     "markdown": { "type": "boolean", "default": true },
     "selectable": { "type": "boolean", "default": true }
+  },
+  "animations": {
+    "enter": "text/enter/fade_rise",
+    "loop": "text/loop/soft_breathe"
   }
 }

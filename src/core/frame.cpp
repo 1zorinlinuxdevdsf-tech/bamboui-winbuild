@@ -67,6 +67,12 @@ NodeId Frame::create(NodeKind kind, std::string_view text) {
     n.motion_press_clip.clear();
     n.motion_press_key.clear();
     n.motion_on_press = false;
+    n.motion_click_clip.clear();
+    n.motion_click_key.clear();
+    n.motion_on_click = false;
+    n.motion_click_toggle = false;
+    n.motion_alt_clip.clear();
+    n.motion_alt_key.clear();
     n.key.clear();
     n.scroll_key.clear();
     n.resize_key.clear();

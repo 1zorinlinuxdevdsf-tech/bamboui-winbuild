@@ -157,5 +157,9 @@
       "type": "number",
       "default": 0.0
     }
+  },
+  "animations": {
+    "enter": "effects/enter/glass_reveal",
+    "loop": "effects/loop/glass_breathe"
   }
 }

@@ -713,6 +713,15 @@ sus handlers antes que a los campos de texto del host. Ver la guía
 [Crear un componente](creating-a-component.md) §«Componentes que son apps
 completas».
 
+## Animaciones enlazadas
+
+- Rol `caret` → clip `code_editor/state/caret` (consumido por el componente/host con `ui.components().animation()`).
+- Rol `caret_line` → clip `code_editor/state/caret_line` (consumido por el componente/host con `ui.components().animation()`).
+- Rol `caret_loop` → clip `code_editor/loop/caret_pulse` (consumido por el componente/host con `ui.components().animation()`).
+- Rol `enter` → clip `code_editor/enter/editor_reveal` (cableado automático por el registro).
+
+Son datos del manifiesto: cambiarlas recarga en caliente con la ventana abierta. Catálogo completo e inspiración en [Catálogo de animaciones](../guides/animations-catalog.md) y [guía de animaciones](../guides/animations.md).
+
 ## Relacionado
 
 - [Índice de componentes](README.md)

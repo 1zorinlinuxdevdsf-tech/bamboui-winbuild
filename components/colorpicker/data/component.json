@@ -11,5 +11,9 @@
     "show_presets": { "type": "boolean", "default": true },
     "alpha": { "type": "number", "default": 1.0 },
     "state_key": { "type": "string", "default": "colorpicker" }
+  },
+  "animations": {
+    "enter": "colorpicker/enter/palette_pop",
+    "click": "colorpicker/click/swatch_pop"
   }
 }

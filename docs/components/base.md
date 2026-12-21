@@ -44,6 +44,12 @@ Tabla generada desde `components/base/data/component.json`: tipo y default exact
 | `scrollbar_track_color` | string | `""` |
 | `scroll_key` | string | `""` |
 
+## Animaciones enlazadas
+
+- Rol `enter` → clip `base/enter/surface_fade` (cableado automático por el registro).
+
+Son datos del manifiesto: cambiarlas recarga en caliente con la ventana abierta. Catálogo completo e inspiración en [Catálogo de animaciones](../guides/animations-catalog.md) y [guía de animaciones](../guides/animations.md).
+
 ## Relacionado
 
 - [Índice de componentes](README.md)

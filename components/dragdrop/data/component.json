@@ -23,5 +23,10 @@
     "border_color": { "type": "string", "default": "" },
     "radius": { "type": "number", "default": 0 },
     "clip": { "type": "boolean", "default": false }
+  },
+  "animations": {
+    "hover": "dragdrop/feedback/hover_target",
+    "loop": "dragdrop/loop/drop_breathe",
+    "click": "dragdrop/click/snap_bounce"
   }
 }

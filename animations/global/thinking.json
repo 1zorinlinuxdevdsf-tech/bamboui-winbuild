@@ -4,7 +4,9 @@
   "scope": "global",
   "target": "*",
   "role": "state",
+  "trigger": "loop",
   "description": "Paint-only Thinking label pulse: 1.8s ease-in-out opacity 0.55 -> 1 -> 0.55, matching Boreal's label-pulse animation.",
+  "inspiration": "Vercel v0 iOS app — https://vercel.com/blog/how-we-built-the-v0-ios-app",
   "tick_rate": 120,
   "loop": true,
   "keys": [

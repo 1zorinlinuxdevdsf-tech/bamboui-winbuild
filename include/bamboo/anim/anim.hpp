@@ -1,12 +1,14 @@
 #pragma once
 #include <bamboo/anim/AnimClip.hpp>
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace bamboo {
 
@@ -124,6 +126,12 @@ public:
     void snap(std::string_view key, float target);
 
     [[nodiscard]] const anim::Clip* clip(std::string_view id) const;
+    // Every known clip, sorted by id (embedded set with disk overrides). Used
+    // by galleries and catalog tests to enumerate animations from data.
+    [[nodiscard]] std::vector<const anim::Clip*> clips() const;
+    // Host clock. Defaults to the steady clock; tests can swap in a fake one
+    // to advance every player deterministically without sleeping.
+    void set_clock(std::function<double()> clock);
     [[nodiscard]] double now() const;
 
     // Eased value of a transition that started at `start`, for paint-time
@@ -166,6 +174,7 @@ private:
     };
 
     void ensure_loaded() const;
+    [[nodiscard]] double now_seconds() const;
     [[nodiscard]] std::string instance_key(std::string_view component, std::string_view role);
     void retarget(Player& player, float target, double now);
     [[nodiscard]] AnimStep sampled(const std::string& key, const anim::Clip* clip,
@@ -182,6 +191,7 @@ private:
     double m_wake = 0.0;
     double m_last_poll = 0.0;
     bool m_live = false;
+    std::function<double()> m_clock;
     // Lazily loaded on first use, including from const accessors.
     mutable bool m_loaded = false;
 };

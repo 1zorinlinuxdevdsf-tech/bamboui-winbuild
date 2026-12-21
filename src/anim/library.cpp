@@ -189,4 +189,14 @@ const Clip* Library::find(std::string_view id) const {
     return it == m_clips.end() ? nullptr : &it->second;
 }
 
+std::vector<const Clip*> Library::clips() const {
+    std::vector<const Clip*> out;
+    out.reserve(m_clips.size());
+    for (const auto& [id, clip] : m_clips) {
+        (void)id;
+        out.push_back(&clip);
+    }
+    return out;
+}
+
 } // namespace bamboo::anim

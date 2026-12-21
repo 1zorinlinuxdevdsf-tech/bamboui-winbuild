@@ -60,6 +60,13 @@ Tabla generada desde `components/tooltip/data/component.json`: tipo y default ex
 | `shadow_opacity` | number | `1` |
 | `shadow_color` | string | `""` |
 
+## Animaciones enlazadas
+
+- Rol `enter` → clip `tooltip/enter/rise_fade` (cableado automático por el registro).
+- Rol `exit` → clip `tooltip/exit/fade_down` (consumido por el componente/host con `ui.components().animation()`).
+
+Son datos del manifiesto: cambiarlas recarga en caliente con la ventana abierta. Catálogo completo e inspiración en [Catálogo de animaciones](../guides/animations-catalog.md) y [guía de animaciones](../guides/animations.md).
+
 ## Relacionado
 
 - [Índice de componentes](README.md)

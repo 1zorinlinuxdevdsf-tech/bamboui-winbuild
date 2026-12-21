@@ -1809,9 +1809,25 @@ bool ensure_caret_visible(AppState& state, NodeId id) {
 void begin_hover_transition(AppState& state, Node& node, float target) {
     if (!node.has_hover_style) return;
 
-    // Hover must be immediate (no blend delay) to feel responsive like scroll/resize.
-    // Snapping eliminates lag, double-hover artifacts, and stuck mid-transition states.
-    node.hover_clip.clear();
+    // Opt-in smooth hover: a node that declares hover_transition(clip) blends
+    // style -> hover_style frame by frame with that clip. Nodes without it
+    // keep the instant snap (responsive, and the default for every component
+    // that did not ask for a blend).
+    if (state.anim().live() && !node.hover_clip.empty()) {
+        const double now = state.anim().now();
+        float current = node.hover_mix;
+        if (node.hover_from != node.hover_to && node.hover_start > 0.0) {
+            current = state.anim().mix(node.component, node.hover_clip, node.hover_from,
+                                       node.hover_to, node.hover_start);
+        }
+        node.hover_from = std::clamp(current, 0.0f, 1.0f);
+        node.hover_to = target;
+        node.hover_start = now;
+        node.hover_mix = node.hover_from;
+        state.m_needs_render = true;
+        return;
+    }
+
     node.hover_from = target;
     node.hover_to = target;
     node.hover_start = state.anim().now();
@@ -1890,11 +1906,24 @@ void update_motion_press(AppState& state, NodeId target) {
 // Advances the hover transitions that are still running and asks for a
 // repaint while any of them is mid-flight. Paint only: no layout, no rebuild.
 void advance_hover(AppState& state) {
-    // Hover is now instant (snapped in begin_hover_transition), no per-frame mixing needed.
-    // This function can remain as a no-op since hover_mix is always at target.
     if (!state.anim().live()) return;
-    // No mixing needed - hover is always at target after begin_hover_transition snap.
-    (void)state; // suppress unused warning
+    const double now = state.anim().now();
+    for (NodeId id = 0; id < state.frame.node_count(); ++id) {
+        Node& node = state.frame.node(id);
+        if (!node.has_hover_style || node.hover_clip.empty()) continue;
+        if (node.hover_mix == node.hover_to) continue;
+        const anim::Clip* clip = state.anim().clip(node.hover_clip);
+        const double duration = clip ? double(clip->duration) : 0.0;
+        if (!clip || duration <= 0.0 || now - node.hover_start >= duration) {
+            node.hover_mix = node.hover_to;
+        } else {
+            node.hover_mix = std::clamp(
+                state.anim().mix(node.component, node.hover_clip, node.hover_from,
+                                 node.hover_to, node.hover_start),
+                0.0f, 1.0f);
+        }
+        state.m_needs_render = true;
+    }
 }
 
 // Paint-only action motion: sample every node that owns a motion player and
@@ -1902,8 +1931,38 @@ void advance_hover(AppState& state) {
 void advance_motion(AppState& state) {
     if (!state.anim().live()) return;
     bool visible = false;
+
+    const auto apply_step = [](const AnimStep& step, float& offset_x, float& offset_y,
+                               float& anim_scale, float& opacity, bool& playing) {
+        if (!step.clip()) return;
+        if (step.clip()->direct) {
+            // Direct clips publish absolute values over the clip phase.
+            offset_x += step.channel("offset_x", 0.0f);
+            offset_y += step.channel("offset_y", 0.0f);
+            anim_scale *= step.channel("scale", 1.0f);
+            const float op = step.channel("opacity", -1.0f);
+            if (op >= 0.0f) opacity = op;
+        } else {
+            const float t = step.t();
+            const float scale = step.channel("scale", 1.0f);
+            offset_x += step.channel("offset_x", 0.0f) * t;
+            offset_y += step.channel("offset_y", 0.0f) * t;
+            anim_scale *= 1.0f + (scale - 1.0f) * t;
+            // Sample opacity at the player's eased progress, not at the raw
+            // phase: a settled player reports phase 1.0 even when its target
+            // is 0, which used to paint the clip's final opacity at rest.
+            const float op = step.clip()->sample("opacity", t, -1.0f);
+            if (op >= 0.0f) opacity = op;
+        }
+        if (step.playing()) playing = true;
+    };
+
     for (NodeId id = 0; id < state.frame.node_count(); ++id) {
         Node& node = state.frame.node(id);
+        if (node.motion_key.empty() && node.motion_alt_key.empty() &&
+            node.motion_press_key.empty() && node.motion_click_key.empty()) {
+            continue;
+        }
 
         float offset_x = 0.0f, offset_y = 0.0f, anim_scale = 1.0f;
         float opacity = -1.0f;
@@ -1911,22 +1970,13 @@ void advance_motion(AppState& state) {
 
         if (!node.motion_key.empty()) {
             state.anim().touch(node.motion_key);
-            const AnimStep step = state.anim().sample(node.motion_key);
-            if (step.clip()) {
-                const float t = step.t();
-                const float scale = step.channel("scale", 1.0f);
-                offset_x += step.channel("offset_x", 0.0f) * t;
-                offset_y += step.channel("offset_y", 0.0f) * t;
-                anim_scale *= 1.0f + (scale - 1.0f) * t;
-                // Sample opacity at the player's value, not at the clip phase:
-                // a settled motion reports phase 1.0 even when its target is
-                // 0, which used to paint the clip's final opacity at rest, and
-                // a retarget restarts the phase, which made it flash on start.
-                float op = -1.0f;
-                if (step.clip()) op = step.clip()->sample("opacity", t, -1.0f);
-                if (op >= 0.0f) opacity = op;
-                if (step.playing()) playing = true;
-            }
+            apply_step(state.anim().sample(node.motion_key), offset_x, offset_y,
+                       anim_scale, opacity, playing);
+        }
+        if (!node.motion_alt_key.empty()) {
+            state.anim().touch(node.motion_alt_key);
+            apply_step(state.anim().sample(node.motion_alt_key), offset_x, offset_y,
+                       anim_scale, opacity, playing);
         }
         if (!node.motion_press_key.empty()) {
             state.anim().touch(node.motion_press_key);
@@ -1935,23 +1985,20 @@ void advance_motion(AppState& state) {
                 const float tgt = state.anim().target(node.motion_press_key);
                 const float t = step.t();
                 // Only apply press motion while it is active or settling back.
-                // Nodes with no hover motion (e.g. capsule) always apply their
+                // Nodes with no other motion (e.g. capsule) always apply their
                 // rest opacity so they disappear once released.
-                const bool hasHover = !node.motion_key.empty();
-                if (tgt > 0.0f || t > 0.0001f || !hasHover) {
-                    const float scale = step.channel("scale", 1.0f);
-                    offset_x += step.channel("offset_x", 0.0f) * t;
-                    offset_y += step.channel("offset_y", 0.0f) * t;
-                    anim_scale *= 1.0f + (scale - 1.0f) * t;
-                    float op = -1.0f;
-                    if (step.clip()) op = step.clip()->sample("opacity", t, -1.0f);
-                    if (op >= 0.0f) opacity = op;
-                    if (step.playing()) playing = true;
+                const bool hasMotion =
+                    !node.motion_key.empty() || !node.motion_alt_key.empty();
+                if (tgt > 0.0f || t > 0.0001f || !hasMotion) {
+                    apply_step(step, offset_x, offset_y, anim_scale, opacity, playing);
                 }
             }
         }
-
-        if (node.motion_key.empty() && node.motion_press_key.empty()) continue;
+        if (!node.motion_click_key.empty()) {
+            state.anim().touch(node.motion_click_key);
+            apply_step(state.anim().sample(node.motion_click_key), offset_x, offset_y,
+                       anim_scale, opacity, playing);
+        }
 
         // A rebuilt node starts neutral, so an idle player still has to be
         // written back once; only stop repainting when the state is unchanged.
@@ -1965,9 +2012,6 @@ void advance_motion(AppState& state) {
         node.style.anim_offset_y = offset_y;
         node.style.anim_scale = anim_scale;
         if (opacity >= 0.0f) node.style.opacity = opacity;
-        // Paint-only loops keep the frame loop alive while playing; the clip's
-        // paint_hz gate (if any) controls whether the transform actually
-        // changes this frame.
         if (playing) visible = true;
     }
     if (visible) state.m_needs_render = true;
@@ -3619,9 +3663,31 @@ int App::run(const WindowOptions& options, const Theme& theme,
                 st->m_pressed = false;
                 const bool on_editable = st->m_press_editable != kInvalidNode;
                 st->m_press_editable = kInvalidNode;
+                // Copy click-motion state before the handler can rebuild the frame.
+                std::string click_anim_key;
+                bool click_anim_toggle = false;
+                if (!on_editable) {
+                    if (const NodeId cid = input::clickable_at(
+                            st->frame, st->m_mouse_x, st->m_mouse_y);
+                        cid != kInvalidNode) {
+                        const Node& cn = st->frame.node(cid);
+                        if (cn.motion_on_click && !cn.motion_click_key.empty()) {
+                            click_anim_key = cn.motion_click_key;
+                            click_anim_toggle = cn.motion_click_toggle;
+                        }
+                    }
+                }
                 const bool clicked =
                     !on_editable &&
                     input::dispatch_click(st->frame, st->m_mouse_x, st->m_mouse_y);
+                if (!click_anim_key.empty()) {
+                    if (click_anim_toggle) {
+                        st->anim().toggle_target(click_anim_key);
+                    } else {
+                        st->anim().snap(click_anim_key, 0.0f);
+                        st->anim().set_target(click_anim_key, 1.0f);
+                    }
+                }
                 if (click_trace) {
                     std::fprintf(stderr, "[click] -> dispatch_click handled=%d on_editable=%d\n",
                                  int(clicked), int(on_editable));

@@ -39,6 +39,13 @@ Tabla generada desde `components/titlebar/data/component.json`: tipo y default e
 | `show_maximize` | boolean | `true` |
 | `show_close` | boolean | `true` |
 
+## Animaciones enlazadas
+
+- Rol `enter` → clip `titlebar/enter/bar_slide` (cableado automático por el registro).
+- Rol `btn_hover` → clip `titlebar/feedback/btn_hover` (consumido por el componente/host con `ui.components().animation()`).
+
+Son datos del manifiesto: cambiarlas recarga en caliente con la ventana abierta. Catálogo completo e inspiración en [Catálogo de animaciones](../guides/animations-catalog.md) y [guía de animaciones](../guides/animations.md).
+
 ## Relacionado
 
 - [Índice de componentes](README.md)
