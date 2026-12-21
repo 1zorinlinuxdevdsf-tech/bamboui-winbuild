@@ -181,10 +181,18 @@ cadencia, así el loop no despierta frames de más.
 3. Recompila: la tabla se regenera y el clip entra en vigor. `cmake/BambooAnims.cmake` valida id único, prefijo de scope, trigger conocido, descripción no vacía y presencia de `keys` o `channels`; `tests/anim_test.cpp` valida parseo, manifests, catálogo y reproducción.
 
 La galería `examples/anim_gallery/` (`bamboo_anim_gallery_example`) recorre
-`ui.anim().clips()` y muestra cada clip con su muestra interactiva (hover,
-press, click, loop, entrada), botón «Reproducir», auto-play global, pestañas
-por ámbito y componentes reales (checkbox, switch, slider, input, code editor,
-button) para las animaciones de estado.
+`ui.anim().clips()` y muestra cada clip con una previsualización del objeto
+real de su ámbito: el arquetipo se deriva de `scope` con la tabla declarativa
+`kScopePreviews`/`PreviewKind` de `examples/anim_gallery/view.cpp` (y para
+`global` de `role`/`trigger`/canales), así que cualquier clip nuevo en
+`animations/<scope>/` hereda su preview sin tocar C++. El clip real se aplica
+al objeto con los helpers de `Motion.hpp` (hover, press, click, loop, entrada)
+o, en clips `state`/`exit` con geometría propia, con un player `play`
+determinista que mueve el tick, el thumb o el caret. Cada tarjeta conserva
+botón «Reproducir», auto-play global y pestañas por ámbito; el panel superior
+muestra componentes reales (checkbox, switch, slider, input, code editor,
+button) con interacción real. Las capturas de evidencia viven en
+`examples/anim_gallery/screenshots/`.
 
 Reglas para quien edita clips: un clip de scope switch/target switch solo puede sonar dentro del switch (todo lo demás lleva target asterisco); sin `duration_ms` la duración sale de los frames ((frames menos 1) dividido por tick_rate); y los ids son globales — si collides, renombra, no dupliques.
 
