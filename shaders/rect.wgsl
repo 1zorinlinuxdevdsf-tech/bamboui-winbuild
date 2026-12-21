@@ -19,14 +19,15 @@ struct Instance {
     color: vec4<f32>,         // premultiplied
     border_color: vec4<f32>,  // premultiplied
     radius: vec4<f32>,        // tl, tr, br, bl
-    params: vec4<f32>,        // border_width, -, -, -
+    params: vec4<f32>,        // border_width, superellipse, gradient, p1;
+                              // shadow kind: geometry clip x, y, w, h (w = 0 none)
     shadow: vec4<f32>,        // blur, spread, spread_x, spread_y
     shadow2: vec4<f32>,       // dx, dy, intensity, opacity
     shadow_color: vec4<f32>,  // premultiplied
     clip: vec4<f32>,          // x, y, w, h; w/h <= 0 means no clip
     shape: vec4<f32>,         // kind (0 rect, 1 line, 2 polygon, 3 ellipse,
-                              // 5 underline), half line width, angle (rad),
-                              // polygon sides / underline pattern
+                              // 4 shadow, 5 underline), half line width,
+                              // angle (rad), polygon sides / underline pattern
     grad_from: vec4<f32>,     // premultiplied gradient start
     grad_to: vec4<f32>,       // premultiplied gradient end
     grad_axis: vec4<f32>,     // xy fill axis, zw border-gradient axis
@@ -97,33 +98,42 @@ fn vs_main(@builtin(vertex_index) vid: u32,
     // Clip by shrinking the geometry to the visible rect, not by discarding
     // fragments: an offscreen row ends up with no rasterised area at all, and
     // the fragment shader never needs an early-out.
+    var lo = origin;
+    var hi = origin + size;
     if (inst.clip.z > 0.0 && inst.clip.w > 0.0) {
-        let lo = max(origin, vec2<f32>(inst.clip.x, inst.clip.y));
-        let hi = min(origin + size,
-                     vec2<f32>(inst.clip.x + inst.clip.z, inst.clip.y + inst.clip.w));
-        if (hi.x <= lo.x || hi.y <= lo.y) {
-            // Entirely clipped: park every vertex outside the clip volume.
-            var culled: VSOut;
-            culled.position = vec4<f32>(2.0, 2.0, 2.0, 1.0);
-            culled.world = vec2<f32>(0.0);
-            culled.rect = inst.rect;
-            culled.color = inst.color;
-            culled.border_color = inst.border_color;
-            culled.radius = inst.radius;
-            culled.params = inst.params;
-            culled.shadow = inst.shadow;
-            culled.shadow2 = inst.shadow2;
-            culled.shadow_color = inst.shadow_color;
-            culled.shapev = inst.shape;
-            culled.grad_from = inst.grad_from;
-            culled.grad_to = inst.grad_to;
-            culled.grad_axis = inst.grad_axis;
-            culled.simple = 0u;
-            return culled;
-        }
-        origin = lo;
-        size = hi - lo;
+        lo = max(lo, vec2<f32>(inst.clip.x, inst.clip.y));
+        hi = min(hi, vec2<f32>(inst.clip.x + inst.clip.z, inst.clip.y + inst.clip.w));
     }
+    // Shadow instances also carry a geometry slice in params (x, y, w, h).
+    // The renderer cuts the padded quad into strips around the casting node's
+    // opaque interior, so those covered pixels are never rasterised at all.
+    if (inst.shape.x > 3.5 && inst.params.z > 0.0 && inst.params.w > 0.0) {
+        lo = max(lo, vec2<f32>(inst.params.x, inst.params.y));
+        hi = min(hi, vec2<f32>(inst.params.x + inst.params.z,
+                               inst.params.y + inst.params.w));
+    }
+    if (hi.x <= lo.x || hi.y <= lo.y) {
+        // Entirely clipped: park every vertex outside the clip volume.
+        var culled: VSOut;
+        culled.position = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+        culled.world = vec2<f32>(0.0);
+        culled.rect = inst.rect;
+        culled.color = inst.color;
+        culled.border_color = inst.border_color;
+        culled.radius = inst.radius;
+        culled.params = inst.params;
+        culled.shadow = inst.shadow;
+        culled.shadow2 = inst.shadow2;
+        culled.shadow_color = inst.shadow_color;
+        culled.shapev = inst.shape;
+        culled.grad_from = inst.grad_from;
+        culled.grad_to = inst.grad_to;
+        culled.grad_axis = inst.grad_axis;
+        culled.simple = 0u;
+        return culled;
+    }
+    origin = lo;
+    size = hi - lo;
 
     let p = origin + QUAD[vid] * size;
 
@@ -310,8 +320,6 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         }
     }
 
-    let d = shape_distance(in.shapev.x, in.shapev, in.radius, p, half);
-
     // Kind 4 is a pure shadow instance: coverage only, no fill and no ring.
     // Spread moves the silhouette and its radii together, so the shadow keeps
     // the node's shape; several instances stack far to near.
@@ -325,16 +333,28 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         let ds = sd_rounded_box(p - vec2<f32>(in.shadow2.x, in.shadow2.y),
                                 s_half, s_radius);
         let blur = max(in.shadow.x, 0.0);
-        // fwidth may only run in uniform control flow, and this branch depends
-        // on the instance, so the AA width comes from `aa` above. Both are
-        // distance fields with a gradient of one, so it is the same width.
-        let cov = select(1.0 - smoothstep(-blur, blur, ds),
-                         1.0 - smoothstep(-aa, aa, ds), blur <= 0.0);
+        // Outside the falloff the coverage is exactly zero; skip the blend
+        // entirely. Inside the core it is exactly one, so smoothstep is not
+        // needed there either.
+        let edge = select(aa, blur, blur > 0.0);
+        if (ds >= edge) {
+            discard;
+        }
+        var cov = 1.0;
+        if (ds > -edge) {
+            if (blur <= 0.0) {
+                cov = 1.0 - smoothstep(-aa, aa, ds);
+            } else {
+                cov = 1.0 - smoothstep(-blur, blur, ds);
+            }
+        }
         // Intensity pushes the core, opacity dims the whole falloff.
         let lit = min(cov * max(in.shadow2.z, 0.0), 1.0)
                 * clamp(in.shadow2.w, 0.0, 1.0);
         return vec4<f32>(in.shadow_color.rgb * lit, in.shadow_color.a * lit);
     }
+
+    let d = shape_distance(in.shapev.x, in.shapev, in.radius, p, half);
 
     let border_w = max(in.params.x, 0.0);
     let body = 1.0 - smoothstep(-aa, aa, d);

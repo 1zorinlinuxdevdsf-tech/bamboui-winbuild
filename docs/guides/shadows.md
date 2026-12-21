@@ -87,6 +87,10 @@ qué hace cada knob antes de decidir valores en tu app.
 - Máximo 4 capas por nodo; una quinta se ignora en silencio.
 - El blur es analítico en el shader (SDF), no un blur de imagen: una sombra
   enorme cuesta fill-rate, no memoria.
+- En un nodo con relleno opaco, el renderer recorta la geometría de cada capa
+  al halo exterior (el interior que tapa el propio relleno no se rasteriza) y
+  el shader descarta los píxeles fuera del blur. El resultado visual es el
+  mismo que evaluar el quad completo; el coste baja a la banda visible.
 
 ## Siguientes pasos
 

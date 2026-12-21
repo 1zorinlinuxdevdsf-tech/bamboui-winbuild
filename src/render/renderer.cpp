@@ -1119,8 +1119,25 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
              (paint_style.border_gradient.enabled &&
               paint_style.border_gradient.stop_count >= 2));
 
-        // One instance per layer, far to near, before the node's own paint. The
-        // silhouette is this node's rect and radii, so the shadow always
+        // An opaque fill painted after the shadows hides them completely over
+        // its own silhouette. Detect that case so the shadow quad can be cut
+        // into strips around the covered interior (the shader still evaluates
+        // every visible pixel exactly as before).
+        const bool opaque_fill =
+            (!m_partial || damage_intersects(box)) && op >= 0.999999f &&
+            (paint_style.gradient.enabled
+                 ? (paint_style.gradient.from.a == 255 && paint_style.gradient.to.a == 255)
+                 : paint_style.bg.a == 255);
+        const float max_fill_radius =
+            std::max(std::max(paint_style.radius.tl, paint_style.radius.tr),
+                     std::max(paint_style.radius.br, paint_style.radius.bl));
+        // Conservative margin covers the fill's AA edge at any scale.
+        const float hole_inset =
+            max_fill_radius + 1.0f + 0.5f / std::max(scale, 0.001f);
+
+        // One instance per layer (split into up to four geometry strips when
+        // the fill hides its middle), far to near, before the node's own paint.
+        // The silhouette is this node's rect and radii, so the shadow always
         // matches the shape the component draws.
         for (int i = 0; i < paint_style.shadows.count &&
                     (!m_partial || damage_intersects(paint_bounds)) && box.w > 0.0f &&
@@ -1133,12 +1150,12 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
             RectInstance instance{};
             const float shx = snap_pixel(box.x, scale);
             const float shy = snap_pixel(box.y, scale);
-            const float shw = snap_pixel(box.x + box.w, scale) - shx;
-            const float shh = snap_pixel(box.y + box.h, scale) - shy;
+            const float shw = std::max(0.0f, snap_pixel(box.x + box.w, scale) - shx);
+            const float shh = std::max(0.0f, snap_pixel(box.y + box.h, scale) - shy);
             instance.rect[0] = shx;
             instance.rect[1] = shy;
-            instance.rect[2] = std::max(0.0f, shw);
-            instance.rect[3] = std::max(0.0f, shh);
+            instance.rect[2] = shw;
+            instance.rect[3] = shh;
             float gx = 0.0f;
             float gy = 0.0f;
             shadow_growth(layer, gx, gy);
@@ -1147,7 +1164,8 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
             instance.radius[1] = radius.tr;
             instance.radius[2] = radius.br;
             instance.radius[3] = radius.bl;
-            instance.shadow[0] = std::clamp(layer.blur, 0.0f, kMaxShadowBlur);
+            const float blur = std::clamp(layer.blur, 0.0f, kMaxShadowBlur);
+            instance.shadow[0] = blur;
             instance.shadow[1] = layer.spread;
             instance.shadow[2] = layer.spread_x;
             instance.shadow[3] = layer.spread_y;
@@ -1158,7 +1176,45 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
             instance.shape[0] = 4.0f; // shadow-only kind
             write_color(instance.shadow_color, shadow, op);
             write_clip(instance.clip, clip, has_clip);
-            rects.push_back(instance);
+
+            const bool can_hole = opaque_fill && shw > hole_inset * 2.0f &&
+                                  shh > hole_inset * 2.0f;
+            if (!can_hole) {
+                rects.push_back(instance);
+                continue;
+            }
+            // Mirror the vertex shader's padded quad so the strips tile it
+            // exactly. A geometry clip (params xy + wh) trims each strip; the
+            // shared edges use identical coordinates, so every pixel is still
+            // rasterised once with the same interpolated world position.
+            const float grow = std::max(std::max(gx, gy), 0.0f);
+            const float pad = 2.0f + blur + std::fabs(layer.dx) +
+                              std::fabs(layer.dy) + grow;
+            const float qx0 = shx - pad;
+            const float qy0 = shy - pad;
+            const float qx1 = shx + shw + pad;
+            const float qy1 = shy + shh + pad;
+            const float hx0 = std::max(shx + hole_inset, qx0);
+            const float hy0 = std::max(shy + hole_inset, qy0);
+            const float hx1 = std::min(shx + shw - hole_inset, qx1);
+            const float hy1 = std::min(shy + shh - hole_inset, qy1);
+            if (hx1 <= hx0 || hy1 <= hy0) {
+                rects.push_back(instance);
+                continue;
+            }
+            auto emit = [&](float x, float y, float w, float h) {
+                if (w <= 0.0f || h <= 0.0f) return;
+                RectInstance piece = instance;
+                piece.params[0] = x;
+                piece.params[1] = y;
+                piece.params[2] = w;
+                piece.params[3] = h;
+                rects.push_back(piece);
+            };
+            emit(qx0, qy0, qx1 - qx0, hy0 - qy0); // above the hole
+            emit(qx0, hy1, qx1 - qx0, qy1 - hy1); // below the hole
+            emit(qx0, hy0, hx0 - qx0, hy1 - hy0); // left of the hole
+            emit(hx1, hy0, qx1 - hx1, hy1 - hy0); // right of the hole
         }
 
         if ((has_bg || has_border) && (!m_partial || damage_intersects(box))) {

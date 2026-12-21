@@ -68,6 +68,8 @@ private:
         float color[4];
         float border_color[4];
         float radius[4];
+        // Rect kind: border width, superellipse, gradient flag, p1. Shadow
+        // kind (shape.x == 4): geometry clip x, y, w, h (w/h <= 0 = whole quad).
         float params[4];
         // Shadow-only instances (shape.x == 4): blur, spread, spread_x,
         // spread_y, then dx, dy, intensity, opacity.
