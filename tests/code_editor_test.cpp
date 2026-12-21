@@ -1325,6 +1325,88 @@ int main() {
             detail::set_frame(&frame);
         }
 
+        // ── Cursor position snapshot + reactive signal ─────────────────────
+        {
+            TestUi cu_ui;
+            Frame cu_frame;
+            code_editor::CodeEditorProps props;
+            props.name = "cursor_editor";
+            props.value = "alpha\nbeta\n";
+            props.size = 12.0f;
+            cu_frame.begin(600.0f, 400.0f, 1);
+            detail::set_frame(&cu_frame);
+            Element root = code_editor::build(cu_ui, props);
+            cu_frame.append(cu_frame.root(), root.id());
+            layout::compute(cu_frame, cu_frame.root(), 600.0f, 400.0f, 1.0f);
+
+            auto& state = logic::editor_state_for(props.name);
+            code_editor::EditorCursorPosition p = code_editor::cursor_position(props.name);
+            check(p.offset == 0 && p.line == 1 && p.column == 1 &&
+                      p.line_index == 0 && p.column_bytes == 0 && !p.has_selection,
+                  "cursor snapshot starts at 1:1 offset 0");
+
+            const auto& signal = code_editor::cursor_position_signal(props.name);
+            check(signal.get() == p, "cursor signal starts in sync with snapshot");
+
+            state.selection.collapse(8); // "beta": b=6, e=7, t=8 -> line 2, col 3
+            code_editor::ui::input::touch(cu_ui, props, state, false);
+            p = code_editor::cursor_position(props.name);
+            check(p.offset == 8 && p.line == 2 && p.column == 3 &&
+                      p.line_index == 1 && p.column_bytes == 2,
+                  "cursor snapshot maps offsets to 1-based line/column");
+            check(signal.get() == p,
+                  "cursor signal updates on caret movement");
+
+            state.selection.set_range(1, 4);
+            code_editor::ui::input::touch(cu_ui, props, state, false);
+            p = code_editor::cursor_position(props.name);
+            check(p.line == 1 && p.column == 5 && p.column_bytes == 4 &&
+                      p.has_selection && p.selection_start == 1 &&
+                      p.selection_end == 4,
+                  "cursor snapshot exposes selection and byte coordinates");
+            check(signal.get() == p && signal.get().has_selection,
+                  "cursor signal updates on selection changes");
+
+            // Multi-byte UTF-8 counts as one display column while the byte
+            // column stays exact for syntax/decorations.
+            code_editor::CodeEditorProps utf;
+            utf.name = "cursor_utf8";
+            utf.value = "a\xC3\xA9z\n";
+            code_editor::build(cu_ui, utf);
+            auto& utf_state = logic::editor_state_for(utf.name);
+            utf_state.selection.collapse(3); // after "a" + 2-byte "é"
+            code_editor::ui::input::touch(cu_ui, utf, utf_state, false);
+            p = code_editor::cursor_position(utf.name);
+            check(p.line == 1 && p.column == 3 && p.column_bytes == 3 &&
+                      p.offset == 3,
+                  "display column counts Unicode characters; byte column stays byte-based");
+
+            // bind_cursor_text wires a live label with host-owned formatting.
+            Element label = bamboo::text("");
+            code_editor::bind_cursor_text(label, props.name,
+                                          [](const code_editor::EditorCursorPosition& c) {
+                                              return std::to_string(c.line) + ":" +
+                                                     std::to_string(c.column);
+                                          });
+            check(!cu_frame.pending_bindings().empty(),
+                  "bind_cursor_text registers a retained text binding");
+            if (!cu_frame.pending_bindings().empty()) {
+                const auto& binding = cu_frame.pending_bindings().back();
+                check(binding.spec.kind == BindingKind::Text &&
+                          binding.spec.eval_text &&
+                          binding.spec.eval_text() == "1:5",
+                      "bind_cursor_text formats live cursor data");
+            }
+
+            const auto* before_close = &code_editor::cursor_position_signal(props.name);
+            code_editor::close_editor(props.name);
+            const auto* after_close = &code_editor::cursor_position_signal(props.name);
+            check(before_close == after_close,
+                  "cursor signal keeps a stable pointer across close/reopen");
+            code_editor::close_editor(utf.name);
+            detail::set_frame(&frame);
+        }
+
         detail::set_frame(nullptr);
     }
 

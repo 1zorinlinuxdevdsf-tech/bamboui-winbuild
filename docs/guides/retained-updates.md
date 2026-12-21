@@ -134,6 +134,12 @@ text_node.bind_text([&ui] { return ui.state().get_string("status", "listo"); },
                     {}, {"status"});
 ```
 
+Componentes con estado propio también pueden exponer celdas listas para
+bindings; por ejemplo el `code_editor` publica `cursor_position_signal(name)`
+(y el atajo `bind_cursor_text`) para colocar Ln/Col en cualquier status bar
+sin polling ni reconstrucción. Ver
+[Cursor del editor para status bars](editor-cursor-statusbar.md).
+
 ### Temporizadores y animaciones
 
 Un temporizador declarativo ya no necesita pedir paint-only a mano: actualiza

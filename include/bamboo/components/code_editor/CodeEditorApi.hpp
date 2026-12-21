@@ -1,6 +1,8 @@
 #pragma once
 #include <bamboo/components/code_editor/CodeEditorTypes.hpp>
+#include <bamboo/ui/signal.hpp>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -235,6 +237,24 @@ std::vector<BreadcrumbItem> breadcrumb_trail(std::string_view editor_name);
 
 uint32_t caret_offset(std::string_view editor_name);
 uint32_t caret_line(std::string_view editor_name);
+
+// --- Cursor position for host chrome ---------------------------------------
+// Current caret and selection snapshot. The host owns all presentation and
+// formatting (e.g. "Ln X, Col Y", a status-bar chip, a custom indicator):
+// BambooUI only exposes the data and updates bindings efficiently.
+EditorCursorPosition cursor_position(std::string_view editor_name);
+
+// Reactive cell kept in sync by the editor on every caret/selection/edit
+// change. Use it with any retained binding (bind_text, bind_style,
+// bind_bounds, ...) to place the data anywhere in the tree without rebuilding
+// or polling. The reference stays valid across editor close/reopen.
+const Signal<EditorCursorPosition>& cursor_position_signal(std::string_view editor_name);
+
+// Convenience wrapper around Element::bind_text(): formats the live cursor
+// snapshot with the host's callback and binds the returned label. The
+// formatter is the only place that decides language/format.
+Element& bind_cursor_text(Element& target, std::string_view editor_name,
+                          std::function<std::string(const EditorCursorPosition&)> format);
 
 // Places the caret at `offset`, focuses the editor and scrolls it into view.
 bool reveal_offset(Ui& ui, std::string_view editor_name, uint32_t offset);

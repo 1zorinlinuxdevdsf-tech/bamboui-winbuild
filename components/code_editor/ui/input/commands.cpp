@@ -62,6 +62,7 @@ bool handle_editor_shortcut(EditorState& state, Ui& ui, const CodeEditorProps& p
 }
 
 void touch_impl(Ui& ui, const CodeEditorProps& props, EditorState& state, bool edited) {
+    publish_cursor_position(props.name, state);
     ui.state().set_string(props.name + "::rev",
                           std::to_string(state.buffer.revision()) + ":" +
                               std::to_string(state.selection.focus));

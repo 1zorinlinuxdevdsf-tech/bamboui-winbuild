@@ -1,6 +1,7 @@
 #pragma once
 
 #include <bamboo/components/code_editor/CodeEditorTypes.hpp>
+#include <bamboo/ui/signal.hpp>
 
 #include "autopairing/autopairing.hpp"
 #include "buffer/buffer.hpp"
@@ -163,6 +164,11 @@ struct EditorState {
 
 EditorState& editor_state_for(std::string_view name);
 void erase_editor_state(std::string_view name);
+
+// Cursor snapshot + reactive cell for host bindings (see CodeEditorApi.hpp).
+EditorCursorPosition compute_cursor_position(EditorState& state);
+Signal<EditorCursorPosition>& cursor_signal_for(std::string_view name);
+void publish_cursor_position(std::string_view name, EditorState& state);
 
 // Engine-wide editor font default. Empty resets to the "monospace" generic
 // (embedded Obel Mono chain). Editors whose props name no explicit family

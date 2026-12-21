@@ -145,6 +145,25 @@ struct EditorHoverEvent {
     int column = 0;
 };
 
+// Snapshot of the caret and selection, ready for host chrome (status bars,
+// inspectors, custom indicators). The 1-based line/column pair is meant for
+// humans; the 0-based/byte fields agree with the syntax and buffer APIs.
+// Delivered efficiently through cursor_position_signal() and bind_cursor_text()
+// so any host node can stay live without rebuilding the tree.
+struct EditorCursorPosition {
+    uint32_t offset = 0;          // caret byte offset in the buffer
+    uint32_t line = 1;            // 1-based line for display
+    uint32_t column = 1;          // 1-based Unicode-character column for display
+    uint32_t line_index = 0;      // 0-based line index (caret_line)
+    uint32_t column_bytes = 0;    // 0-based byte column within the line
+    bool has_selection = false;
+    uint32_t selection_start = 0; // selection anchor/start byte offset
+    uint32_t selection_end = 0;   // selection end byte offset (exclusive)
+
+    friend constexpr bool operator==(const EditorCursorPosition&,
+                                     const EditorCursorPosition&) = default;
+};
+
 // The code editor's built-in scrollbar look: wider than BambooUI's generic
 // default, with a squared body and rounded corners (NOT a capsule: radius
 // stays below half the width). It still uses BambooUI's own scroll component
