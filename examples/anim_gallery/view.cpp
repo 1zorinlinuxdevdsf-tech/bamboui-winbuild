@@ -1439,8 +1439,13 @@ Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire,
     const bool loop_heavy = trigger == "loop" && clip_is_heavy(clip);
     const double hold_delay = double(clip.duration) + double(kReplayHold);
     bool auto_consumed = false;
+    // Auto-play only fires paint-only replays: state cards, selects and
+    // timelines still rebuild on their own trigger, never once per auto tick.
+    const bool auto_rebuild = state_bool_card || state_slider_card || editor_state_card ||
+                              editor_loop_card || select_enter_card || timeline_card || exit_card;
+    const bool auto_actions = auto_fire && !auto_rebuild;
 
-    if (auto_fire) {
+    if (auto_actions) {
         if (state_bool_card) {
             ui.state().set_bool(state_key, !ui.state().get_bool(state_key, true));
             auto_consumed = true;
@@ -1484,15 +1489,13 @@ Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire,
     const bool internal_trigger = internal_hover || internal_press;
 
     if (hover_style_card) {
-        const bool demo_on = ui.state().get_bool(demo_key, false);
-        const AnimStep hs = ui.anim().play(
-            player_component, "hoverstyle:" + clip.id, clip.id, demo_on ? 1.0f : 0.0f);
+        // Paint-only hover blend: the node keeps its hover_clip and the core
+        // advances hover_mix on due frames without rebuilding the gallery.
         real.component.hover_transition(clip.id);
         Node& node = detail::frame().node(real.component.id());
-        const float mix_t = std::clamp(hs.t(), 0.0f, 1.0f);
-        node.hover_mix = mix_t;
-        node.hover_from = mix_t;
-        node.hover_to = mix_t;
+        node.hover_mix = 0.0f;
+        node.hover_from = 0.0f;
+        node.hover_to = 0.0f;
         node.hover_start = ui.anim().now();
     }
 
@@ -1527,14 +1530,33 @@ Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire,
 
     if (hover_style_card) {
         stage.child(mount);
-        replay_action = [&ui, demo_key, gen_key, hold_delay]() {
-            const int gen = bump_generation(ui, gen_key);
-            ui.state().set_bool(demo_key, true);
-            ui.request_repaint();
-            ui.schedule_after(float(hold_delay), [&ui, demo_key, gen_key, gen]() {
-                if (ui.state().get_int(gen_key, 0) != gen) return;
-                ui.state().set_bool(demo_key, false);
-                ui.request_repaint();
+        const NodeId hover_id = real.component.id();
+        const std::string hover_component = player_component;
+        const std::string hover_clip_id = clip.id;
+        replay_action = [&ui, hover_id, hover_component, hover_clip_id, hold_delay]() {
+            const double now = ui.anim().now();
+            Frame& fr = detail::frame();
+            if (hover_id >= fr.node_count()) return;
+            Node& n = fr.node(hover_id);
+            if (n.hover_clip != hover_clip_id) return;
+            n.hover_from = 0.0f;
+            n.hover_to = 1.0f;
+            n.hover_start = now;
+            n.hover_mix = 0.0f;
+            ui.anim().wake_now();
+            ui.request_paint();
+            ui.schedule_after(float(hold_delay), [&ui, hover_id, hover_component,
+                                                  hover_clip_id]() {
+                Frame& f2 = detail::frame();
+                if (hover_id >= f2.node_count()) return;
+                Node& n2 = f2.node(hover_id);
+                if (n2.hover_clip != hover_clip_id || n2.component != hover_component)
+                    return;
+                n2.hover_from = 0.0f;
+                n2.hover_to = 0.0f;
+                n2.hover_mix = 0.0f;
+                n2.hover_start = ui.anim().now();
+                ui.request_paint();
             });
         };
         stage.cursor(Cursor::Hand);
@@ -1686,7 +1708,7 @@ Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire,
             trigger_layer.motion(step);
             if (gates && !step.key().empty()) {
                 gates->entries.push_back(
-                    LoopGateEntry{trigger_layer.id(), step.key(), false, clip_is_heavy(clip)});
+                    LoopGateEntry{trigger_layer.id(), std::string(step.key()), false, clip_is_heavy(clip)});
                 ui.anim().set_target(step.key(), 0.0f);
             }
         }
@@ -1788,16 +1810,24 @@ Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire,
             if (!trigger_key.empty()) {
                 if (trigger == "loop") {
                     if (loop_heavy) {
-                        replay_action = [&ui, trigger_key]() {
+                        // Heavy loops replay one bounded pass and switch off
+                        // by themselves instead of running until the next tab.
+                        const float span = float(clip.duration) + 0.05f;
+                        replay_action = [&ui, trigger_key, span]() {
                             ui.anim().snap(trigger_key, 0.0f);
                             ui.anim().set_target(trigger_key, 1.0f);
                             ui.request_paint();
+                            ui.schedule_after(span, [&ui, trigger_key]() {
+                                ui.anim().set_target(trigger_key, 0.0f);
+                                ui.request_paint();
+                            });
                         };
                     } else {
-                        replay_action = [&ui, nonce_key]() {
-                            ui.state().set_int(nonce_key,
-                                               ui.state().get_int(nonce_key, 0) + 1);
-                            ui.request_repaint();
+                        // Light loops are gated by visibility; replaying is a
+                        // paint-only restart, never a tree rebuild.
+                        replay_action = [&ui, trigger_key]() {
+                            ui.anim().restart(trigger_key);
+                            ui.request_paint();
                         };
                     }
                 } else if (trigger == "toggle") {
@@ -1816,7 +1846,7 @@ Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire,
         }
     }
 
-    if (auto_fire && !auto_consumed && replay_action && trigger != "loop") {
+    if (auto_actions && !auto_consumed && replay_action && trigger != "loop") {
         replay_action();
     }
 
