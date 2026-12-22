@@ -12,6 +12,7 @@
 #include "glyph_atlas.hpp"
 #include "icon_atlas.hpp"
 #include "image_cache.hpp"
+#include "dynamic_tracker.hpp"
 #include "text/text_internal.hpp"
 
 namespace bamboo::render {
@@ -507,7 +508,9 @@ private:
     std::vector<Rect> m_damage;
     Rect m_damage_union{};
     bool m_partial = false;
-    bool m_prev_had_dynamic = false; // previous frame carried a dynamic texture
+    // Visible dynamic textures tracked by key/generation/size (dynamic_tracker).
+    std::vector<VisibleDynamicTexture> m_prev_visible_dynamic;
+    std::vector<VisibleDynamicTexture> m_next_visible_dynamic;
     bool m_damage_full = false;
     bool m_damage_cleared = false;
     // Unchanged subtrees that can be skipped when they miss the damage

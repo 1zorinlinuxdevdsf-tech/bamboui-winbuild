@@ -7,6 +7,7 @@
   "trigger": "loop",
   "description": "Clip-path inset interpolable: revela la tarjeta desde un inset hasta el rectángulo redondeado.",
   "inspiration": "MDN clip-path — https://developer.mozilla.org/docs/Web/CSS/clip-path",
+  "paint_hz": 60,
   "keyframes": {
     "from": {
       "clip-path": "inset(22% 22% 22% 22%)"

@@ -7,6 +7,7 @@
   "trigger": "loop",
   "description": "Inset left de 0px a 26px sobre posición relativa: desplazamiento de layout real, no transform.",
   "inspiration": "MDN inset — https://developer.mozilla.org/docs/Web/CSS/inset",
+  "paint_hz": 30,
   "keyframes": {
     "from": {
       "left": "0px"

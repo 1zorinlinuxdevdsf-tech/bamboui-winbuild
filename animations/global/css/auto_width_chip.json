@@ -7,6 +7,7 @@
   "trigger": "loop",
   "description": "Ancho auto a 164px con interpolate-size: el chip crece desde su tamaño intrínseco.",
   "inspiration": "CSS interpolate-size — https://developer.mozilla.org/docs/Web/CSS/interpolate-size",
+  "paint_hz": 30,
   "keyframes": {
     "from": {
       "width": "auto"

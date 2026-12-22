@@ -8,6 +8,7 @@
   "description": "Pulso continuo de escala con ease-in-out, iteraciones infinitas y dirección alternate.",
   "inspiration": "MDN CSS animations — https://developer.mozilla.org/docs/Web/CSS/CSS_animations",
   "loop": true,
+  "paint_hz": 60,
   "keyframes": {
     "0%, 100%": {
       "transform": "scale(1)"

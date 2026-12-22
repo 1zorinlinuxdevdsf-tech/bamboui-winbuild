@@ -135,6 +135,21 @@ con layout ni siquiera entra en `sample_css_layout_layers` (la comprobación
 `css_layers_have_layout` es un recorrido de keyframes sin allocations). El
 bench no incluye ventana ni GPU.
 
+### Nota de rendimiento: visibilidad y texturas dinámicas
+
+Tras la fase 2 se midió el coste en reposo con
+`BAMBOO_DAMAGE_DEBUG=1 BAMBOO_RENDER_LOG=1`: antes cada frame de la galería
+hacía repaint completo (`partial=0 full=0 ret=0x0`, ~30 fps, CPU ~13–20 %) por
+los loops fuera de pantalla y porque una textura dinámica cualquier día
+desactivaba `partial`. Ahora los nodos con animación paint-only fuera del
+viewport/clip no se muestrean ni despiertan el host, las texturas dinámicas
+sólo fuerzan frame completo si cambia su generación visible, y la galería
+pausa/reanuda loops por visibilidad (pesados en hover/«Reproducir» a 30 Hz,
+ligeros a 60 Hz). En reposo sobre «Todos» quedan 0 frames en 3 s y `[dmg]`
+muestra `partial=1 ... ret=1320x900 valid=1`; con un loop visible la escena
+retiene `partial=1` con daño de una tarjeta (~0.06 m²) y ~55 fps estables en
+la máquina de prueba. Medí con la misma ventana y escena para comparar.
+
 ## Cómo leer las fases
 
 | fase | qué mide | quién la paga |

@@ -7,6 +7,7 @@
   "trigger": "loop",
   "description": "Altura auto a 132px con interpolate-size allow-keywords: mide el intrínseco y interpola px a px.",
   "inspiration": "CSS interpolate-size — https://developer.mozilla.org/docs/Web/CSS/interpolate-size",
+  "paint_hz": 30,
   "keyframes": {
     "from": {
       "height": "auto"

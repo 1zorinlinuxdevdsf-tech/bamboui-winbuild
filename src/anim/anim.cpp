@@ -373,6 +373,10 @@ AnimStep Anim::sample_css_key(const std::string& key) const {
         player.clip->paint_hz > 0.0f) {
         const double rate = double(player.clip->paint_hz);
         now = std::floor(now * rate) / rate;
+        // Quantizing can land just before the player started; clamp so the
+        // first sample is local time 0 instead of a negative (before-phase)
+        // instant for fill:none/both loops.
+        if (now < player.css_start) now = player.css_start;
     }
     const double local = css_local_ms(player, now, spec);
     const bool timeline_driven = spec.timeline.type != anim::TimelineType::Time;

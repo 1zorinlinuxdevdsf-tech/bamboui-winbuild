@@ -13,6 +13,8 @@
 #include <bamboo/components/titlebar/TitlebarApi.hpp>
 #include <bamboo/components/tooltip/TooltipApi.hpp>
 #include <bamboo/core/frame.hpp>
+#include <bamboo/ui/paint_visibility.hpp>
+#include <bamboo/anim/CssProperties.hpp>
 #include <bamboo/ui/layout.hpp>
 
 #include <algorithm>
@@ -348,6 +350,9 @@ constexpr std::string_view kOverlayKeyPrefix = "gallery.overlay.";
 constexpr float kSliderMid = 50.0f;
 constexpr float kSliderLow = 25.0f;
 constexpr float kSliderHigh = 75.0f;
+// Loops start slightly before entering the viewport; heavy loops (filters,
+// backdrop-filter, layout) only run when actually visible and at paint_hz.
+constexpr float kLoopVisibleMargin = 120.0f;
 
 int g_applied_tick = -1;
 
@@ -1382,7 +1387,33 @@ Element wrap_mount(Ui& ui, const anim::Clip& clip, Element content, bool select_
     return mount;
 }
 
-Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire) {
+struct LoopGateEntry {
+    NodeId node = kInvalidNode;
+    std::string key;
+    bool on = false;
+    bool heavy = false;
+};
+
+struct LoopGateState {
+    std::vector<LoopGateEntry> entries;
+};
+
+// Data-driven classification: filters, backdrop filters and layout channels
+// are the expensive CSS clips (texture captures / per-frame relayout).
+bool clip_is_heavy(const anim::Clip& clip) {
+    if (!clip.is_css() || !clip.css) return false;
+    for (const anim::CssProperty property : clip.css->properties()) {
+        if (anim::css_property_is_layout(property)) return true;
+        if (property == anim::CssProperty::Filter ||
+            property == anim::CssProperty::BackdropFilter) {
+            return true;
+        }
+    }
+    return false;
+}
+
+Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire,
+                   const std::shared_ptr<LoopGateState>& gates) {
     const Theme& th = ui.theme();
     const std::string scope = clip.scope;
     const std::string player_component = scope == "global" ? "gallery" : scope;
@@ -1405,6 +1436,7 @@ Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire) {
     const bool exit_card = trigger == "exit";
     const bool timeline_card = clip.is_css() && clip.css &&
                                clip.css->spec.timeline.type != anim::TimelineType::Time;
+    const bool loop_heavy = trigger == "loop" && clip_is_heavy(clip);
     const double hold_delay = double(clip.duration) + double(kReplayHold);
     bool auto_consumed = false;
 
@@ -1652,6 +1684,11 @@ Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire) {
             const AnimStep step = ui.anim().motion(
                 player_component, "gallery:" + clip.id + ":timeline", clip.id, true);
             trigger_layer.motion(step);
+            if (gates && !step.key().empty()) {
+                gates->entries.push_back(
+                    LoopGateEntry{trigger_layer.id(), step.key(), false, clip_is_heavy(clip)});
+                ui.anim().set_target(step.key(), 0.0f);
+            }
         }
         track.child(trigger_layer);
         track.child(div().w(pct(100.0f)).h(px(220.0f)).shrink(0.0f));
@@ -1695,6 +1732,26 @@ Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire) {
                 trigger_key = anim::motion_loop(
                     ui, trigger_layer, player_component,
                     role + ":loop:" + std::to_string(nonce), clip.id).key();
+                if (!trigger_key.empty()) {
+                    if (loop_heavy) {
+                        // Expensive loops (filters, backdrop-filter, layout
+                        // relayout) stay idle until hovered or played on demand;
+                        // their clips also declare paint_hz=30.
+                        ui.anim().set_target(trigger_key, 0.0f);
+                        trigger_layer.on_hover_enter([&ui, trigger_key]() {
+                            ui.anim().set_target(trigger_key, 1.0f);
+                            ui.request_paint();
+                        });
+                        trigger_layer.on_hover_leave([&ui, trigger_key]() {
+                            ui.anim().set_target(trigger_key, 0.0f);
+                            ui.request_paint();
+                        });
+                    } else if (gates) {
+                        gates->entries.push_back(
+                            LoopGateEntry{trigger_layer.id(), trigger_key, false, false});
+                        ui.anim().set_target(trigger_key, 0.0f);
+                    }
+                }
             } else if (trigger == "enter") {
                 trigger_key = anim::motion_enter(ui, trigger_layer, player_component,
                                                  role + ":enter", clip.id).key();
@@ -1730,11 +1787,19 @@ Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire) {
             stage.child(trigger_layer);
             if (!trigger_key.empty()) {
                 if (trigger == "loop") {
-                    replay_action = [&ui, nonce_key]() {
-                        ui.state().set_int(nonce_key,
-                                           ui.state().get_int(nonce_key, 0) + 1);
-                        ui.request_repaint();
-                    };
+                    if (loop_heavy) {
+                        replay_action = [&ui, trigger_key]() {
+                            ui.anim().snap(trigger_key, 0.0f);
+                            ui.anim().set_target(trigger_key, 1.0f);
+                            ui.request_paint();
+                        };
+                    } else {
+                        replay_action = [&ui, nonce_key]() {
+                            ui.state().set_int(nonce_key,
+                                               ui.state().get_int(nonce_key, 0) + 1);
+                            ui.request_repaint();
+                        };
+                    }
                 } else if (trigger == "toggle") {
                     replay_action = [&ui, trigger_key]() {
                         ui.anim().toggle_target(trigger_key);
@@ -2055,13 +2120,36 @@ Element build(Ui& ui) {
 
     root.child(build_real_components(ui));
 
+    auto gates = std::make_shared<LoopGateState>();
     Element grid = div();
     grid.grid().grid_cols(kGridCols).gap(kGridGap).w(pct(100.0f));
     for (const anim::Clip* clip : clips) {
         if (filter != kAllScopes && clip->scope != filter) continue;
-        grid.child(build_card(ui, *clip, auto_fire));
+        grid.child(build_card(ui, *clip, auto_fire, gates));
     }
     root.child(grid);
+    // Visibility-aware loop activation: cards entering the viewport start
+    // their loop; cards leaving it stop and stop waking the host. Light loops
+    // use a small pre-roll margin, expensive ones start only when visible.
+    if (ui.anim().live() && !gates->entries.empty()) {
+        auto update = [&ui, gates]() {
+            const Frame& fr = detail::frame();
+            for (LoopGateEntry& entry : gates->entries) {
+                if (entry.key.empty() || entry.node == kInvalidNode ||
+                    entry.node >= fr.node_count()) {
+                    continue;
+                }
+                const float margin = entry.heavy ? 0.0f : kLoopVisibleMargin;
+                const bool visible = paint::node_paint_visible(fr, entry.node, margin);
+                if (visible == entry.on) continue;
+                entry.on = visible;
+                ui.anim().set_target(entry.key, visible ? 1.0f : 0.0f);
+                if (visible) ui.request_paint();
+            }
+        };
+        root.on_layout([update](Rect) { update(); });
+        root.on_scroll([update](float, float, float, float) { update(); });
+    }
     return root;
 }
 

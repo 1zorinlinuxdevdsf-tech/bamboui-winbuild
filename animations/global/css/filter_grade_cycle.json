@@ -7,6 +7,7 @@
   "trigger": "loop",
   "description": "Cadena de filtros de color animada: brightness, contrast, saturate y hue-rotate sobre el contenido.",
   "inspiration": "MDN filter — https://developer.mozilla.org/docs/Web/CSS/filter",
+  "paint_hz": 30,
   "keyframes": {
     "from": {
       "filter": "brightness(0.8) contrast(0.9) saturate(0.7) hue-rotate(0deg)"

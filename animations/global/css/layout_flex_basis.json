@@ -7,6 +7,7 @@
   "trigger": "loop",
   "description": "Flex-basis animado de 24px a 100px en una fila fija: el reparto flex se recalcula en el padre.",
   "inspiration": "MDN flex-basis — https://developer.mozilla.org/docs/Web/CSS/flex-basis",
+  "paint_hz": 30,
   "keyframes": {
     "from": {
       "flex-basis": "24px"

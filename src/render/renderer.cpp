@@ -6,6 +6,7 @@
 
 #include <bamboo/core/bench.hpp>
 #include <bamboo/core/log.hpp>
+#include <bamboo/ui/paint_visibility.hpp>
 #include <bamboo/ui/scroll.hpp>
 #include <algorithm>
 #include <functional>
@@ -2682,17 +2683,11 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
     // Effect frames always render the full scene. Detect that up front so we
     // do not build the per-node damage snapshot only to discard it.
     const bool frame_effects = frame_has_any_effect(frame);
-    // Dynamic textures repaint through the full-frame path: their content
-    // changes outside the retained snapshot's paint inputs, and the partial
-    // damage path cannot know which rects the new frame invalidates (it
-    // left stale slices of the previous frame behind). Frames after a
-    // dynamic one also go full once, so toggling a preview off clears it.
-    bool frame_has_dynamic = false;
-    for (NodeId id = 0; id < frame.node_count(); ++id) {
-        if (frame.node(id).image_rgba) { frame_has_dynamic = true; break; }
-    }
-    const bool prev_frame_dynamic = m_prev_had_dynamic;
-    m_prev_had_dynamic = frame_has_dynamic;
+    // Only a visible dynamic texture whose generation/size changed (or that
+    // became visible / disappeared) forces a full repaint. Static or
+    // off-screen DynamicTexture nodes keep the partial/retained path.
+    const bool frame_has_dynamic =
+        update_visible_dynamic(frame, m_prev_visible_dynamic, m_next_visible_dynamic);
     bool snapshot_built = false;
     uint64_t scene_hash = 1469598103934665603ull;
     auto scene_hash_mix = [&scene_hash](uint64_t v) {
@@ -2755,8 +2750,7 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
             const char* e = std::getenv("BAMBOO_PARTIAL");
             return !e || std::atoi(e) != 0;
         }();
-        const bool partial_enabled = partial_env && allow_partial && !frame_has_dynamic &&
-                                     !prev_frame_dynamic;
+        const bool partial_enabled = partial_env && allow_partial && !frame_has_dynamic;
         const bool explicit_hint = hint != nullptr && partial_enabled && !frame_effects;
         bool blur_scan = frame_effects;
         const uint32_t phys_w =

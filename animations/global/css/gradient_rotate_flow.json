@@ -7,6 +7,7 @@
   "trigger": "loop",
   "description": "Gradiente lineal animado: ángulo y colores de paradas interpolan por frame en el shader de rects.",
   "inspiration": "MDN linear-gradient — https://developer.mozilla.org/docs/Web/CSS/gradient/linear-gradient",
+  "paint_hz": 60,
   "keyframes": {
     "from": {
       "background-image": "linear-gradient(0deg, #16181d 0%, #6f7684 100%)"

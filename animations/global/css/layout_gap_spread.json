@@ -7,6 +7,7 @@
   "trigger": "loop",
   "description": "Gap animado de 2px a 20px entre elementos flex: la separación se recalcula por frame.",
   "inspiration": "MDN gap — https://developer.mozilla.org/docs/Web/CSS/gap",
+  "paint_hz": 30,
   "keyframes": {
     "from": {
       "gap": "2px"

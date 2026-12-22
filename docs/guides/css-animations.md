@@ -245,6 +245,25 @@ Los clips v2 enlazados por manifiesto usan los mismos roles canónicos que v1:
 motion se combinan como capas en orden; el estado `paused` congela el tiempo
 local en `start_ms` (0 si no se pasa seek).
 
+## Rendimiento y visibilidad
+
+Las animaciones paint-only no se muestrean cuando su nodo queda fuera del
+viewport visible o tapado por un clip/scroll de un ancestro
+(`include/bamboo/ui/paint_visibility.hpp`, `node_paint_visible`): `advance_motion`
+salta esos nodos sin tocarlos, de modo que no mantienen `m_needs_render` ni
+despiertan el host, y reanudan al entrar en pantalla. Las capas CSS de un nodo
+se guardan en un buffer fijo de 4 slots (primary/alt/press/click), sin
+`std::vector` por nodo y sin copiar `Style` completo cada frame.
+
+En el renderer, una `DynamicTexture` estática o fuera de pantalla ya no
+desactiva el repaint parcial/retenido: sólo un cambio de generación/tamaño de
+una textura dinámica **visible** (o su aparición/desaparición visible) fuerza un
+frame completo (`src/render/dynamic_tracker.hpp`). La galería activa los loops
+sólo cuando la tarjeta entra en el viewport (margen de pre-roll para clips
+ligeros), y los clips pesados (filtros, backdrop-filter o layout) quedan idle
+hasta hover o «Reproducir» y declaran `paint_hz: 30` en su JSON; los loops
+ligeros usan `paint_hz: 60`.
+
 ## Límites honestos
 
 - El renderer pinta transform 2D/3D como quads proyectados, pero no hay

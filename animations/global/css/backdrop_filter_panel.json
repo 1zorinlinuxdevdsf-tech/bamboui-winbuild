@@ -7,6 +7,7 @@
   "trigger": "loop",
   "description": "Backdrop-filter animable con cadena blur, brightness y saturate sobre un panel translúcido.",
   "inspiration": "MDN backdrop-filter — https://developer.mozilla.org/docs/Web/CSS/backdrop-filter",
+  "paint_hz": 30,
   "keyframes": {
     "from": {
       "backdrop-filter": "blur(2px) brightness(1) saturate(1)",

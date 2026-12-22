@@ -11,6 +11,7 @@
 #include <bamboo/core/log.hpp>
 #include <bamboo/core/shortcuts.hpp>
 #include <bamboo/devtools/devtools.hpp>
+#include <bamboo/ui/paint_visibility.hpp>
 #include <bamboo/ui/signal.hpp>
 
 #include "../component/watch.hpp"
@@ -50,6 +51,7 @@
 #include <X11/extensions/XInput2.h>
 #endif
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <optional>
@@ -2077,7 +2079,79 @@ bool same_shadow_stack(const ShadowStack& a, const ShadowStack& b) {
     return true;
 }
 
-bool same_animated_paint(const Style& a, const Style& b) {
+struct AnimatedPaintSnapshot {
+    float opacity = 1.0f;
+    Color bg{};
+    Color text_color{};
+    Color border_color{};
+    Radius4 radius{};
+    ShadowStack shadows{};
+    EffectKind effect_kind = EffectKind::None;
+    float effect_blur = 0.0f;
+    float anim_offset_x = 0.0f;
+    float anim_offset_y = 0.0f;
+    float anim_scale = 1.0f;
+    float anim_scale_x = 1.0f;
+    float anim_scale_y = 1.0f;
+    float anim_translate_pct_x = 0.0f;
+    float anim_translate_pct_y = 0.0f;
+    float anim_rotate_deg = 0.0f;
+    float anim_skew_x_deg = 0.0f;
+    float anim_skew_y_deg = 0.0f;
+    float anim_translate_z = 0.0f;
+    float anim_scale_z = 1.0f;
+    float anim_rotate_x_deg = 0.0f;
+    float anim_rotate_y_deg = 0.0f;
+    float anim_perspective_px = 0.0f;
+    FilterList filter{};
+    FilterList backdrop_filter{};
+    ClipPath clip_path{};
+    Mat4 transform_matrix{};
+    bool transform_matrix_valid = false;
+    bool gradient_enabled = false;
+    float gradient_angle = 0.0f;
+    Color gradient_from{};
+    Color gradient_to{};
+};
+
+AnimatedPaintSnapshot capture_animated_paint(const Style& s) {
+    AnimatedPaintSnapshot out;
+    out.opacity = s.opacity;
+    out.bg = s.bg;
+    out.text_color = s.text_color;
+    out.border_color = s.border_color;
+    out.radius = s.radius;
+    out.shadows = s.shadows;
+    out.effect_kind = s.effect.kind;
+    out.effect_blur = s.effect.blur;
+    out.anim_offset_x = s.anim_offset_x;
+    out.anim_offset_y = s.anim_offset_y;
+    out.anim_scale = s.anim_scale;
+    out.anim_scale_x = s.anim_scale_x;
+    out.anim_scale_y = s.anim_scale_y;
+    out.anim_translate_pct_x = s.anim_translate_pct_x;
+    out.anim_translate_pct_y = s.anim_translate_pct_y;
+    out.anim_rotate_deg = s.anim_rotate_deg;
+    out.anim_skew_x_deg = s.anim_skew_x_deg;
+    out.anim_skew_y_deg = s.anim_skew_y_deg;
+    out.anim_translate_z = s.anim_translate_z;
+    out.anim_scale_z = s.anim_scale_z;
+    out.anim_rotate_x_deg = s.anim_rotate_x_deg;
+    out.anim_rotate_y_deg = s.anim_rotate_y_deg;
+    out.anim_perspective_px = s.anim_perspective_px;
+    out.filter = s.filter;
+    out.backdrop_filter = s.backdrop_filter;
+    out.clip_path = s.clip_path;
+    out.transform_matrix = s.transform_matrix;
+    out.transform_matrix_valid = s.transform_matrix_valid;
+    out.gradient_enabled = s.gradient.enabled;
+    out.gradient_angle = s.gradient.angle;
+    out.gradient_from = s.gradient.from;
+    out.gradient_to = s.gradient.to;
+    return out;
+}
+
+bool same_animated_paint(const AnimatedPaintSnapshot& a, const Style& b) {
     return a.opacity == b.opacity &&
            same_color(a.bg, b.bg) &&
            same_color(a.text_color, b.text_color) &&
@@ -2085,7 +2159,7 @@ bool same_animated_paint(const Style& a, const Style& b) {
            a.radius.tl == b.radius.tl && a.radius.tr == b.radius.tr &&
            a.radius.br == b.radius.br && a.radius.bl == b.radius.bl &&
            same_shadow_stack(a.shadows, b.shadows) &&
-           a.effect.kind == b.effect.kind && a.effect.blur == b.effect.blur &&
+           a.effect_kind == b.effect.kind && a.effect_blur == b.effect.blur &&
            a.anim_offset_x == b.anim_offset_x && a.anim_offset_y == b.anim_offset_y &&
            a.anim_scale == b.anim_scale && a.anim_scale_x == b.anim_scale_x &&
            a.anim_scale_y == b.anim_scale_y &&
@@ -2099,17 +2173,17 @@ bool same_animated_paint(const Style& a, const Style& b) {
            a.anim_rotate_x_deg == b.anim_rotate_x_deg &&
            a.anim_rotate_y_deg == b.anim_rotate_y_deg &&
            a.anim_perspective_px == b.anim_perspective_px &&
-           !filter_lists_equal(a.filter, b.filter) == false &&
-           !filter_lists_equal(a.backdrop_filter, b.backdrop_filter) == false &&
-           !clip_paths_equal(a.clip_path, b.clip_path) == false &&
+           filter_lists_equal(a.filter, b.filter) &&
+           filter_lists_equal(a.backdrop_filter, b.backdrop_filter) &&
+           clip_paths_equal(a.clip_path, b.clip_path) &&
            a.transform_matrix_valid == b.transform_matrix_valid &&
            (!a.transform_matrix_valid ||
-            std::memcmp(a.transform_matrix.m, b.transform_matrix.m, sizeof(a.transform_matrix.m)) == 0) &&
-           a.gradient.enabled == b.gradient.enabled && a.gradient.angle == b.gradient.angle &&
-           a.gradient.from.r == b.gradient.from.r && a.gradient.from.g == b.gradient.from.g &&
-           a.gradient.from.b == b.gradient.from.b && a.gradient.from.a == b.gradient.from.a &&
-           a.gradient.to.r == b.gradient.to.r && a.gradient.to.g == b.gradient.to.g &&
-           a.gradient.to.b == b.gradient.to.b && a.gradient.to.a == b.gradient.to.a;
+            std::memcmp(a.transform_matrix.m, b.transform_matrix.m,
+                        sizeof(a.transform_matrix.m)) == 0) &&
+           a.gradient_enabled == b.gradient.enabled &&
+           a.gradient_angle == b.gradient.angle &&
+           same_color(a.gradient_from, b.gradient.from) &&
+           same_color(a.gradient_to, b.gradient.to);
 }
 
 } // namespace
@@ -2150,8 +2224,12 @@ void advance_motion(AppState& state) {
             node.motion_press_key.empty() && node.motion_click_key.empty()) {
             continue;
         }
+        // Paint/motion visibility gate: off-screen (or clipped/scroll-hidden)
+        // players are not sampled or touched, so they do not wake the host or
+        // force frames. They resume on the first frame they become visible.
+        if (!paint::node_paint_visible(state.frame, id)) continue;
 
-        const Style previous = node.style;
+        const AnimatedPaintSnapshot previous = capture_animated_paint(node.style);
         AnimStep primary;
         AnimStep alt;
         AnimStep press;
@@ -2207,7 +2285,13 @@ void advance_motion(AppState& state) {
         bool playing = false;
         bool applied_v1 = false;
         bool node_layout_dirty = false;
-        std::vector<anim::CssLayer> layers;
+        // At most four CSS slots per node (primary/alt/press/click), so a
+        // fixed stack buffer removes the per-node vector allocation.
+        std::array<anim::CssLayer, 4> layers{};
+        int layer_count = 0;
+        const auto layer_span = [&]() {
+            return std::span<const anim::CssLayer>(layers.data(), size_t(layer_count));
+        };
 
         const auto dispatch_css_events = [&](const AnimStep& step, int slot) {
             if (!node.animation_event_cb || !step.is_css() || !step.clip() || !step.clip()->css)
@@ -2244,7 +2328,7 @@ void advance_motion(AppState& state) {
                             layer.timeline_progress = progress;
                         }
                     }
-                    layers.push_back(layer);
+                    if (layer_count < int(layers.size())) layers[size_t(layer_count++)] = layer;
                 }
                 if (step.playing()) playing = true;
                 return;
@@ -2265,12 +2349,12 @@ void advance_motion(AppState& state) {
             if (opacity >= 0.0f) node.style.opacity = opacity;
         }
         bool parent_relayout = false;
-        if (!layers.empty()) {
+        if (layer_count > 0) {
             const anim::CssTimelineResult result =
-                anim::apply_css_layers_paint_only(layers, node.style);
+                anim::apply_css_layers_paint_only(layer_span(), node.style);
             node.style = result.style;
             if (result.any_active) playing = true;
-            if (anim::css_layers_have_layout(layers)) {
+            if (anim::css_layers_have_layout(layer_span())) {
                 if (!node.css_layout_base.valid)
                     node.css_layout_base = anim::capture_css_layout_base(node);
                 Style layout_base = node.style;
@@ -2280,12 +2364,12 @@ void advance_motion(AppState& state) {
                 ctx.auto_h = node.css_layout_base.auto_h;
                 const Style before_layout = node.style;
                 const anim::CssLayoutSampleResult sampled = anim::sample_css_layout_layers(
-                    layers, layout_base, ctx, ctx.reference_w, ctx.reference_h);
+                    layer_span(), layout_base, ctx, ctx.reference_w, ctx.reference_h);
                 anim::copy_css_layout_properties(node.style, sampled.style);
                 if (sampled.any_active) playing = true;
                 if (!anim::style_layout_equal(before_layout, node.style)) {
                     node_layout_dirty = true;
-                    parent_relayout = anim::css_layers_need_parent_relayout(layers);
+                    parent_relayout = anim::css_layers_need_parent_relayout(layer_span());
                     visible = true;
                 }
             }
@@ -2363,6 +2447,7 @@ void advance_transitions(AppState& state) {
         if (!node.motion_key.empty() || !node.motion_alt_key.empty() ||
             !node.motion_press_key.empty() || !node.motion_click_key.empty())
             continue;
+        if (!paint::node_paint_visible(state.frame, id)) continue;
         const std::string key = anim::transition_node_key(state.frame, id);
         if (!state.m_transitions.active(key) &&
             state.m_transitions.target_of(key) == nullptr)

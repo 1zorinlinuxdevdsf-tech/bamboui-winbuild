@@ -231,6 +231,16 @@ schema 2 en distintas fases).
 
 Reglas para quien edita clips: un clip de scope switch/target switch solo puede sonar dentro del switch (todo lo demás lleva target asterisco); en v1 sin `duration_ms` la duración sale de los frames ((frames menos 1) dividido por tick_rate); en v2 la duración sale de `animation.duration_ms`/`duration`; y los ids son globales — si colisionan, renombra, no dupliques.
 
+## Rendimiento en la galería
+
+La galería `examples/anim_gallery` activa los clips `loop` visibles de forma
+perezosa: al hacer scroll entran y salen del viewport y sus players se
+pausan/reanudan (`paint_visibility.hpp` + callbacks `on_layout`/`on_scroll`).
+Los clips CSS pesados (detectados por sus propiedades: `filter`,
+`backdrop-filter` o canales de layout) sólo corren en hover o al pulsar
+«Reproducir» y declaran `paint_hz: 30`; los ligeros declaran `paint_hz: 60`.
+En reposo sobre «Todos» no queda ningún loop visible y no se fuerzan frames.
+
 ## Siguientes pasos
 
 - [Catálogo de animaciones](animations-catalog.md) — los 116 clips con trigger, canales o propiedades CSS, componente e inspiración.

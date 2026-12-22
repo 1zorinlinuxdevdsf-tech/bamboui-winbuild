@@ -15,6 +15,8 @@
 #include <bamboo/bamboo.hpp>
 #include <bamboo/core/frame.hpp>
 #include <bamboo/ui/layout.hpp>
+#include <bamboo/ui/paint_visibility.hpp>
+#include "render/dynamic_tracker.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -277,6 +279,66 @@ void test_percent_self_relayout() {
         check_near(s.rect(layer).w, 90.0f, "percent layer animated width px");
     }
 }
+void test_paint_visibility_and_dynamic_tracker() {
+    Scene s;
+    Element root = s.root();
+    root.w(px(400.0f)).h(px(300.0f));
+    Element clipped = div().w(px(120.0f)).h(px(120.0f)).shrink(0.0f).clip();
+    Element inside = div().w(px(40.0f)).h(px(40.0f));
+    Element outside = div().w(px(40.0f)).h(px(40.0f));
+    outside.style().margin.top = 500.0f;
+    Element clipped_out = div().w(px(40.0f)).h(px(40.0f));
+    clipped_out.style().position = PositionMode::Absolute;
+    clipped_out.style().left = 200.0f;
+    clipped_out.style().top = 10.0f;
+    clipped.child(inside).child(clipped_out);
+    root.child(clipped).child(outside);
+    s.compute(400.0f, 300.0f);
+    check(paint::node_paint_visible(s.frame, inside.id()), "visibility: inside viewport");
+    check(!paint::node_paint_visible(s.frame, outside.id()),
+          "visibility: below viewport is hidden");
+    check(!paint::node_paint_visible(s.frame, clipped_out.id()),
+          "visibility: clipped by ancestor is hidden");
+
+    // Dynamic-texture tracker: static/off-screen textures do not force full
+    // repaint; only a visible generation change or visible appearance does.
+    Element dyn = div().w(px(60.0f)).h(px(60.0f));
+    dyn.style().position = PositionMode::Absolute;
+    dyn.style().left = 0.0f;
+    dyn.style().top = 0.0f;
+    root.child(dyn);
+    s.compute(400.0f, 300.0f);
+    Node& dn = s.frame.node(dyn.id());
+    std::vector<uint8_t> pixels(4u * 4u * 4u, 0);
+    dn.image_rgba = std::make_shared<const std::vector<uint8_t>>(pixels);
+    dn.image_rgba_width = 4;
+    dn.image_rgba_height = 4;
+    dn.image_key = "test.dynamic";
+    dn.image_generation = 1;
+    std::vector<render::VisibleDynamicTexture> prev;
+    std::vector<render::VisibleDynamicTexture> next;
+    check(render::update_visible_dynamic(s.frame, prev, next),
+          "dynamic tracker: visible appearance forces one full frame");
+    check(!render::update_visible_dynamic(s.frame, prev, next),
+          "dynamic tracker: static visible texture keeps partial");
+    dn.image_generation = 2;
+    check(render::update_visible_dynamic(s.frame, prev, next),
+          "dynamic tracker: visible generation change forces full");
+    check(!render::update_visible_dynamic(s.frame, prev, next),
+          "dynamic tracker: settled generation keeps partial");
+    dn.rect.y = 1000.0f;
+    check(render::update_visible_dynamic(s.frame, prev, next),
+          "dynamic tracker: visible disappearance forces full");
+    check(!render::update_visible_dynamic(s.frame, prev, next),
+          "dynamic tracker: hidden static texture keeps partial");
+    dn.image_generation = 3;
+    check(!render::update_visible_dynamic(s.frame, prev, next),
+          "dynamic tracker: off-screen generation change keeps partial");
+    dn.rect.y = 0.0f;
+    check(render::update_visible_dynamic(s.frame, prev, next),
+          "dynamic tracker: re-entering visible forces full");
+}
+
 void test_auto_keywords() {
     Scene s;
     Element root = s.root();
@@ -626,6 +688,7 @@ void test_new_value_parsing() {
 int main() {
     test_layout_properties();
     test_percent_self_relayout();
+    test_paint_visibility_and_dynamic_tracker();
     test_auto_keywords();
     test_flip();
     test_transitions_general();

@@ -7,6 +7,7 @@
   "trigger": "loop",
   "description": "Giro 3D con perspective(700px) y rotateY: el renderer proyecta las esquinas del quad en perspectiva.",
   "inspiration": "MDN transform perspective — https://developer.mozilla.org/docs/Web/CSS/transform-function/perspective",
+  "paint_hz": 60,
   "keyframes": {
     "from": {
       "transform": "perspective(700px) rotateY(0deg)"

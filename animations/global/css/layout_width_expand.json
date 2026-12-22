@@ -7,6 +7,7 @@
   "trigger": "loop",
   "description": "Ancho animado de 64px a 148px con easing suave: demuestra el canal de layout width con relayout incremental.",
   "inspiration": "MDN width — https://developer.mozilla.org/docs/Web/CSS/width",
+  "paint_hz": 30,
   "keyframes": {
     "from": {
       "width": "64px"

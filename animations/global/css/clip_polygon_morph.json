@@ -7,6 +7,7 @@
   "trigger": "loop",
   "description": "Clip-path polygon animable entre dos triángulos: máscara SDF evaluada en el shader de rects.",
   "inspiration": "MDN clip-path polygon — https://developer.mozilla.org/docs/Web/CSS/basic-shape/polygon",
+  "paint_hz": 60,
   "keyframes": {
     "from": {
       "clip-path": "polygon(50% 0%, 100% 100%, 0% 100%)"

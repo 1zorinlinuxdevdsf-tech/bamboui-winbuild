@@ -7,6 +7,7 @@
   "trigger": "loop",
   "description": "Blur de contenido y grayscale animables: blur(0px) a blur(4px) con grayscale(0.8).",
   "inspiration": "MDN filter blur — https://developer.mozilla.org/docs/Web/CSS/filter-function/blur",
+  "paint_hz": 30,
   "keyframes": {
     "from": {
       "filter": "blur(0px) grayscale(0)",
