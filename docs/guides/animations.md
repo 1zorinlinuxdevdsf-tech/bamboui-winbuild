@@ -137,7 +137,7 @@ sus botones de ventana. Los clips globales sin rol en manifiesto
 (`global/enter/fade_up`, `global/feedback/shake`, `global/loop/breathe`…)
 se reproducen desde código o desde la galería.
 
-El catálogo completo de los 116 clips (13 históricos + 66 nuevos + 37 clips CSS
+El catálogo completo de los 117 clips (13 históricos + 66 nuevos + 38 clips CSS
 v2), con disparador, canales o propiedades CSS, componente que los reproduce e
 inspiración enlazada, está en [Catálogo de animaciones](animations-catalog.md).
 
@@ -187,6 +187,10 @@ a 30 Hz mientras el resto de la UI sigue a la cadencia de pantalla: es lo que
 usan `animations/global/lab_drift.json` y `lab_drift_small.json` en
 `examples/effects_lab`. El `Anim::next_wake()` del runtime respeta esa
 cadencia, así el loop no despierta frames de más.
+
+## Clip propio de texto con gradiente
+
+`animations/shiny_text/loop/shine.json` (schema 2, scope/target `shiny_text`, rol `loop`) anima `background-image` con un `linear-gradient(110deg, …)` de 4 paradas. El componente `shiny_text` activa `Style::text_gradient` y el renderer usa ese gradiente para rellenar los glifos (`shaders/text.wgsl`), de modo que el clip CSS paint-only mueve el brillo del texto sin rebuild ni layout.
 
 ## Hot reload de clips
 
@@ -262,7 +266,7 @@ En reposo sobre «Todos» no queda ningún loop visible y no se fuerzan frames.
 
 ## Siguientes pasos
 
-- [Catálogo de animaciones](animations-catalog.md) — los 116 clips con trigger, canales o propiedades CSS, componente e inspiración.
+- [Catálogo de animaciones](animations-catalog.md) — los 117 clips con trigger, canales o propiedades CSS, componente e inspiración.
 - [Animaciones y transiciones CSS](css-animations.md) — schema 2, timing functions, composición, transiciones, convertidor y paridad honesta.
 - [Referencia de manifiestos](../reference/manifests.md) — cada campo del clip.
 - [Estado](state.md) — el viaje de ida y vuelta que un clip de estado necesita.

@@ -102,9 +102,25 @@ extremos; `linear-gradient()` y `radial-gradient()` con distinta clase no se
 interpolan (snap al punto medio, como CSS con distinto tipo de imagen).
 
 El shader de rects evalúa hasta 4 paradas en espacio local y un modo radial
-por distancia normalizada. Límite: no hay `conic-gradient()`, `repeating-*`
-ni `background-size/position`; los gradientes de scrollbars siguen usando la
-ruta de 2 paradas.
+por distancia normalizada (tanto el camino de interiores redondeados como el
+borde usan la misma función radial). Límite: no hay `conic-gradient()`,
+`repeating-*` ni `background-size/position`; los gradientes de scrollbars
+siguen usando la ruta de 2 paradas.
+
+### Gradiente sobre glifos (`text_gradient` / `background-clip:text`)
+
+`Style::text_gradient` (`Element::text_gradient(g)` / `Element::text_gradient(from, to, angle)`)
+marca que el gradiente de `Style::gradient` se usa como relleno de los glifos
+en lugar de pintar un rectángulo de fondo (equivalente a `background-clip:
+text`). El color de texto se pone transparente y el renderer sube un bloque de
+32 floats por nodo al storage buffer de `shaders/text.wgsl`; cada glifo lleva
+el índice del gradiente en `params[2]` y el fragment evalúa el gradiente en
+espacio local del nodo. Como `background-image` es una propiedad CSS animable,
+un clip como `animations/shiny_text/loop/shine.json` puede animar el barrido
+sin rebuild; `Element::disable_text_gradient()` vuelve al relleno plano.
+Límite: el gradiente se calcula en el box del nodo, no por glifo ni con
+`background-size/position`; los clips CSS que fijen `background-image` sobre
+un nodo con `text_gradient` no pintan además el fondo rectangular.
 
 ## Datos y validación
 

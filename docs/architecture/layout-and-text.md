@@ -233,3 +233,17 @@ Cada `TextRun` puede pedir su propia
 la cara ocurre por run en `resolve_run_font`, así que un párrafo mezcla
 familias sin partir el nodo ni la selección; la clave de cache de layout
 incluye la familia de cada run.
+
+
+## Relleno de texto con gradiente
+
+`Style::text_gradient` + `Element::text_gradient()` (o `disable_text_gradient()`)
+rellenan los glifos con `Style::gradient` en vez de `text_color`
+(equivalente a CSS `background-clip:text`). El layout y el shaping no cambian:
+el renderer asigna al nodo un gradiente de hasta 4 paradas y el fragment
+shader `shaders/text.wgsl` lo evalúa con las coordenadas de mundo del glifo
+antes de multiplicar por la cobertura. Los clips CSS schema 2 que animan
+`background-image` sobre un nodo de texto actualizan ese gradiente por frame
+sin rebuild (lo usa `shiny_text/loop/shine`). Límite: el gradiente se evalúa
+en coordenadas de pantalla del nodo (para nodos con rotación 3D fuerte no se
+proyecta la máscara de texto).

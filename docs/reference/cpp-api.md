@@ -153,6 +153,37 @@ retenida, layout incremental y reconciliación keyed), `src/core/bindings.{hpp,c
 visuales compartidos para daño y hit-test). Ver
 [Actualizaciones retenidas y bindings](../guides/retained-updates.md).
 
+
+## GPU pública, Canvas 2D, Scene 3D y efectos — `include/bamboo/gpu/`, `canvas/`, `scene3d/`, `effects/`
+
+| Cabecera | Contenido |
+| --- | --- |
+| `gpu/GpuTypes.hpp`, `gpu/Descriptors.hpp` | Enums y descriptores (`TextureFormat`, `BufferUsage`, `TextureUsage`, `BlendMode`, `Topology`, `VertexFormat`, `DepthState`, `GpuLimits`, `BufferDesc`, `TextureDesc`, `SamplerDesc`, `ShaderDesc`, `BindGroupLayoutEntry/Desc`, `BindGroupEntry`, `PipelineDesc`, `ClearColor`, `RenderPassDesc`) y `parse_gpu_limits`/`load_gpu_limits_file`. |
+| `gpu/Device.hpp` | `Device::create_headless*`, recursos (`create_buffer/texture/sampler/view`, `compile_shader`, `create_bind_group_layout/bind_group`, `create_pipeline_cache`, `create_offscreen_target/resize`), `write_buffer/texture`, `read_pixels`, `create_command_encoder/submit`. |
+| `gpu/Resources.hpp` | Wrappers ref-counted `Buffer`, `Texture`, `TextureView`, `Sampler`, `ShaderModule` (valid/diagnostics/source_hash), `BindGroupLayout`, `BindGroup`, `Pipeline`. |
+| `gpu/PipelineCache.hpp` | `PipelineCache::get_or_create`, `stats()`, `pipeline_key_hash()`. |
+| `gpu/OffscreenTarget.hpp`, `gpu/CommandEncoder.hpp` | Targets color+depth reutilizables, `CommandEncoder::begin_render_pass`, `RenderPass` (`set_pipeline/bind_group/vertex_buffer/index_buffer/viewport/scissor/draw/draw_indexed/end`), `copy_texture`. |
+| `canvas/Canvas2D.hpp` | `Canvas2D` (API imperativa: state/transforms/clip/paths/primitivas/gradientes/texto/imágenes), `Paint`, `Gradient`, `Primitive`, `CanvasPaint` enums, `request_redraw/set_paint_hz/set_animation_callback` y `CustomPaintSource`. |
+| `canvas/CanvasPreset.hpp` | `CanvasPreset`, `CanvasPresetLibrary` (`library()`, `find()`, `presets()`, `poll_assets()`), `apply_preset()`. |
+| `scene3d/Math3D.hpp` | `Vec2/Vec3/Vec4`, `Mat4` column-major (identity/translation/scale/rotations/perspective/orthographic/look_at/normal_matrix), `project_point`. |
+| `scene3d/Mesh.hpp` | `Vertex`, `MeshData`, `mesh::quad/cube/plane/sphere/grid`, `mesh::from_obj`, `mesh::primitive`. |
+| `scene3d/Scene3D.hpp` | `Camera`, `Light`, `Material` (Unlit/Lit/Custom + `fragment_wgsl`), `SceneObject` (`instances`), `Scene3D`. |
+| `scene3d/SceneRenderer.hpp` | Renderer de bajo nivel sobre `bamboo::gpu`: `render(device, offscreen_target, scene, time, error)` con depth/pipeline cache/instancing. |
+| `scene3d/SceneLibrary.hpp` | `load_scene_json`, `SceneLibrary` (`library()`, `find()`, `scenes()`, `poll_assets()`). |
+| `effects/PostEffectLibrary.hpp` | `PostEffectManifest`, `parse_post_effect_manifest`, `PostEffectLibrary` (`library()`, `effects()`, `find()`, `poll_assets()`). |
+| `effects/PostEffectChain.hpp` | `PostEffectChain` (`add/clear/set_number/set_color/plan/pass_count`), `make_post_effect()`; integración vía `components/effects/EffectsApi.hpp::post_process()`. |
+| `components/aurora/*` | `AuroraProps`, `aurora::build()` (React Bits Aurora). |
+| `components/tilted_card/*` | `TiltedCardProps`, `TiltedCardState`, `build_with_state()`, `build()` (React Bits TiltedCard). |
+| `components/shiny_text/*` | `ShinyTextProps`, `shinytext::build(props, Ui*)` (React Bits ShinyText). |
+| `components/count_up/*` | `CountUpProps`, `CountUpState`, `format_count`, `sample_count`, `resolve_easing`, `build()` (React Bits CountUp). |
+| `components/spotlight_card/*` | `SpotlightCardProps`, `SpotlightCardState`, `build_with_state()`, `build()` (React Bits SpotlightCard). |
+| `components/shader_surface/*` | `ShaderSurfaceTypes.hpp`, `ShaderSurfaceLibrary.hpp`, `ShaderSurfaceApi.hpp` (`ShaderSurfaceProps/State`, `make_state`, `build`, `attach`, `parse_params_json`). |
+| `components/canvas/CanvasApi.hpp` | `CanvasProps`, `canvas::build()`, `canvas::attach()`. |
+| `components/scene3d/Scene3DApi.hpp` | `Scene3DProps`, `Scene3DState`, `make_state`, `scene3d::build()`, `scene3d::attach()`. |
+| `ui/custom_paint.hpp` | `CustomPaintKind`, `CustomPaintSource` (`kind`, `content_signature(now)`, `paint_hz`, `animated`, `uses_pointer`, `prepare(now)`, `failed/error`). |
+
+Los namespaces de los componentes portados son `bamboo::aurora`, `bamboo::tiltedcard`, `bamboo::shinytext`, `bamboo::countup`, `bamboo::spotlightcard`; `canvas` es `bamboo::canvas` y `scene3d` `bamboo::scene3d`.
+
 ## Siguientes pasos
 
 - [Referencia de Element](element-api.md) — cada mutador fluido.

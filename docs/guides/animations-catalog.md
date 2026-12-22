@@ -2,7 +2,7 @@
 title: "Catálogo de animaciones"
 group: guides
 order: 105
-summary: "Catálogo completo de los 116 clips de BamboUI (13 históricos, 66 nuevos y 37 clips CSS schema 2): id, ámbito, disparador, propiedades, qué hace, cómo se reproduce e inspiración con enlaces."
+summary: "Catálogo completo de los 117 clips de BamboUI (13 históricos, 66 nuevos y 38 clips CSS schema 2): id, ámbito, disparador, propiedades, qué hace, cómo se reproduce e inspiración con enlaces."
 ---
 
 # Catálogo de animaciones
@@ -33,7 +33,7 @@ cmake --build build -j2 --target bamboo_anim_gallery_example bamboo_anim_tests
 ctest --test-dir build --output-on-failure -R anim
 ```
 
-- **Total:** 116 clips (13 históricos + 66 nuevos + 37 clips CSS schema 2 bajo `global/css/`).
+- **Total:** 117 clips (13 históricos + 66 nuevos + 37 clips CSS schema 2 bajo `global/css/` + 1 clip CSS de componente `shiny_text/loop/shine`).
 - **Disparadores:** hover, press, click, toggle, loop, entrada, salida, estado y manual.
 - **Modos de reproducción v1:** *progress* (por defecto: `t` es la curva y
   `offset_x/offset_y/scale` son valores finales multiplicados por el progreso) y
@@ -328,6 +328,12 @@ ctest --test-dir build --output-on-failure -R anim
 | `tooltip/enter/rise_fade` | nuevo / direct | entrada | 170 | t, opacity, offset_y, scale | Aparición del tooltip: asciende 6 px desde el ancla con fundido y escala 97% -> 100%. | `tooltip` rol `enter` (auto, cableado por el registro) | [Raycast technical deep dive](https://www.raycast.com/blog/a-technical-deep-dive-into-the-new-raycast) |
 | `tooltip/exit/fade_down` | nuevo / direct | salida | 140 | t, opacity, offset_y | Salida del tooltip: se desvanece bajando 4 px hacia su ancla. | `tooltip` rol `exit` (consumido por el componente/host vía `components().animation`) | [ui-animation-polish component recipes](https://github.com/hasanify/ui-animation-polish/blob/main/references/component-recipes.md) |
 
+### shiny_text (1)
+
+| Id | Tipo | Trigger | ms | Canales / propiedades | Qué hace | Cómo se reproduce | Inspiración |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `shiny_text/loop/shine` | CSS v2 / normal | loop | 2400 | background-image | Barrido de brillo sobre texto con degradado animado de 4 paradas; el renderer rellena los glifos con el gradiente. | Rol `loop` del componente `shiny_text` (wiring automático) o `play_css`; también `Element::text_gradient()` + `background-image`. | [React Bits ShinyText](https://reactbits.dev/text-animations/shiny-text) — MIT + Commons Clause v1.0, (c) 2026 David Haz |
+
 ## Clips CSS v2 (schema 2)
 
 Los 37 clips de `animations/global/css/` usan el esquema CSS v2
@@ -365,6 +371,8 @@ fases opuestas: fondo oscuro con radio pequeño y fondo claro con radio grande).
 | `global/css/color_sweep` | CSS v2 / alternate | loop | 1800 | background-color, border-color, border-radius, color | Barrido de color de fondo, borde y texto con radio por esquinas y dirección alternate. | Clip global schema 2: se reproduce con `play_css`, `Motion.hpp` o desde la galería; enlazable por manifiesto como cualquier clip. | [MDN CSS transitions](https://developer.mozilla.org/docs/Web/CSS/CSS_transitions) |
 | `global/css/blur_focus` | CSS v2 / normal | hover | 320 | opacity, backdrop-filter, transform | Enfoque con backdrop-filter blur(), escala y opacidad; el desenfoque usa el pase de backdrop del renderer. | Clip global schema 2: se reproduce con `play_css`, `Motion.hpp` o desde la galería; enlazable por manifiesto como cualquier clip. | [MDN backdrop-filter](https://developer.mozilla.org/docs/Web/CSS/backdrop-filter) |
 | `global/css/skew_slide` | CSS v2 / normal | loop | 1600 | transform | Deslizamiento oscilante con translateX, skewX y scale; skew queda como estado y translate/scale se pintan. | Clip global schema 2: se reproduce con `play_css`, `Motion.hpp` o desde la galería; enlazable por manifiesto como cualquier clip. | [MDN CSS transforms](https://developer.mozilla.org/docs/Web/CSS/transform) |
+
+| `shiny_text/loop/shine` | CSS v2 / normal | loop | 2400 | background-image | Barrido de brillo sobre texto con gradiente lineal de 4 paradas; relleno de glifos con `Style::text_gradient`. | Rol `loop` del componente `shiny_text` (wiring automático) o `play_css`. | [React Bits ShinyText](https://reactbits.dev/text-animations/shiny-text) — MIT + Commons Clause |
 
 Evidencia visual de la fase 2 en `examples/anim_gallery/screenshots/`:
 `23_css_phase2_filters_gradients_layout.png` (gradientes radial/lineal, filtros y layout flex/font/gap), `24_css_phase2_layout_auto_clip.png` (auto height/width, backdrop-filter, clip-path inset/polygon), `25_css_phase2_3d_views.png` (scroll/view timelines, skew, 3D flip/tilt) y `26_css_phase2_layout_width.png` (width animado con relayout incremental).

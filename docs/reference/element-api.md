@@ -63,7 +63,9 @@ fallback en [Layout](../guides/layout.md#relayout-incremental-por-subárboles-su
 `opacity(v)`, `clip()`, `rounded(v)` + rounded_full/sm/md/lg/xl()`
 `rounded_tl/tr/br/bl(v)`, `superellipse(power)`
 `border(width, color)`, `border_color(color)`
-`effect(Effect)`, `blur(sigma)`, `blur_mask(top, bottom)`, `liquid_glass(LiquidGlass)` (cristal con refracción) y `grain(Grain)` / `grain(intensity, scale, dither, speed)` (grano + dithering post-contenido) y `border_beam(BorderBeam)` (borde degradado animado con glow) y `vibrancy(sigma, Vibrancy)` (blur + saturación/brillo/contraste/tinte; ver [Effects](../components/effects.md))
+`effect(Effect)`, `blur(sigma)`, `blur_mask(top, bottom)`, `liquid_glass(LiquidGlass)` (cristal con refracción) y `grain(Grain)` / `grain(intensity, scale, dither, speed)` (grano + dithering post-contenido) y `border_beam(BorderBeam)` (borde degradado animado con glow) y `vibrancy(sigma, Vibrancy)` (blur + saturación/brillo/contraste/tinte; ver [Effects](../components/effects.md)). Para post-procesos WGSL data-driven usa `element.effect(effects::make_post_effect(id, numbers, colors))` o el helper `effects::post_process(element, id, numbers, colors)` (ver [Efectos custom](../guides/custom-effects.md))
+`custom_paint(std::shared_ptr<const CustomPaintSource>)` adjunta una superficie GPU (`shader_surface`, `canvas`, `scene3d`) al nodo: el renderer la pinta/compone con el `Style` del nodo y sigue su `content_signature()` para daño local
+`text_gradient(Gradient)` / `text_gradient(from, to, angle)` / `disable_text_gradient()` rellena los glifos de un nodo de texto con el gradiente (equivalente a `background-clip:text`); compatible con clips CSS que animan `background-image`
 `anim_offset(x, y)`, `anim_scale(s)`, `translate_pct(x, y)`
 
 ## Sombras

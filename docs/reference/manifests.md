@@ -56,7 +56,7 @@ Comportamientos verificados en el sistema:
 | `scope` | string | Dueño del clip: global o el id del componente. Debe coincidir con el prefijo del id. |
 | `target` | string | Quién puede reproducirlo: asterisco para cualquiera, o el id de un solo componente. |
 | `role` | string | state, feedback, enter, exit, transition o loop (vocabulario del sistema). |
-| `trigger` | string | Opcional en el parser; presente en los 96 clips del árbol (79 v1 + 17 CSS v2). Vocabulario cerrado: `hover`, `press`, `click`, `toggle`, `loop`, `enter`, `exit`, `state`, `manual`. Un valor desconocido lo rechaza el parser y CMake. |
+| `trigger` | string | Opcional en el parser; presente en los 117 clips del árbol (79 v1 + 38 CSS v2). Vocabulario cerrado: `hover`, `press`, `click`, `toggle`, `loop`, `enter`, `exit`, `state`, `manual`. Un valor desconocido lo rechaza el parser y CMake. |
 | `description` | string | Obligatorio en los clips del árbol (lo valida CMake). La galería y el catálogo lo leen como texto visible. |
 | `inspiration` | string | Opcional, recomendado: etiqueta de la fuente y enlace separados por ` — `. Lo muestran la galería y el catálogo. |
 | `tick_rate` | number | Frames por segundo en la tabla almacenada (los clips del árbol usan 120, o 60 en loops). |
@@ -95,11 +95,64 @@ v2 toma el campo superior o, si falta, `true` cuando `iteration_count` es
 `infinite` o el trigger es `loop`. La paridad completa y los límites están en
 [Animaciones y transiciones CSS](../guides/css-animations.md).
 
+## Manifiestos GPU data-driven
+
+`cmake/BambooShaders.cmake` valida y embebe estos formatos al configurar (rutas y errores claros); `ShaderSurfaceLibrary`, `PostEffectLibrary`, `SceneLibrary` y `CanvasPresetLibrary` los parsean en runtime con las mismas reglas y recargan cambios de disco vía `poll_assets()`.
+
+### Shader surface — `shaders/surfaces/<id>.json` + `<id>.wgsl`
+
+| Campo | Tipo | Requerido | Validación / uso |
+| --- | --- | --- | --- |
+| `id` | string | Sí | Igual al nombre del fichero, `[a-z][a-z0-9_]*`, único. |
+| `schema` | number | Sí | `1`. |
+| `name`, `description`, `attribution`, `license` | string | Sí | No vacíos (atribución y licencia obligatorias). |
+| `shader` | string | No | Fichero WGSL hermano (default `<id>.wgsl`). |
+| `entry` | object | Sí | `{"vertex":"vs_main","fragment":"fs_main"}`; ambas funciones deben existir en el WGSL. |
+| `resolution_scale` | number | No | `[0.125, 4]` (default 1). |
+| `paint_hz` | number | No | `>= 0` (default 0 = estático; >0 cadencia de frames). |
+| `uniforms` | object | Sí | Clave → `{type: number\|color, default, min?, max?, slot 0..7, component 0..3}`; sin solapes slot/componente; colores hex con component 0; `min<=max`. Los números se clampan a `[min,max]`; los colores aceptan hex o token de tema al sobreescribir. |
+
+### Post effect — `shaders/effects/<id>/effect.json` + pases WGSL
+
+Mismos campos comunes (`id` = carpeta, `schema=1`, `name/description/attribution/license`, `resolution_scale`), más:
+
+| Campo | Tipo | Validación / uso |
+| --- | --- | --- |
+| `passes` | array | No vacío, máximo 12; cada elemento `{shader, vertex?, fragment?}` con el `.wgsl` hermano existente y las funciones `fn <entry>(` presentes. |
+| `uniforms` | object | Igual que shader surfaces (slots 0..7, componentes 0..3, sin solapes, defaults obligatorios). |
+
+Cada pase recibe `EffectUniforms` (160 bytes: resolution, texel_size, time, scale, pads, params[8]) y bindings 1 `src_tex`, 2 sampler, 3 `input_tex`; el ejecutor ping-pong está en `src/render/effects/custom_effect.cpp`. Los parámetros de override se pasan a `effects::make_post_effect`/`effects::post_process` o por el componente `effects` (`kind: "custom"`, `custom_effect`, `custom_params` JSON).
+
+### Scene — `scenes/<id>.json`
+
+| Campo | Tipo | Validación / uso |
+| --- | --- | --- |
+| `id` | string | Igual al nombre del fichero, único. |
+| `schema` | number | `1`. |
+| `name`, `description` | string | Obligatorios no vacíos. |
+| `resolution_scale`, `paint_hz` | number | Opcionales; `[0.125,4]` y `>=0`. |
+| `background`, `ambient {color,intensity}` | hex/objeto | Colores hex `#rgb/#rrggbb/#rrggbbaa`. |
+| `camera` | object | `projection` `perspective\|ortho`, `fov`, `ortho_height`, `position/target/up` (3 números), `near`, `far`. |
+| `lights` | array | `type` `directional\|point`, `direction`/`position`, `color`, `intensity`, `range`; máximo 8 se usan en shader. |
+| `objects` | array no vacío | `mesh` en `quad\|cube\|plane\|sphere\|grid`, `name?`, `position/rotation/spin/scale` (3 números), `params[4]`, `material {kind unlit\|lit\|custom, color, metallic, roughness, emissive, fragment_wgsl?}` (custom exige `fn fs_main(`), `instances?` array de `{position,rotation,scale}`. |
+
+### Canvas preset — `canvas/<id>.json`
+
+| Campo | Tipo | Validación / uso |
+| --- | --- | --- |
+| `id`, `schema`, `name`, `description` | string/number | Igual que los anteriores (`schema=1`). |
+| `width`, `height`, `radius`, `paint_hz` | number | Tamaño/radio/cadencia del preset; `paint_hz` >= 0. |
+| `commands` | array no vacío | Cada comando `{op, ...}`: `fill_rect`, `round_rect`, `stroke_rect`, `fill_circle`, `circle`, `fill_ellipse`, `ellipse`, `line`, `polygon`, `polyline`, `text`; opcionales `clip:[x,y,w,h]`, `alpha`, `fill`/`stroke` (color string o gradiente `{kind:"linear",from:[x,y],to:[x,y],stops:[{offset,color}]}` / `{kind:"radial",cx,cy,radius,stops}`), `line_width`, `radius`, `closed`, `size`, `bold`, `align` (`left\|center\|right`). Un `op` desconocido falla con error. |
+
+### Atribución en componentes
+
+Los manifiestos `components/<id>/data/component.json` pueden incluir los campos informativos `attribution`, `license` y `source` (usados por los componentes portados de React Bits: MIT + Commons Clause License Condition v1.0, Copyright (c) 2026 David Haz). El parser central ignora claves desconocidas; las pruebas y la documentación verifican que esos campos existen en los cinco componentes portados.
+
 ## Siguientes pasos
 
 - [Crear un componente](../components/creating-a-component.md) — el contrato de carpeta.
 - [Animaciones](../guides/animations.md) — cómo se reproducen.
-- [Catálogo de animaciones](../guides/animations-catalog.md) — los 96 clips del árbol con enlaces e inspiración.
+- [Catálogo de animaciones](../guides/animations-catalog.md) — los 117 clips del árbol con enlaces e inspiración.
 - [Animaciones y transiciones CSS](../guides/css-animations.md) — schema 2, timing functions, composición, transiciones y convertidor.
 - [Animaciones de layout, auto y FLIP](../guides/css-layout-animations.md) — canales de layout, `auto` y transiciones de layout paint-only.
 - [Transiciones generales, eventos y timelines de scroll](../guides/css-timelines-events.md) — runtime general, callbacks y `scroll()/view()`.
