@@ -2,6 +2,7 @@
 
 #include <bamboo/anim/CssAnimation.hpp>
 #include <bamboo/anim/CssProperties.hpp>
+#include <bamboo/anim/CssTimeline.hpp>
 #include <bamboo/anim/Timing.hpp>
 
 #include <algorithm>
@@ -122,6 +123,33 @@ std::string transform_to_css(const TransformValue& value) {
                    format_float_css(op.c) + ", " + format_float_css(op.d) + ", " +
                    format_float_css(op.e) + ", " + format_float_css(op.f) + ")";
             break;
+        case TransformOp::Kind::TranslateZ:
+            out += "translateZ(" + format_float_css(op.x) + "px)";
+            break;
+        case TransformOp::Kind::RotateX:
+            out += "rotateX(" + format_float_css(op.x) + "deg)";
+            break;
+        case TransformOp::Kind::RotateY:
+            out += "rotateY(" + format_float_css(op.x) + "deg)";
+            break;
+        case TransformOp::Kind::RotateZ:
+            out += "rotateZ(" + format_float_css(op.x) + "deg)";
+            break;
+        case TransformOp::Kind::ScaleZ:
+            out += "scaleZ(" + format_float_css(op.x) + ")";
+            break;
+        case TransformOp::Kind::Perspective:
+            out += "perspective(" + format_float_css(op.x) + "px)";
+            break;
+        case TransformOp::Kind::Matrix3d: {
+            out += "matrix3d(";
+            for (int k = 0; k < 16; ++k) {
+                if (k) out += ", ";
+                out += format_float_css(op.m[k]);
+            }
+            out += ")";
+            break;
+        }
         }
     }
     return out.empty() ? "none" : out;
@@ -152,6 +180,13 @@ std::string value_to_css(CssProperty property, const CssValue& value) {
     case CssValueKind::Shadow: return shadow_to_css(value.shadows);
     case CssValueKind::Transform: return transform_to_css(value.transform);
     case CssValueKind::Blur: return "blur(" + format_float_css(value.blur) + "px)";
+    case CssValueKind::Length:
+        if (value.length.unit == CssLength::Unit::Auto) return "auto";
+        return format_float_css(value.length.value) +
+               (value.length.unit == CssLength::Unit::Percent ? "%" : "px");
+    case CssValueKind::Filter: return filter_list_to_css(value.filter);
+    case CssValueKind::ClipPath: return clip_path_to_css(value.clip_path);
+    case CssValueKind::Gradient: return gradient_to_css(value.gradient);
     }
     (void)property;
     return "";
@@ -342,7 +377,8 @@ bool declarations_have_animation(const std::map<std::string, std::string>& decls
             key == "animation-timing-function" || key == "animation-delay" ||
             key == "animation-iteration-count" || key == "animation-direction" ||
             key == "animation-fill-mode" || key == "animation-play-state" ||
-            key == "animation-composition") {
+            key == "animation-composition" || key == "animation-timeline" ||
+            key == "animation-range") {
             return true;
         }
     }
@@ -365,6 +401,7 @@ CssParseResult css_to_clip_json(std::string_view css, const CssParseOptions& opt
     // Pick the animation declaration: explicit options.animation wins,
     // otherwise the first CSS rule that carries animation longhands/shorthand.
     std::string animation_text(trim(options.animation));
+    std::map<std::string, std::string> rule_extra;
     if (animation_text.empty()) {
         const std::vector<ParsedRule> rules = parse_rules(extracted.rest);
         for (const ParsedRule& rule : rules) {
@@ -375,6 +412,8 @@ CssParseResult css_to_clip_json(std::string_view css, const CssParseOptions& opt
                     rebuilt += name + ": " + value + ";";
                 }
             }
+            auto extra = rule.declarations.find("interpolate-size");
+            if (extra != rule.declarations.end()) rule_extra["interpolate-size"] = extra->second;
             animation_text = rebuilt;
             break;
         }
@@ -444,6 +483,25 @@ CssParseResult css_to_clip_json(std::string_view css, const CssParseOptions& opt
             spec = *parsed;
             animation_name = name;
             has_any_spec_field = true;
+            if (decls.count("animation-timeline")) {
+                std::string tl_error;
+                auto tl = parse_animation_timeline(decls["animation-timeline"], &tl_error,
+                                                   &result.warnings);
+                if (!tl) return fail("animation-timeline: " + tl_error);
+                spec.timeline = *tl;
+            }
+            if (decls.count("animation-range")) {
+                std::string range_error;
+                auto range = parse_animation_range(decls["animation-range"], &range_error,
+                                                   &result.warnings);
+                if (!range) return fail("animation-range: " + range_error);
+                spec.range_start = range->first;
+                spec.range_end = range->second;
+            }
+            if (const auto it = rule_extra.find("interpolate-size");
+                it != rule_extra.end() && lower(it->second) == "allow-keywords") {
+                spec.allow_keywords = true;
+            }
         } else {
             std::vector<std::string> names;
             if (decls.count("animation-name")) {
@@ -548,6 +606,31 @@ CssParseResult css_to_clip_json(std::string_view css, const CssParseOptions& opt
                 composition_set = true;
                 has_any_spec_field = true;
             }
+            if (decls.count("animation-timeline")) {
+                const auto tokens = split_top_level(decls["animation-timeline"], ',');
+                if (tokens.empty()) return fail("animation-timeline is empty");
+                std::string tl_error;
+                auto tl = parse_animation_timeline(tokens[selected % tokens.size()], &tl_error,
+                                                   &result.warnings);
+                if (!tl) return fail("animation-timeline: " + tl_error);
+                spec.timeline = *tl;
+                has_any_spec_field = true;
+            }
+            if (decls.count("animation-range")) {
+                const auto tokens = split_top_level(decls["animation-range"], ',');
+                if (tokens.empty()) return fail("animation-range is empty");
+                std::string range_error;
+                auto range = parse_animation_range(tokens[selected % tokens.size()], &range_error,
+                                                   &result.warnings);
+                if (!range) return fail("animation-range: " + range_error);
+                spec.range_start = range->first;
+                spec.range_end = range->second;
+                has_any_spec_field = true;
+            }
+            if (const auto it = rule_extra.find("interpolate-size");
+                it != rule_extra.end() && lower(it->second) == "allow-keywords") {
+                spec.allow_keywords = true;
+            }
             if (!names[selected].empty()) has_any_spec_field = true;
         }
         (void)timing_set; (void)delay_set; (void)duration_set; (void)iteration_set;
@@ -618,33 +701,32 @@ CssParseResult css_to_clip_json(std::string_view css, const CssParseOptions& opt
                                           prop_name + "' is not supported in keyframes; skipped");
                 continue;
             }
-            const auto property = parse_css_property(prop_name);
-            if (!property || *property == CssProperty::T) {
-                result.warnings.push_back("@keyframes " + chosen_keyframes + ": property '" +
-                                          prop_name + "' is not supported by BamboUI; skipped");
-                continue;
-            }
-            if (css_property_paints(*property) == false && *property != CssProperty::Opacity) {
-                result.warnings.push_back("@keyframes " + chosen_keyframes + ": property '" +
-                                          prop_name + "' is not animatable; skipped");
-                continue;
+            std::string decl_name = prop_name;
+            if ((prop_name == "background" || prop_name == "background-image") &&
+                lower(raw_value).find("gradient(") != std::string::npos) {
+                decl_name = "background-image";
             }
             std::string value_error;
             std::vector<std::string> value_warnings;
-            const auto parsed = parse_css_value(*property, raw_value, &value_error, &value_warnings);
+            auto parsed_decls = parse_css_declaration(
+                decl_name, std::string(raw_value), &value_error, &value_warnings);
             for (const std::string& warning : value_warnings) {
                 result.warnings.push_back("@keyframes " + chosen_keyframes + ": " + warning);
             }
-            if (!parsed) {
+            if (!parsed_decls) {
                 result.warnings.push_back("@keyframes " + chosen_keyframes + ": property '" +
                                           prop_name + "' skipped: " + value_error);
                 continue;
             }
-            const std::string canonical = value_to_css(*property, *parsed);
-            if (parsed->kind == CssValueKind::Number) {
-                block_decls[prop_name] = format_number(parsed->number, 7);
-            } else {
-                block_decls[prop_name] = "\"" + json_escape(canonical) + "\"";
+            for (const CssDeclaration& decl : *parsed_decls) {
+                if (decl.property == CssProperty::T) continue;
+                const std::string canonical = value_to_css(decl.property, decl.value);
+                const std::string out_name = css_property_name(decl.property);
+                if (decl.value.kind == CssValueKind::Number) {
+                    block_decls[out_name] = format_number(decl.value.number, 7);
+                } else {
+                    block_decls[out_name] = "\"" + json_escape(canonical) + "\"";
+                }
             }
         }
         for (const std::string_view selector : split_top_level(selectors_text, ',')) {
@@ -750,7 +832,18 @@ CssParseResult css_to_clip_json(std::string_view css, const CssParseOptions& opt
     out << "    \"direction\": \"" << animation_direction_name(spec.direction) << "\",\n";
     out << "    \"fill_mode\": \"" << fill_mode_name(spec.fill) << "\",\n";
     out << "    \"play_state\": \"" << play_state_name(spec.play_state) << "\",\n";
-    out << "    \"composition\": \"" << composition_name(spec.composition) << "\"\n";
+    out << "    \"composition\": \"" << composition_name(spec.composition) << "\"";
+    if (spec.timeline.type != TimelineType::Time) {
+        out << ",\n    \"timeline\": \"" << json_escape(timeline_to_css(spec.timeline)) << "\"";
+    }
+    if (spec.range_start > 0.0f || spec.range_end < 1.0f) {
+        char range_buf[64];
+        std::snprintf(range_buf, sizeof(range_buf), "%.4g%% %.4g%%",
+                      double(spec.range_start) * 100.0, double(spec.range_end) * 100.0);
+        out << ",\n    \"range\": \"" << json_escape(range_buf) << "\"";
+    }
+    if (spec.allow_keywords) out << ",\n    \"interpolate_size\": true";
+    out << "\n";
     out << "  }\n";
     out << "}\n";
 

@@ -13,6 +13,7 @@
 #include <bamboo/components/titlebar/TitlebarApi.hpp>
 #include <bamboo/components/tooltip/TooltipApi.hpp>
 #include <bamboo/core/frame.hpp>
+#include <bamboo/ui/layout.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -402,6 +403,31 @@ bool css_animates_surface(const anim::Clip& clip) {
         case anim::CssProperty::Filter:
         case anim::CssProperty::BackdropFilter:
         case anim::CssProperty::Color:
+        case anim::CssProperty::BackgroundImage:
+        case anim::CssProperty::ClipPath:
+        case anim::CssProperty::Width:
+        case anim::CssProperty::Height:
+        case anim::CssProperty::MinWidth:
+        case anim::CssProperty::MinHeight:
+        case anim::CssProperty::MaxWidth:
+        case anim::CssProperty::MaxHeight:
+        case anim::CssProperty::PaddingTop:
+        case anim::CssProperty::PaddingRight:
+        case anim::CssProperty::PaddingBottom:
+        case anim::CssProperty::PaddingLeft:
+        case anim::CssProperty::MarginTop:
+        case anim::CssProperty::MarginRight:
+        case anim::CssProperty::MarginBottom:
+        case anim::CssProperty::MarginLeft:
+        case anim::CssProperty::Top:
+        case anim::CssProperty::Right:
+        case anim::CssProperty::Bottom:
+        case anim::CssProperty::Left:
+        case anim::CssProperty::Gap:
+        case anim::CssProperty::RowGap:
+        case anim::CssProperty::ColumnGap:
+        case anim::CssProperty::FlexBasis:
+        case anim::CssProperty::FontSize:
             return true;
         default:
             break;
@@ -1377,6 +1403,8 @@ Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire) {
     const bool select_enter_card = scope == "select" && trigger == "enter";
     const bool hover_style_card = trigger == "hover" && !clip.paints_motion();
     const bool exit_card = trigger == "exit";
+    const bool timeline_card = clip.is_css() && clip.css &&
+                               clip.css->spec.timeline.type != anim::TimelineType::Time;
     const double hold_delay = double(clip.duration) + double(kReplayHold);
     bool auto_consumed = false;
 
@@ -1602,6 +1630,43 @@ Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire) {
                 ui.request_paint();
             });
         };
+    } else if (timeline_card) {
+        const std::string scroll_key = std::string(kScrollKeyPrefix) + "css." + clip.id;
+        Element viewport = div();
+        viewport.w(pct(100.0f)).h(pct(100.0f)).clip();
+        ScrollOptions so;
+        so.enabled = true;
+        so.mode = ScrollbarMode::Hidden;
+        so.axis = ScrollAxis::Vertical;
+        so.reserve_space = false;
+        viewport.scroll_options(so).scroll_key(scroll_key);
+        Element track = div();
+        track.flex_col().items_center().w(pct(100.0f)).gap(kStagePad);
+        track.child(div().w(pct(100.0f)).h(px(44.0f)).shrink(0.0f));
+        Element trigger_layer = div();
+        trigger_layer.flex().items_center().justify_center().w(pct(100.0f)).h(px(96.0f))
+            .p(kStagePad).rounded(kStageRadius).bg(rgb(palette::kSurfaceHigh))
+            .border(kThinBorder, rgb(palette::kBorderStrong));
+        trigger_layer.child(mount);
+        if (live) {
+            const AnimStep step = ui.anim().motion(
+                player_component, "gallery:" + clip.id + ":timeline", clip.id, true);
+            trigger_layer.motion(step);
+        }
+        track.child(trigger_layer);
+        track.child(div().w(pct(100.0f)).h(px(220.0f)).shrink(0.0f));
+        viewport.child(track);
+        const NodeId vp_id = viewport.id();
+        viewport.on_layout([vp_id](Rect) {
+            Frame& fr = detail::frame();
+            if (vp_id >= fr.node_count()) return;
+            Node& vn = fr.node(vp_id);
+            if (vn.scroll_offset <= 0.01f && vn.scroll_max > 1.0f) {
+                layout::set_scroll_offset(fr, vp_id, vn.scroll_max * 0.45f, 0.0f);
+            }
+        });
+        stage.child(viewport);
+        replay_action = [&ui]() { ui.request_repaint(); };
     } else {
         Element trigger_layer = div();
         trigger_layer.flex().items_center().justify_center().w(pct(100.0f)).h(pct(100.0f));
