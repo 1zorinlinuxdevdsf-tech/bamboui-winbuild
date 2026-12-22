@@ -255,14 +255,84 @@ despiertan el host, y reanudan al entrar en pantalla. Las capas CSS de un nodo
 se guardan en un buffer fijo de 4 slots (primary/alt/press/click), sin
 `std::vector` por nodo y sin copiar `Style` completo cada frame.
 
-En el renderer, una `DynamicTexture` estática o fuera de pantalla ya no
-desactiva el repaint parcial/retenido: sólo un cambio de generación/tamaño de
-una textura dinámica **visible** (o su aparición/desaparición visible) fuerza un
-frame completo (`src/render/dynamic_tracker.hpp`). La galería activa los loops
-sólo cuando la tarjeta entra en el viewport (margen de pre-roll para clips
-ligeros), y los clips pesados (filtros, backdrop-filter o layout) quedan idle
-hasta hover o «Reproducir» y declaran `paint_hz: 30` en su JSON; los loops
-ligeros usan `paint_hz: 60`.
+### Scheduling, presupuesto de frames y coste
+
+- **Sólo se pinta cuando algo cambia o vence un deadline.** `Anim::tick()`
+  calcula `due()` a partir del próximo `next_wake()` combinado (el mínimo de
+  todos los players y de los relojes externos de hover/transiciones/FLIP).
+  `advance_motion` compara un hash compacto del estilo animado antes/después de
+  muestrear en vez de copiar `ShadowStack`/`FilterList`/`ClipPath`/`Mat4` por
+  nodo: si el estilo no cambió no pide frame. El bucle del host duerme hasta el
+  deadline (`glfwWaitEventsTimeout`), por lo que un loop ligero no corre a
+  cientos de fps ni quema CPU en reposo.
+- **`paint_hz` se respeta en el scheduling y en el muestreo.** Un clip
+  paint-only con `paint_hz: 30` cuantiza el reloj y despierta sólo en sus
+  límites de 1/30 s; los deadlines de varios loops se combinan tomando el
+  mínimo (un clip a 30 Hz no añade despertadores propios si ya hay uno a 60 Hz).
+  Los clips sin `paint_hz` siguen una cadencia base de 60 Hz.
+- **`advance_hover`, `advance_transitions` y `advance_flip` comparten ese
+  reloj:** sólo avanzan en frames `due()` y reprograman el siguiente deadline
+  mientras quede una transición viva; al terminar no dejan despertadores.
+- **Runtime CSS sin allocs en régimen.** `apply_css_layers_paint_only_into()`
+  y la variante `apply_css_layers_paint_only()` escriben los canales pintables
+  en el `Style`/resultado con buffers fijos (sin `std::map<CssProperty,CssValue>`
+  por nodo) y con interpolación de transforms 2D sin `std::vector<TransformOp>`.
+  Las claves de `AnimStep` son `std::string_view` sobre la clave estable del
+  jugador, así que `Anim::sample()`/`tick()` no reservan memoria por frame.
+  `apply_css_layers()` (la variante con layout) conserva su mapa de valores
+  para depuración/compatibilidad.
+- **Captura de base selectiva.** Cada nodo con CSS guarda su `CssBasePaint` en
+  un mapa lateral del host (fuera de `Node`) y restaura sólo las propiedades
+  que las capas activas pueden tocar; una animación de opacidad o transform no
+  copia filtros/sombras/clip-path.
+- **Loops pesados acotados en la galería.** «Reproducir» sobre un loop de
+  `filter`/`backdrop-filter`/layout ejecuta una pasada de la duración del clip
+  y se apaga solo; los loops ligeros se reinician sin reconstruir el árbol.
+
+### Filtros, clip-path, gradientes y sombras
+
+Una `DynamicTexture` estática o fuera de pantalla no desactiva el repaint
+parcial/retenido: sólo un cambio de generación/tamaño de una textura dinámica
+**visible** (o su aparición/desaparición visible) fuerza un frame completo
+(`src/render/dynamic_tracker.hpp`).
+
+En el renderer, el snapshot de daño y el retained hasher sólo recorren las
+estructuras extendidas (stops de gradiente, radios radiales, lista de filtros,
+puntos de clip-path, capas de sombra, matrices 3D) cuando el flag barato
+correspondiente está activo (`gradient.enabled`, `count > 0`, `kind != None`,
+`transform_matrix_valid`, etc.). El mapa de daño conserva `string_view` hacia
+arenas y reutiliza un pool de memoria, y los subtrees sin cambios se indexan
+con vectores estampados por generación (sin `unordered_map` por nodo y frame).
+Un frame con efectos ya no obliga a repintar todo el viewport: el cálculo de
+daño propaga el rect de salida de cada efecto sólo si una rect dañada anterior
+intersecta su captura, y el fast-path de traslación de scroll sigue activo
+cuando hay efectos fuera del contenido desplazado o dentro de él (los overlays
+de efectos se añaden como damage parcial en vez de abortar a repintado
+completo).
+
+En la galería, los clips `loop` se activan de forma perezosa al entrar en el
+viewport (margen de pre-roll para los ligeros); los pesados (filtros,
+backdrop-filter o layout) quedan idle hasta hover o «Reproducir» y declaran
+`paint_hz: 30`; los ligeros declaran `paint_hz: 60`. En reposo sin loops
+visibles no se fuerza ningún frame. El auto-play y los hovers de estilo de la
+galería son paint-only: no reconstruyen el árbol por tick.
+
+### Límites honestos de rendimiento (fase 2)
+
+- `Style` y `Node` siguen siendo structs POD con campos públicos accesibles
+  directamente; la captura de base CSS (`CssBasePaint`) salió de `Node` a un
+  mapa lateral, pero los campos extendidos (`filter`, `backdrop_filter`,
+  `clip_path`, `transform_matrix`, `gradient` extendido y `effect`) continúan
+  embebidos en `Style` para no romper componentes/apps. Medido en esta rama:
+  `sizeof(Style)=2392 B` (frente a 1328 B de la base), `sizeof(Node)=7160 B`
+  (frente a 4928 B); el objetivo de volver a ~1.3–1.6 KB / ~5–5.5 KB no se
+  alcanzó sin romper esa API directa.
+- El renderer mantiene la instancia completa de 28 `vec4` por rect (incluidos
+  campos de clip-path/gradiente extendido); no se añadió un pipeline compacto
+  separado para nodos comunes en esta fase.
+- `frame_has_any_effect` y `update_visible_dynamic` siguen recorriendo el
+  árbol para decidir si hay efectos/texturas dinámicas; el coste es lineal y
+  pequeño, pero no es cero cuando el árbol tiene miles de nodos.
 
 ## Límites honestos
 

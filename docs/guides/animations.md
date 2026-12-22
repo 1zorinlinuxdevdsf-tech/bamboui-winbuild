@@ -241,6 +241,25 @@ Los clips CSS pesados (detectados por sus propiedades: `filter`,
 «Reproducir» y declaran `paint_hz: 30`; los ligeros declaran `paint_hz: 60`.
 En reposo sobre «Todos» no queda ningún loop visible y no se fuerzan frames.
 
+- «Reproducir» en un loop pesado reproduce **una sola pasada** de la duración
+  del clip y apaga el target solo (`schedule_after`), sin dejar el
+  backdrop-filter encendido hasta cambiar de pestaña.
+- Los hovers de estilo (`hover_transition`/`hover_soft`) y los hovers de
+  movimiento usan el camino paint-only: `advance_hover` avanza `hover_mix` por
+  deadline sin reconstruir la galería. Antes un `play()` no paint-only dejaba
+  el árbol reconstruyéndose en cada frame del hover.
+- El auto-play sólo dispara reproducciones paint-only por tarjeta (hover,
+  press, click, toggle, enter y hovers de estilo). Las tarjetas de estado real
+  (checkbox/switch/slider/editor/select/timeline) no se conmutan en cada tick
+  automático; si el usuario las activa, su rebuild queda acotado a su propia
+  animación y no a un tick global.
+- Los loops ligeros se reinician con `Anim::restart()` (mantiene `looping` y
+  no necesita rebuild ni incrementar una nonce de estado).
+- En reposo sobre «Todos», con el puntero dentro de la ventana y sin input:
+  0 frames renderizados / 3 s y ~2 % de CPU; un loop ligero visible se queda
+  en ~60 fps (antes 323 fps / 90 % CPU); un clip `paint_hz: 30` produce ~30
+  actualizaciones/s; el hover de una tarjeta pesada se queda en 30 fps.
+
 ## Siguientes pasos
 
 - [Catálogo de animaciones](animations-catalog.md) — los 116 clips con trigger, canales o propiedades CSS, componente e inspiración.

@@ -269,6 +269,73 @@ Los toggles de la UI permiten apagar efectos o la animación para comparar;
 el objetivo de referencia es no sacrificar resolución ni kernels para
 llegar a 60 fps.
 
+## Nota de rendimiento: fase 2 CSS (pacing, runtime y renderer)
+
+La fase 2 de animaciones CSS añadió filters/backdrop filters, clip-path,
+gradientes extendidos y transforms 3D. Las mediciones de estrés en esta
+máquina (i3-3240 / HD Graphics 2500, display `:1`, ventana 1320×900) mostraron
+que el coste no estaba sólo en pintar efectos nuevos sino en el scheduling y
+en el trabajo por nodo/frame. Tras el endurecimiento de esta rama:
+
+| Escenario (galería, `BAMBOO_FRAME_LOG=1`) | Antes de la fase de pacing | Después |
+| --- | ---: | ---: |
+| Reposo «Todos», 3 s sin input | 0 frames (referencia) | **0 frames / 3 s**, ~1–2 % CPU |
+| Pestaña `global` con loop ligero visible | 323 fps, 90 % CPU | **~59 fps, ~19 % CPU** |
+| Clip `paint_hz: 30` (backdrop-filter) | 203 frames/3 s (67 fps) | **~27–30 actualizaciones/s** |
+| «Reproducir» en `backdrop_filter_panel` | 271 fps, 87–98 % CPU, loop infinito | 1 pasada de ~1,8 s; al terminar sólo quedan los loops ligeros visibles (~57 fps, 25 % CPU) y 0 rebuilds |
+| Hover de tarjeta pesada (`layout_height_tall`) | loop activo al hover sin pacing | **30 fps** (`paint_hz: 30`), ~9 % CPU |
+| Scroll en `global` con 5 loops visibles | 28/143 frames full repaint, submit p90 19,6 ms, dt p90 37 ms | **0/85 full repaints**, dt med 16,66 / p90 16,84 ms, total p90 2,96 ms, submit p90 0,69 ms |
+| Auto-play 5 s | ~70 rebuilds completos de 2170 nodos, 29 fps, 46 % CPU | **0 rebuilds** en 5 s de auto-play estable (113 frames, 16 % CPU; el toggle inicial sí reconstruye una vez) |
+| Click checkbox/switch real | frame 32–46 ms | rebuild estructural/incremental ~6–8 ms (bajo carga de fondo variable) |
+| `apply_css_layers_paint_only` + transform 2D | 46–65 allocs, 35–56 KB por nodo/frame | **0 allocs / 60 muestras** (test `perf_pacing`) |
+| `Anim::tick()` + `sample()` paint-only | allocs por frame | **0 allocs / 60 frames** |
+
+Cambios principales: deadlines propios (`Anim::due()`, `next_wake()`
+combinado), cadencia base de 60 Hz y cuantización por `paint_hz`; comparación
+por hash compacto del paint animado en vez de copiar `Style`/structs de
+efectos; listas dispersas de nodos con motion/hover (no se recorre el árbol
+completo por frame); runtime CSS paint-only con buffers fijos y transforms 2D
+sin `std::vector`; `CssBasePaint` movido a un mapa lateral del host y
+restauración selectiva por propiedades; snapshot/retenido con hashing sólo de
+features activas, pool `pmr` para el mapa de paths, `string_view`/estamps en
+vez de `unordered_map` por nodo para subtrees saltados, clustering de damage
+en rejilla 8×8 sólo cuando hay >40 rects (sin colapsar todo a un rect que
+dispare full repaint; umbral de área al 85 %) y fast-path de traslación de
+scroll con loops/efectos dentro del contenido o como overlays dañados. El
+fast-path tolera descendientes animados/overlays fijos añadiéndolos como
+damage local en vez de abortar a snapshot completo.
+
+Tamaños medidos: `sizeof(Style)=2392 B` (1328 B en `fabe7de`) y
+`sizeof(Node)=7160 B` (8176 B en `124b1db`, 4928 B en `fabe7de`). La captura
+de paint CSS salió de `Node` (−1016 B), pero `Style` conserva los campos
+extendidos embebidos para no romper la API pública de acceso directo; no se
+alcanzó el objetivo de 1,3–1,6 KB / 5–5,5 KB. El pipeline de rects mantiene
+sus 28 `vec4` por instancia (sin pipeline compacto separado).
+
+A/B renderer con `bamboo_deep_tree_bench_example` (misma máquina; el worktree
+temporal de `fabe7de` se eliminó al terminar). En la sesión de trabajo actual,
+con el mismo ruido de fondo que el resto de mediciones:
+
+| `deep_tree_bench` (391 nodos, 6 s) | `fabe7de` (worktree fresco) | Esta rama |
+| --- | ---: | ---: |
+| FPS (`BENCH_FPS`) | 53,5–59,7 | **53,9–59,8** |
+| dt med / p99 | 16,73 / 54,06 ms | **16,72 / 19,45 ms** |
+| `[render] snap` med / avg | 0,02 / 0,03 ms | **0,03 / 0,03 ms** |
+| `[render] paint` med / avg | 0,31 / 0,40 ms | **0,39 / 0,47 ms** |
+| `[render] total` med / avg | 0,85 / 1,50 ms | **0,92 / 1,18 ms** |
+| `frame_cpu` med | 2,43 ms | **2,42 ms** |
+
+Frente a las cifras del diagnóstico previo (`dtb_base`/`dtb_head`: fps 46–50
+vs 38–39, snap 0,03 vs 0,04 ms, paint 0,39 vs 0,57 ms, total 1,12 vs 1,33 ms),
+esta rama recupera el snap hasta el nivel base y el paint medido en 0,39 ms
+(el mismo valor base del diagnóstico; ~100 % del delta antiguo), y baja el
+total de 1,33 a 0,92 ms en mediana (recupera ~2/3 del delta frente a la base
+fresca de 0,85 ms; el avg queda mejor que la base por menos picos). Queda un
+residuo honesto de paint (~+0,08 ms med, +17 % avg frente a la base fresca)
+por las instancias más grandes de 28 `vec4` y los chequeos de features
+extendidas en el paint walk; no se implementó el pipeline compacto ni se
+redujo `Style` a 1,3–1,6 KB.
+
 ## Siguientes pasos
 
 - [Devtools](devtools.md) — inspeccionar el árbol que el benchmark midió.
