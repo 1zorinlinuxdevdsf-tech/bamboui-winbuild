@@ -15,6 +15,17 @@ enum class FillMode : uint8_t { None, Forwards, Backwards, Both };
 enum class PlayState : uint8_t { Running, Paused };
 enum class Composition : uint8_t { Replace, Add, Accumulate };
 
+// Scroll/view timeline declaration (CSS Scroll-driven Animations Level 1).
+enum class TimelineType : uint8_t { Time, Scroll, View };
+enum class ScrollScroller : uint8_t { Nearest, Root, Self };
+enum class ScrollAxis : uint8_t { Block, Inline };
+
+struct TimelineSpec {
+    TimelineType type = TimelineType::Time;
+    ScrollScroller scroller = ScrollScroller::Nearest;
+    ScrollAxis axis = ScrollAxis::Block;
+};
+
 // CSS animation timing spec. Defaults follow CSS Animations Level 1:
 // duration 0, delay 0, timing ease, one iteration, normal direction,
 // fill none, running, composition replace.
@@ -28,6 +39,14 @@ struct AnimationSpec {
     FillMode fill = FillMode::None;
     PlayState play_state = PlayState::Running;
     Composition composition = Composition::Replace;
+    // Scroll-driven timeline and normalized animation-range (0..1 along the
+    // timeline). Time is the default and keeps the clock path untouched.
+    TimelineSpec timeline{};
+    float range_start = 0.0f;
+    float range_end = 1.0f;
+    // "interpolate-size: allow-keywords": auto width/height keyframes resolve
+    // to the measured intrinsic size instead of snapping.
+    bool allow_keywords = false;
 };
 
 // One resolved keyframe: offset is 0..1 (from/to/percent selectors are

@@ -1,4 +1,5 @@
 #pragma once
+#include <bamboo/anim/CssLayout.hpp>
 #include <bamboo/anim/anim.hpp>
 #include <bamboo/core/dragdrop.hpp>
 #include <bamboo/core/log.hpp>
@@ -381,6 +382,11 @@ public:
         Node& n = detail::frame().node(m_id);
         n.motion_key = step.key();
         if (step.clip()) n.motion_clip = step.clip()->id;
+        if (step.clip() && step.clip()->is_css() && step.clip()->css &&
+            anim::css_animation_has_layout(*step.clip()->css)) {
+            n.motion_layout_hint = true;
+            detail::frame().note_layout_motion();
+        }
         if (step.clip()) {
             const float op = step.clip()->direct
                                  ? step.clip()->sample("opacity", step.phase(), -1.0f)
@@ -392,6 +398,26 @@ public:
 
     // Opt-in smooth hover: the core interpolates style -> hover_style with
     // this clip's curve instead of snapping. Without it hover stays instant.
+    // FLIP / layout transition: the node opts into paint-only animation of
+    // layout changes under a stable key. The host captures its old rect before
+    // rebuild, lays out normally and animates the difference with translate +
+    // scale without per-frame layout.
+    Element& layout_transition(std::string key, double duration_ms = 300.0,
+                               anim::TimingFunction timing = anim::TimingFunction::ease()) {
+        Node& n = detail::frame().node(m_id);
+        n.layout_transition_key = std::move(key);
+        n.layout_transition_duration_ms = duration_ms;
+        n.layout_transition_timing = std::move(timing);
+        detail::frame().note_layout_transition();
+        return *this;
+    }
+    // Lifecycle event callback (animationstart/iteration/end/cancel and
+    // transitionrun/end/cancel) with timestamps from the host clock.
+    Element& on_animation_event(std::function<void(const anim::CssEvent&)> fn) {
+        detail::frame().node(m_id).animation_event_cb = std::move(fn);
+        return *this;
+    }
+
     Element& hover_transition(std::string clip_id) {
         detail::frame().node(m_id).hover_clip = std::move(clip_id);
         return *this;

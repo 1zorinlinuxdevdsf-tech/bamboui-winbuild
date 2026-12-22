@@ -26,6 +26,8 @@ void Frame::begin(float width, float height, uint32_t generation) {
     m_root = create(NodeKind::Container);
     m_update_mode = UpdateMode::None;
     m_pending_bindings.clear();
+    m_layout_motion_nodes = 0;
+    m_layout_transition_nodes = 0;
 }
 
 void Frame::reset() {
@@ -72,6 +74,7 @@ NodeId Frame::create(NodeKind kind, std::string_view text) {
     n.transitions.reset();
     n.hover_transition.reset();
     n.css_base = CssBasePaint{};
+    n.css_layout_base = CssBaseLayout{};
     n.motion_clip.clear();
     n.motion_key.clear();
     n.motion_on_hover = false;
@@ -84,6 +87,13 @@ NodeId Frame::create(NodeKind kind, std::string_view text) {
     n.motion_click_toggle = false;
     n.motion_alt_clip.clear();
     n.motion_alt_key.clear();
+    n.layout_transition_key.clear();
+    n.layout_transition_duration_ms = 300.0;
+    n.layout_transition_timing = anim::TimingFunction::ease();
+    n.flip_run.reset();
+    n.animation_event_cb = nullptr;
+    n.motion_layout_hint = false;
+    for (auto& tracker : n.motion_event_trackers) tracker = anim::CssEventTracker{};
     n.key.clear();
     n.scroll_key.clear();
     n.resize_key.clear();

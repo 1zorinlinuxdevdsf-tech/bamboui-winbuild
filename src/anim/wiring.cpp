@@ -3,12 +3,20 @@
 #include <bamboo/component/manifest.hpp>
 #include <bamboo/core/app.hpp>
 #include <bamboo/core/frame.hpp>
+#include <bamboo/anim/CssLayout.hpp>
 
 #include <string>
 
 namespace bamboo::anim {
 
 namespace {
+void mark_layout_hint(Node* node, const AnimStep& step) {
+    if (!node || !step.clip() || !step.clip()->is_css() || !step.clip()->css) return;
+    if (anim::css_animation_has_layout(*step.clip()->css)) {
+        node->motion_layout_hint = true;
+        detail::frame().note_layout_motion();
+    }
+}
 
 Node* node_of(Element& element) {
     if (!element.valid()) return nullptr;
@@ -27,6 +35,7 @@ void attach_alt_enter(Ui& ui, Element& element, std::string_view component,
     if (!node) return;
     node->motion_alt_key = step.key();
     node->motion_alt_clip.assign(clip_id);
+    mark_layout_hint(node, step);
     if (step.clip()) {
         const float op = step.clip()->direct
                              ? step.clip()->sample("opacity", fresh.phase(), -1.0f)
@@ -45,6 +54,7 @@ void attach_alt_loop(Ui& ui, Element& element, std::string_view component,
     if (!node) return;
     node->motion_alt_key = step.key();
     node->motion_alt_clip.assign(clip_id);
+    mark_layout_hint(node, step);
     if (step.clip()) {
         const float op = step.clip()->direct
                              ? step.clip()->sample("opacity", step.phase(), -1.0f)
@@ -73,6 +83,7 @@ AnimStep motion_press(Ui& ui, Element& element, std::string_view component,
     if (step.key().empty() || !node) return step;
     node->motion_press_key = step.key();
     node->motion_press_clip.assign(clip_id);
+    mark_layout_hint(node, step);
     node->motion_on_press = true;
     return step;
 }
@@ -85,6 +96,7 @@ AnimStep motion_click(Ui& ui, Element& element, std::string_view component,
     if (step.key().empty() || !node) return step;
     node->motion_click_key = step.key();
     node->motion_click_clip.assign(clip_id);
+    mark_layout_hint(node, step);
     node->motion_on_click = true;
     node->motion_click_toggle = toggle;
     return step;

@@ -1,5 +1,9 @@
 #pragma once
+#include <bamboo/ui/clip_path.hpp>
+#include <bamboo/ui/filter.hpp>
+#include <bamboo/ui/paint.hpp>
 #include <bamboo/ui/style.hpp>
+#include <bamboo/ui/transform.hpp>
 
 #include <map>
 #include <optional>
@@ -9,47 +13,55 @@
 
 namespace bamboo::anim {
 
-// Animatable CSS properties BamboUI can paint (or keep as transform state).
-// The registry is the single name <-> channel/style mapping used by keyframes,
-// transitions and the CSS converter.
+using ::bamboo::Transform2D;
+using ::bamboo::TransformOp;
+using ::bamboo::TransformValue;
+
+// Animatable CSS properties BamboUI samples and writes into Style. Paint,
+// layout and effect channels live in one registry so keyframes, transitions,
+// the CSS converter and the JSON validator all agree on names and types.
 enum class CssProperty : uint8_t {
+    // legacy channels + paint
     OffsetX, OffsetY, Scale, Opacity, T,
     Transform,
     BackgroundColor, Color, BorderColor,
     BorderRadius, BoxShadow,
     Filter, BackdropFilter,
+    BackgroundImage, ClipPath,
+    // layout
+    Width, Height, MinWidth, MinHeight, MaxWidth, MaxHeight,
+    PaddingTop, PaddingRight, PaddingBottom, PaddingLeft,
+    MarginTop, MarginRight, MarginBottom, MarginLeft,
+    Top, Right, Bottom, Left,
+    Gap, RowGap, ColumnGap,
+    FlexBasis, FlexGrow, FlexShrink,
+    FontSize, BorderWidth,
 };
 
-enum class CssValueKind : uint8_t { Number, Color, Radius, Shadow, Transform, Blur };
-
-struct TransformOp {
-    enum class Kind : uint8_t { Translate, Scale, Rotate, Skew, Matrix };
-    Kind kind = Kind::Translate;
-    float x = 0.0f;
-    float y = 0.0f;
-    bool x_percent = false;
-    bool y_percent = false;
-    float a = 1.0f, b = 0.0f, c = 0.0f, d = 1.0f, e = 0.0f, f = 0.0f;
+enum class CssValueKind : uint8_t {
+    Number, Color, Radius, Shadow, Transform, Blur,
+    Length,     // px / % / auto for layout geometry
+    Filter,     // CSS filter chain
+    ClipPath,   // basic shape
+    Gradient,   // linear-gradient()/radial-gradient()
 };
 
-struct TransformValue {
-    std::vector<TransformOp> ops;
+// CSS length value keeping px/percent/auto distinct until layout resolves it.
+struct CssLength {
+    enum class Unit : uint8_t { Px, Percent, Auto };
+    float value = 0.0f;
+    Unit unit = Unit::Px;
 };
 
-// Resolved 2D transform. Painting uses translation (px / percent of own box)
-// and scale about the centre; rotation and skew are kept as state and exposed
-// for components (the rect/glyph renderer is axis-aligned and does not paint
-// arbitrary rotation, documented in docs/guides/css-animations.md).
-struct Transform2D {
-    float tx_px = 0.0f;
-    float ty_px = 0.0f;
-    float tx_pct = 0.0f;
-    float ty_pct = 0.0f;
-    float scale_x = 1.0f;
-    float scale_y = 1.0f;
-    float rotate_deg = 0.0f;
-    float skew_x_deg = 0.0f;
-    float skew_y_deg = 0.0f;
+// Optional measurement context for interpolating length keywords like auto.
+// CssLayout fills the intrinsic box before sampling; without it auto behaves
+// as 0px (and the model still round-trips).
+struct CssLengthContext {
+    float reference_w = 0.0f; // containing block width for percentages
+    float reference_h = 0.0f;
+    float auto_w = 0.0f;      // intrinsic target width/height for width/height
+    float auto_h = 0.0f;
+    bool valid = false;
 };
 
 struct CssValue {
@@ -60,16 +72,39 @@ struct CssValue {
     ShadowStack shadows{};
     TransformValue transform{};
     float blur = 0.0f;
+    CssLength length{};
+    FilterList filter{};
+    ClipPath clip_path{};
+    Gradient gradient{};
 };
 
-// Property registry: names, kinds and aliases.
+// Property registry: names, kinds, paint/layout classification and aliases.
 std::optional<CssProperty> parse_css_property(std::string_view name);
 [[nodiscard]] const char* css_property_name(CssProperty property);
 [[nodiscard]] CssValueKind css_property_kind(CssProperty property);
+// True when the property paints (any non-layout channel, including paint
+// transforms and effects). Layout channels are handled separately.
 [[nodiscard]] bool css_property_paints(CssProperty property);
+[[nodiscard]] bool css_property_is_layout(CssProperty property);
 [[nodiscard]] bool css_property_is_transform(CssProperty property);
+// True when this property accepts the CSS `auto` keyword in keyframes.
+[[nodiscard]] bool css_property_accepts_auto(CssProperty property);
+// Every registered property, in registry order (data-driven tests/docs).
+[[nodiscard]] const std::vector<CssProperty>& css_animatable_properties();
 
-// Value parsing (CSS text: colors, lengths, transform lists, shadows, blur).
+// Parses a declaration (longhand or shorthand padding/margin/inset/gap/border-
+// width) into one or more typed values. Shorthand expansion lives here so the
+// JSON runtime and the CSS converter never disagree.
+struct CssDeclaration {
+    CssProperty property = CssProperty::Opacity;
+    CssValue value{};
+};
+std::optional<std::vector<CssDeclaration>> parse_css_declaration(
+    std::string_view name, std::string_view text, std::string* error = nullptr,
+    std::vector<std::string>* warnings = nullptr);
+
+// Value parsing (CSS text: colors, lengths, transform lists, shadows, filter
+// chains, clip-path, gradients).
 std::optional<CssValue> parse_css_value(CssProperty property, std::string_view text,
                                        std::string* error = nullptr,
                                        std::vector<std::string>* warnings = nullptr);
@@ -78,16 +113,29 @@ std::optional<Color> parse_css_color(std::string_view text,
 std::optional<TransformValue> parse_transform_list(std::string_view text,
                                                    std::string* error = nullptr,
                                                    std::vector<std::string>* warnings = nullptr);
+std::optional<Gradient> parse_css_gradient(std::string_view text,
+                                           std::string* error = nullptr,
+                                           std::vector<std::string>* warnings = nullptr);
+[[nodiscard]] std::string gradient_to_css(const Gradient& gradient);
 
-// Resolve a transform list to the canonical 2D transform.
+// Resolve a transform list to the canonical 2D transform (plus 3D state).
 [[nodiscard]] Transform2D resolve_transform(const TransformValue& value);
 [[nodiscard]] TransformValue transform_value_from_2d(const Transform2D& value);
 [[nodiscard]] bool transform_is_identity(const TransformValue& value);
+[[nodiscard]] bool transform_has_3d(const TransformValue& value);
+
+// Resolves auto lengths against a measurement context (no-op for other kinds).
+[[nodiscard]] CssValue resolve_auto_length(CssProperty property, const CssValue& value,
+                                           const CssLengthContext* context);
+[[nodiscard]] CssValue resolve_length_reference(const CssProperty property,
+                                                const CssValue& value, float reference);
+[[nodiscard]] float css_length_px(const CssValue& value, float reference, float fallback);
 
 // Interpolation/composition. The interpolation factor can overshoot when a
 // cubic-bezier control point has y > 1.
 [[nodiscard]] CssValue interpolate_css_value(CssProperty property, const CssValue& from,
-                                             const CssValue& to, float t);
+                                             const CssValue& to, float t,
+                                             const CssLengthContext* context = nullptr);
 [[nodiscard]] CssValue add_css_value(CssProperty property, const CssValue& underlying,
                                      const CssValue& animated);
 [[nodiscard]] CssValue accumulate_css_value(CssProperty property,
@@ -95,9 +143,11 @@ std::optional<TransformValue> parse_transform_list(std::string_view text,
                                             const CssValue& animated);
 
 // Bridge to Style: read the underlying value of a property, write a sampled
-// value, and read/write the whole animatable set.
+// value, and read/write the whole animatable set. base_w/base_h resolve
+// percentage padding/margin/inset/gap/font-size for layout channels.
 [[nodiscard]] CssValue read_css_property(const Style& style, CssProperty property);
-void write_css_property(Style& style, CssProperty property, const CssValue& value);
+void write_css_property(Style& style, CssProperty property, const CssValue& value,
+                        float base_w = 0.0f, float base_h = 0.0f);
 [[nodiscard]] std::map<CssProperty, CssValue> read_animatable_properties(const Style& style);
 void write_animatable_properties(Style& style,
                                  const std::map<CssProperty, CssValue>& values);

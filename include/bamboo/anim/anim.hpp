@@ -1,5 +1,6 @@
 #pragma once
 #include <bamboo/anim/AnimClip.hpp>
+#include <bamboo/anim/CssEvents.hpp>
 
 #include <functional>
 #include <map>
@@ -160,6 +161,10 @@ public:
     // to advance every player deterministically without sleeping.
     void set_clock(std::function<double()> clock);
     [[nodiscard]] double now() const;
+    // Global CSS lifecycle event callback (animationstart/iteration/end/cancel)
+    // fired from player samples with the current clock timestamp. Empty
+    // callback keeps the zero-cost path.
+    void set_event_callback(std::function<void(const anim::CssEvent&)> cb);
 
     // Eased value of a transition that started at `start`, for paint-time
     // transitions the core owns (hover).
@@ -206,6 +211,7 @@ private:
         double css_start = 0.0;
         double css_offset_ms = 0.0;
         std::shared_ptr<const anim::AnimationSpec> css_override{};
+        mutable anim::CssEventTracker events{};
     };
 
     void ensure_loaded() const;
@@ -231,6 +237,7 @@ private:
     double m_last_poll = 0.0;
     bool m_live = false;
     std::function<double()> m_clock;
+    std::function<void(const anim::CssEvent&)> m_event_cb;
     // Lazily loaded on first use, including from const accessors.
     mutable bool m_loaded = false;
 };

@@ -375,12 +375,23 @@ AnimStep Anim::sample_css_key(const std::string& key) const {
         now = std::floor(now * rate) / rate;
     }
     const double local = css_local_ms(player, now, spec);
-    const anim::CssPhase phase = anim::compute_css_phase(spec, local);
+    const bool timeline_driven = spec.timeline.type != anim::TimelineType::Time;
+    anim::CssPhase phase = timeline_driven ? anim::CssPhase{} : anim::compute_css_phase(spec, local);
+    if (timeline_driven) {
+        phase.applies = true;
+        phase.active = true;
+        phase.progress = 0.0f;
+    }
     const bool requested = player.css_always_on || player.css_target_on;
     const bool running = spec.play_state == anim::PlayState::Running;
     const bool apply = requested && phase.applies;
     const bool active = requested && phase.active && running;
-    return AnimStep(phase.progress, player.clip, phase.progress, key, active, local,
+    if (m_event_cb) {
+        anim::track_css_events(player.events, key, player.clip->id, spec, phase, local,
+                               now_seconds() * 1000.0, timeline_driven, m_event_cb);
+    }
+    return AnimStep(timeline_driven ? 0.0f : phase.progress, player.clip,
+                    timeline_driven ? 0.0f : phase.progress, key, active, local,
                     apply, active, player.css_loop, player.css_override);
 }
 
@@ -481,9 +492,14 @@ void Anim::set_target(std::string_view key, float target) {
         player.to = target;
         player.touched = now;
         if (on != player.css_target_on && !player.css_always_on) {
+            if (!on && player.active && m_event_cb) {
+                anim::cancel_css_events(player.events, key, player.clip->id,
+                                       now * 1000.0, m_event_cb);
+            }
             player.css_target_on = on;
             player.from = player.out;
             if (on) {
+                player.events = anim::CssEventTracker{};
                 player.css_start = now;
                 player.css_offset_ms = 0.0;
             }
@@ -553,6 +569,10 @@ std::vector<const anim::Clip*> Anim::clips() const {
 }
 
 double Anim::now() const { return now_seconds(); }
+
+void Anim::set_event_callback(std::function<void(const anim::CssEvent&)> cb) {
+    m_event_cb = std::move(cb);
+}
 
 float Anim::mix(std::string_view clip_id, float from, float to, double start) const {
     return mix(std::string_view{}, clip_id, from, to, start);

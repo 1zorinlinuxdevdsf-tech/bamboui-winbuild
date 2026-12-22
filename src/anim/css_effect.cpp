@@ -99,7 +99,8 @@ CssPhase compute_css_phase(const CssAnimationData& data, double local_time_ms,
 
 std::map<CssProperty, CssValue> sample_css_keyframes(
     const CssAnimationData& data, const AnimationSpec& spec, float directed_progress,
-    const std::map<CssProperty, CssValue>& underlying) {
+    const std::map<CssProperty, CssValue>& underlying,
+    const CssLengthContext* context) {
     std::map<CssProperty, CssValue> out;
     const std::vector<CssProperty> properties = data.properties();
     const float progress = clamp01(directed_progress);
@@ -111,7 +112,7 @@ std::map<CssProperty, CssValue> sample_css_keyframes(
             if (it == frame.values.end()) continue;
             PropertyTrack::Entry entry;
             entry.offset = frame.offset;
-            entry.value = it->second;
+            entry.value = resolve_auto_length(property, it->second, context);
             entry.timing = &frame.timing;
             bool merged = false;
             for (PropertyTrack::Entry& existing : entries) {
@@ -135,9 +136,10 @@ std::map<CssProperty, CssValue> sample_css_keyframes(
         } else if (underlying_it == underlying.end() && property == CssProperty::Filter) {
             underlying_it = underlying.find(CssProperty::BackdropFilter);
         }
-        const CssValue fallback = underlying_it != underlying.end()
-                                      ? underlying_it->second
-                                      : read_css_property(Style{}, property);
+        const CssValue fallback = resolve_auto_length(
+            property, underlying_it != underlying.end() ? underlying_it->second
+                                                        : read_css_property(Style{}, property),
+            context);
         if (entries.front().offset > 1e-6f) {
             PropertyTrack::Entry start;
             start.offset = 0.0f;
@@ -170,7 +172,7 @@ std::map<CssProperty, CssValue> sample_css_keyframes(
             TimingFunction timing = spec.timing;
             if (a.timing && a.timing->has_value()) timing = **a.timing;
             const float eased = timing.evaluate(clamp01(local));
-            out[property] = interpolate_css_value(property, a.value, b.value, eased);
+            out[property] = interpolate_css_value(property, a.value, b.value, eased, context);
             break;
         }
     }
@@ -179,8 +181,9 @@ std::map<CssProperty, CssValue> sample_css_keyframes(
 
 std::map<CssProperty, CssValue> sample_css_keyframes(
     const CssAnimationData& data, float directed_progress,
-    const std::map<CssProperty, CssValue>& underlying) {
-    return sample_css_keyframes(data, data.spec, directed_progress, underlying);
+    const std::map<CssProperty, CssValue>& underlying,
+    const CssLengthContext* context) {
+    return sample_css_keyframes(data, data.spec, directed_progress, underlying, context);
 }
 
 CssLayerSample sample_css_layer(const CssLayer& layer,
@@ -189,17 +192,29 @@ CssLayerSample sample_css_layer(const CssLayer& layer,
     if (!layer.animation) return out;
     const AnimationSpec& spec = layer.spec_override ? *layer.spec_override
                                                     : layer.animation->spec;
-    out.phase = compute_css_phase(spec, layer.local_time_ms, layer.loop_override);
+    if (layer.timeline_driven) {
+        out.phase.applies = true;
+        out.phase.active = true;
+        out.phase.progress = clamp01(layer.timeline_progress);
+        if (spec.direction == AnimationDirection::Reverse ||
+            spec.direction == AnimationDirection::AlternateReverse) {
+            out.phase.progress = 1.0f - out.phase.progress;
+        }
+    } else {
+        out.phase = compute_css_phase(spec, layer.local_time_ms, layer.loop_override);
+    }
     out.applies = out.phase.applies;
     if (out.applies) {
         out.values = sample_css_keyframes(*layer.animation, spec, out.phase.progress,
-                                          underlying);
+                                          underlying, layer.length_context);
     }
     return out;
 }
 
-CssTimelineResult apply_css_layers(std::span<const CssLayer> layers,
-                                   const Style& base_style) {
+namespace {
+
+CssTimelineResult apply_css_layers_impl(std::span<const CssLayer> layers,
+                                        const Style& base_style, bool include_layout) {
     CssTimelineResult result;
     result.style = base_style;
     result.values = read_animatable_properties(base_style);
@@ -214,23 +229,32 @@ CssTimelineResult apply_css_layers(std::span<const CssLayer> layers,
                                  : layer.animation->spec.composition);
         for (const auto& [property, animated] : sample.values) {
             if (property == CssProperty::T) continue;
-            // filter and backdrop-filter share Style::effect (backdrop blur),
-            // so both compose onto the single Filter slot of the value map.
-            const CssProperty slot =
-                property == CssProperty::BackdropFilter ? CssProperty::Filter : property;
+            if (!include_layout && css_property_is_layout(property)) continue;
             if (composition == Composition::Replace) {
-                result.values[slot] = animated;
+                result.values[property] = animated;
             } else if (composition == Composition::Add) {
-                result.values[slot] =
-                    add_css_value(slot, result.values[slot], animated);
+                result.values[property] =
+                    add_css_value(property, result.values[property], animated);
             } else {
-                result.values[slot] =
-                    accumulate_css_value(slot, result.values[slot], animated);
+                result.values[property] =
+                    accumulate_css_value(property, result.values[property], animated);
             }
         }
     }
     write_animatable_properties(result.style, result.values);
     return result;
+}
+
+} // namespace
+
+CssTimelineResult apply_css_layers(std::span<const CssLayer> layers,
+                                   const Style& base_style) {
+    return apply_css_layers_impl(layers, base_style, true);
+}
+
+CssTimelineResult apply_css_layers_paint_only(std::span<const CssLayer> layers,
+                                              const Style& base_style) {
+    return apply_css_layers_impl(layers, base_style, false);
 }
 
 } // namespace bamboo::anim

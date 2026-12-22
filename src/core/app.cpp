@@ -1,6 +1,11 @@
 #include <bamboo/core/app.hpp>
 
 #include <bamboo/anim/CssEffect.hpp>
+#include <bamboo/anim/CssEvents.hpp>
+#include <bamboo/anim/CssLayout.hpp>
+#include <bamboo/anim/CssTimeline.hpp>
+#include <bamboo/anim/CssTransitionRuntime.hpp>
+#include <bamboo/anim/Flip.hpp>
 #include <bamboo/core/bench.hpp>
 #include <bamboo/core/dragdrop.hpp>
 #include <bamboo/core/log.hpp>
@@ -117,6 +122,9 @@ std::string extract_selection_text(const Frame& frame, const TextSelection& sel)
 
 struct AppState final : Ui {
     Frame frame;
+    // CSS general transitions and FLIP layout transitions (opt-in per node).
+    anim::CssTransitionRuntime m_transitions;
+    FlipTracker m_flip;
     ComponentRegistry m_components;
     ManifestWatcher m_manifests;
     gpu::Context m_gpu;
@@ -2004,6 +2012,17 @@ CssBasePaint capture_css_base(const Style& s) {
     b.anim_rotate_deg = s.anim_rotate_deg;
     b.anim_skew_x_deg = s.anim_skew_x_deg;
     b.anim_skew_y_deg = s.anim_skew_y_deg;
+    b.anim_translate_z = s.anim_translate_z;
+    b.anim_scale_z = s.anim_scale_z;
+    b.anim_rotate_x_deg = s.anim_rotate_x_deg;
+    b.anim_rotate_y_deg = s.anim_rotate_y_deg;
+    b.anim_perspective_px = s.anim_perspective_px;
+    b.gradient = s.gradient;
+    b.filter = s.filter;
+    b.backdrop_filter = s.backdrop_filter;
+    b.clip_path = s.clip_path;
+    b.transform_matrix = s.transform_matrix;
+    b.transform_matrix_valid = s.transform_matrix_valid;
     return b;
 }
 
@@ -2026,6 +2045,17 @@ void restore_css_base(Style& s, const CssBasePaint& b) {
     s.anim_rotate_deg = b.anim_rotate_deg;
     s.anim_skew_x_deg = b.anim_skew_x_deg;
     s.anim_skew_y_deg = b.anim_skew_y_deg;
+    s.anim_translate_z = b.anim_translate_z;
+    s.anim_scale_z = b.anim_scale_z;
+    s.anim_rotate_x_deg = b.anim_rotate_x_deg;
+    s.anim_rotate_y_deg = b.anim_rotate_y_deg;
+    s.anim_perspective_px = b.anim_perspective_px;
+    s.gradient = b.gradient;
+    s.filter = b.filter;
+    s.backdrop_filter = b.backdrop_filter;
+    s.clip_path = b.clip_path;
+    s.transform_matrix = b.transform_matrix;
+    s.transform_matrix_valid = b.transform_matrix_valid;
 }
 
 bool same_color(Color a, Color b) {
@@ -2063,7 +2093,23 @@ bool same_animated_paint(const Style& a, const Style& b) {
            a.anim_translate_pct_y == b.anim_translate_pct_y &&
            a.anim_rotate_deg == b.anim_rotate_deg &&
            a.anim_skew_x_deg == b.anim_skew_x_deg &&
-           a.anim_skew_y_deg == b.anim_skew_y_deg;
+           a.anim_skew_y_deg == b.anim_skew_y_deg &&
+           a.anim_translate_z == b.anim_translate_z &&
+           a.anim_scale_z == b.anim_scale_z &&
+           a.anim_rotate_x_deg == b.anim_rotate_x_deg &&
+           a.anim_rotate_y_deg == b.anim_rotate_y_deg &&
+           a.anim_perspective_px == b.anim_perspective_px &&
+           !filter_lists_equal(a.filter, b.filter) == false &&
+           !filter_lists_equal(a.backdrop_filter, b.backdrop_filter) == false &&
+           !clip_paths_equal(a.clip_path, b.clip_path) == false &&
+           a.transform_matrix_valid == b.transform_matrix_valid &&
+           (!a.transform_matrix_valid ||
+            std::memcmp(a.transform_matrix.m, b.transform_matrix.m, sizeof(a.transform_matrix.m)) == 0) &&
+           a.gradient.enabled == b.gradient.enabled && a.gradient.angle == b.gradient.angle &&
+           a.gradient.from.r == b.gradient.from.r && a.gradient.from.g == b.gradient.from.g &&
+           a.gradient.from.b == b.gradient.from.b && a.gradient.from.a == b.gradient.from.a &&
+           a.gradient.to.r == b.gradient.to.r && a.gradient.to.g == b.gradient.to.g &&
+           a.gradient.to.b == b.gradient.to.b && a.gradient.to.a == b.gradient.to.a;
 }
 
 } // namespace
@@ -2071,6 +2117,7 @@ bool same_animated_paint(const Style& a, const Style& b) {
 void advance_motion(AppState& state) {
     if (!state.anim().live()) return;
     bool visible = false;
+    bool layout_dirty_any = false;
 
     const auto apply_step = [](const AnimStep& step, float& offset_x, float& offset_y,
                                float& anim_scale, float& opacity, bool& playing) {
@@ -2159,17 +2206,44 @@ void advance_motion(AppState& state) {
         float opacity = -1.0f;
         bool playing = false;
         bool applied_v1 = false;
+        bool node_layout_dirty = false;
         std::vector<anim::CssLayer> layers;
 
-        const auto consume = [&](const AnimStep& step, bool allowed) {
+        const auto dispatch_css_events = [&](const AnimStep& step, int slot) {
+            if (!node.animation_event_cb || !step.is_css() || !step.clip() || !step.clip()->css)
+                return;
+            const anim::AnimationSpec& spec =
+                step.css_spec() ? *step.css_spec() : step.clip()->css->spec;
+            const anim::CssPhase phase =
+                anim::compute_css_phase(spec, step.css_local_ms(), step.css_loop());
+            const bool timeline_driven = spec.timeline.type != anim::TimelineType::Time;
+            anim::track_css_events(node.motion_event_trackers[slot], step.key(),
+                                   step.clip()->id, spec, phase, step.css_local_ms(),
+                                   state.anim().now() * 1000.0, timeline_driven,
+                                   node.animation_event_cb);
+        };
+
+        const auto consume = [&](const AnimStep& step, bool allowed, int slot) {
             if (!step.clip() || !allowed) return;
             if (step.is_css()) {
+                dispatch_css_events(step, slot);
                 if (step.css_apply() && step.clip()->css) {
                     anim::CssLayer layer;
                     layer.animation = step.clip()->css.get();
                     layer.local_time_ms = step.css_local_ms();
                     layer.loop_override = step.css_loop();
                     layer.spec_override = step.css_spec().get();
+                    const anim::AnimationSpec& spec =
+                        step.css_spec() ? *step.css_spec() : step.clip()->css->spec;
+                    if (spec.timeline.type != anim::TimelineType::Time) {
+                        float progress = 0.0f;
+                        if (anim::resolve_css_timeline_progress(
+                                state.frame, id, spec.timeline, spec.range_start,
+                                spec.range_end, &progress)) {
+                            layer.timeline_driven = true;
+                            layer.timeline_progress = progress;
+                        }
+                    }
                     layers.push_back(layer);
                 }
                 if (step.playing()) playing = true;
@@ -2179,10 +2253,10 @@ void advance_motion(AppState& state) {
             applied_v1 = true;
         };
 
-        consume(primary, has_primary);
-        consume(alt, has_alt);
-        consume(press, press_apply);
-        consume(click, has_click);
+        consume(primary, has_primary, 0);
+        consume(alt, has_alt, 1);
+        consume(press, press_apply, 2);
+        consume(click, has_click, 3);
 
         if (applied_v1) {
             node.style.anim_offset_x = offset_x;
@@ -2190,18 +2264,152 @@ void advance_motion(AppState& state) {
             node.style.anim_scale = anim_scale;
             if (opacity >= 0.0f) node.style.opacity = opacity;
         }
+        bool parent_relayout = false;
         if (!layers.empty()) {
             const anim::CssTimelineResult result =
-                anim::apply_css_layers(layers, node.style);
+                anim::apply_css_layers_paint_only(layers, node.style);
             node.style = result.style;
             if (result.any_active) playing = true;
+            if (anim::css_layers_have_layout(layers)) {
+                if (!node.css_layout_base.valid)
+                    node.css_layout_base = anim::capture_css_layout_base(node);
+                Style layout_base = node.style;
+                anim::restore_css_layout_base(layout_base, node.css_layout_base);
+                anim::CssLengthContext ctx = anim::css_length_context_for_node(state.frame, id);
+                ctx.auto_w = node.css_layout_base.auto_w;
+                ctx.auto_h = node.css_layout_base.auto_h;
+                const Style before_layout = node.style;
+                const anim::CssLayoutSampleResult sampled = anim::sample_css_layout_layers(
+                    layers, layout_base, ctx, ctx.reference_w, ctx.reference_h);
+                anim::copy_css_layout_properties(node.style, sampled.style);
+                if (sampled.any_active) playing = true;
+                if (!anim::style_layout_equal(before_layout, node.style)) {
+                    node_layout_dirty = true;
+                    parent_relayout = anim::css_layers_need_parent_relayout(layers);
+                    visible = true;
+                }
+            }
+        }
+        if (!node_layout_dirty && node.css_layout_base.valid) {
+            const Style before_layout = node.style;
+            anim::restore_css_layout_base(node.style, node.css_layout_base);
+            if (!anim::style_layout_equal(before_layout, node.style)) {
+                node_layout_dirty = true;
+                visible = true;
+            }
+        }
+        if (node_layout_dirty) {
+            const NodeId parent = node.parent;
+            if (parent_relayout && parent != kInvalidNode && parent < state.frame.node_count() &&
+                !state.frame.node(parent).css_layout_base.valid) {
+                state.frame.node(parent).layout_dirty = true;
+            } else {
+                node.layout_dirty = true;
+            }
+            layout_dirty_any = true;
         }
 
         // A rebuilt node starts neutral, so an idle player still has to be
         // written back once; only stop repainting when the state is unchanged.
         if (!same_animated_paint(previous, node.style) || playing) visible = true;
     }
+    if (layout_dirty_any) {
+        if (!layout::relayout_dirty(state.frame, state.frame.root(), state.m_scale)) {
+            layout::compute(state.frame, state.frame.root(), state.frame.viewport().w,
+                            state.frame.viewport().h, state.m_scale);
+        }
+        state.m_needs_render = true;
+    }
     if (visible) state.m_needs_render = true;
+}
+
+// General CSS transitions: `Element::transition(css)` interpolates any
+// animatable property change between rebuilt frames (hover keeps its own path).
+void apply_transitions_after_build(AppState& state) {
+    if (!state.anim().live()) return;
+    const double now_ms = state.anim().now() * 1000.0;
+    for (NodeId id = 0; id < state.frame.node_count(); ++id) {
+        Node& node = state.frame.node(id);
+        if (!node.transitions || node.transitions->specs.empty() || node.has_hover_style)
+            continue;
+        const std::string key = anim::transition_node_key(state.frame, id);
+        const anim::CssEventSink sink = [&node](const anim::CssEvent& ev) {
+            if (node.animation_event_cb) node.animation_event_cb(ev);
+        };
+        state.m_transitions.update(key, node.style, node.transitions, now_ms, sink);
+        Style blended;
+        const bool active = state.m_transitions.sample(key, blended, now_ms, sink);
+        node.style = blended;
+        if (active) {
+            state.m_needs_render = true;
+            if (node.parent != kInvalidNode && node.parent < state.frame.node_count())
+                node.layout_dirty = true;
+            else
+                node.layout_dirty = true;
+        }
+    }
+    if (state.m_transitions.any_active()) {
+        layout::relayout_dirty(state.frame, state.frame.root(), state.m_scale);
+    }
+}
+
+void advance_transitions(AppState& state) {
+    if (!state.anim().live() || state.m_transitions.empty()) return;
+    const double now_ms = state.anim().now() * 1000.0;
+    bool any_layout = false;
+    for (NodeId id = 0; id < state.frame.node_count(); ++id) {
+        Node& node = state.frame.node(id);
+        if (!node.transitions || node.has_hover_style) continue;
+        if (!node.motion_key.empty() || !node.motion_alt_key.empty() ||
+            !node.motion_press_key.empty() || !node.motion_click_key.empty())
+            continue;
+        const std::string key = anim::transition_node_key(state.frame, id);
+        if (!state.m_transitions.active(key) &&
+            state.m_transitions.target_of(key) == nullptr)
+            continue;
+        const anim::CssEventSink sink = [&node](const anim::CssEvent& ev) {
+            if (node.animation_event_cb) node.animation_event_cb(ev);
+        };
+        Style blended;
+        const bool active = state.m_transitions.sample(key, blended, now_ms, sink);
+        const Style before_layout = node.style;
+        bool layout_changed =
+            !node.css_layout_base.valid &&
+            anim::style_layout_equal(before_layout, blended) == false;
+        if (!anim::style_layout_equal(before_layout, blended)) {
+            if (!node.css_layout_base.valid)
+                node.css_layout_base = anim::capture_css_layout_base(node);
+            anim::copy_css_layout_properties(node.style, blended);
+            layout_changed = true;
+            any_layout = true;
+        }
+        // Copy all non-layout paint fields too (filters/colors/transform...).
+        Style updated = node.style;
+        for (const anim::CssProperty property : anim::css_animatable_properties()) {
+            if (anim::css_property_is_layout(property)) continue;
+            anim::write_css_property(updated, property,
+                                     anim::read_css_property(blended, property));
+        }
+        node.style = updated;
+        if (active) state.m_needs_render = true;
+        if (layout_changed) {
+            node.layout_dirty = true;
+            state.m_needs_render = true;
+        }
+    }
+    if (any_layout) {
+        if (!layout::relayout_dirty(state.frame, state.frame.root(), state.m_scale)) {
+            layout::compute(state.frame, state.frame.root(), state.frame.viewport().w,
+                            state.frame.viewport().h, state.m_scale);
+        }
+    }
+}
+
+void advance_flip(AppState& state) {
+    if (state.frame.root() == kInvalidNode) return;
+    if (!state.frame.has_layout_transition() && state.m_flip.active_count() == 0) return;
+    const double now_ms = state.anim().now() * 1000.0;
+    if (state.m_flip.advance(state.frame, now_ms)) state.m_needs_render = true;
 }
 
 // Hover feedback is driven by the same per-run regions as click handling.
@@ -4581,6 +4789,8 @@ int App::run(const WindowOptions& options, const Theme& theme,
         // gesture and snaps after the release.
         advance_hover(state);
         advance_motion(state);
+        advance_transitions(state);
+        advance_flip(state);
         const double anim_wake = state.anim().next_wake();
         if (anim_wake > 0.0 && state.anim().now() >= anim_wake) state.m_needs_render = true;
         update_caret_blink(state);
@@ -4621,6 +4831,7 @@ int App::run(const WindowOptions& options, const Theme& theme,
             state.m_explicit_damage.clear();
             state.m_binding_layout_repaint = false;
             state.anim().begin_build();
+            if (state.frame.has_layout_transition()) state.m_flip.capture(state.frame);
             state.frame.begin(state.m_logical_w, state.m_logical_h, ++state.m_generation);
 
             const auto build_begin = std::chrono::steady_clock::now();
@@ -4686,6 +4897,7 @@ int App::run(const WindowOptions& options, const Theme& theme,
             // Resolve inherited font/size/color first so text bindings and the
             // retained scene see the current values, then install/apply the
             // live bindings (style + text before layout; bounds after layout).
+            apply_transitions_after_build(state);
             layout::resolve_inheritance(state.frame, state.frame.root());
             state.m_bindings.install(state.frame);
             if (!state.m_bindings.empty()) {
@@ -4768,6 +4980,11 @@ int App::run(const WindowOptions& options, const Theme& theme,
                 state.m_bindings.apply_all(state.frame, true, false);
             }
             state.m_retained.finalize(state.frame, state.frame.root(), retained_ctx);
+            if (state.frame.has_layout_motion()) advance_motion(state);
+            if (state.frame.has_layout_transition()) {
+                state.m_flip.start(state.frame, state.anim().now() * 1000.0);
+                advance_flip(state);
+            }
             if (first_frame) state.m_startup.layout = elapsed_ms(layout_begin);
             static const bool rebuild_trace =
                 std::getenv("BAMBOO_REBUILD_TRACE") != nullptr;
@@ -5101,6 +5318,10 @@ int App::run(const WindowOptions& options, const Theme& theme,
             if (next_clip > 0.0) {
                 timeout = std::min(timeout,
                                    std::max(0.001, next_clip - state.anim().now()));
+            }
+            if (state.m_transitions.any_active() || state.m_flip.active_count() > 0) {
+                constexpr double kPaintFrame = 1.0 / 60.0;
+                timeout = std::min(timeout, kPaintFrame);
             }
             const double next_scheduled = next_scheduled_deadline(state);
             if (std::isfinite(next_scheduled)) {
