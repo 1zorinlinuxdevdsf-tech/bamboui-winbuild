@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <optional>
 #include <utility>
 #include <cstdlib>
 #if defined(__GLIBC__)
@@ -521,6 +522,52 @@ bool frame_has_any_effect(const Frame& frame) {
     return false;
 }
 
+
+// Keeps damage passes bounded without collapsing many disjoint changes into
+// one full-screen bounding box: past `limit` rects, union each into a coarse
+// viewport tile grid (at most 16 non-overlapping rects).
+void cluster_damage_rects(std::vector<Rect>& rects, const Rect& bounds,
+                          size_t limit = 16) {
+    if (rects.size() <= limit) return;
+    if (bounds.w <= 0.0f || bounds.h <= 0.0f) return;
+    constexpr int kN = 4;
+    Rect cells[kN * kN]{};
+    bool used[kN * kN] = {};
+    for (Rect r : rects) {
+        const float x1 = std::max(bounds.x, r.x);
+        const float y1 = std::max(bounds.y, r.y);
+        const float x2 = std::min(bounds.x + bounds.w, r.x + r.w);
+        const float y2 = std::min(bounds.y + bounds.h, r.y + r.h);
+        if (x2 <= x1 || y2 <= y1) continue;
+        int cx0 = int((x1 - bounds.x) / bounds.w * float(kN));
+        int cy0 = int((y1 - bounds.y) / bounds.h * float(kN));
+        int cx1 = int((x2 - bounds.x) / bounds.w * float(kN));
+        int cy1 = int((y2 - bounds.y) / bounds.h * float(kN));
+        cx0 = std::clamp(cx0, 0, kN - 1); cy0 = std::clamp(cy0, 0, kN - 1);
+        cx1 = std::clamp(cx1, 0, kN - 1); cy1 = std::clamp(cy1, 0, kN - 1);
+        for (int cy = cy0; cy <= cy1; ++cy) {
+            for (int cx = cx0; cx <= cx1; ++cx) {
+                const int idx = cy * kN + cx;
+                if (!used[idx]) {
+                    cells[idx] = r;
+                    used[idx] = true;
+                } else {
+                    const Rect& a = cells[idx];
+                    const float ux1 = std::min(a.x, r.x);
+                    const float uy1 = std::min(a.y, r.y);
+                    const float ux2 = std::max(a.x + a.w, r.x + r.w);
+                    const float uy2 = std::max(a.y + a.h, r.y + r.h);
+                    cells[idx] = Rect{ux1, uy1, ux2 - ux1, uy2 - uy1};
+                }
+            }
+        }
+    }
+    rects.clear();
+    for (int i = 0; i < kN * kN; ++i) {
+        if (used[i]) rects.push_back(cells[i]);
+    }
+}
+
 } // namespace
 
 void Renderer::invalidate_frame_bind_groups() {
@@ -1019,15 +1066,15 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
     // component that only declares hover_style gets the transition for free.
     const float hover_mix =
         node.has_hover_style ? std::clamp(node.hover_mix, 0.0f, 1.0f) : 0.0f;
-    Style blended;
+    std::optional<Style> blended;
     const Style* hover_painted = nullptr;
     if (node.hover_transition && node.hover_transition->active) {
         hover_painted = &node.hover_transition->current;
     } else if (hover_mix >= 1.0f) {
         hover_painted = &node.hover_style;
     } else if (hover_mix > 0.0f) {
-        blended = blend_style(style, node.hover_style, hover_mix);
-        hover_painted = &blended;
+        blended.emplace(blend_style(style, node.hover_style, hover_mix));
+        hover_painted = &*blended;
     }
     const Style& paint_style = hover_painted ? *hover_painted : style;
 
@@ -1239,9 +1286,8 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
     // at this path) whose box misses every damage rect keeps its retained
     // pixels, so the whole walk is skipped. If it intersects damage it must
     // repaint, because the damage-clear above already erased that area.
-    if (m_partial) {
-        const auto skip = m_skip_ids.find(id);
-        if (skip != m_skip_ids.end() && !damage_intersects(skip->second)) return;
+    if (m_partial && id < m_skip_gen.size() && m_skip_gen[id] == m_skip_valid_gen) {
+        if (!damage_intersects(m_skip_bounds[id])) return;
     }
 
     // Leaf cull for partial frames: untouched leaves emit nothing. Use the
@@ -2793,22 +2839,27 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                             (uint64_t(c.b) << 16) | (uint64_t(c.a) << 24));
                 };
                 auto combine_gradient = [&](const Gradient& g) {
+                    combine(g.enabled ? 1 : 0);
+                    if (!g.enabled) return;
                     combinec(g.from);
                     combinec(g.to);
                     combinef(g.angle);
-                    combine(g.enabled ? 1 : 0);
                     combine(uint32_t(g.kind));
-                    combine(uint32_t(g.stop_count));
-                    for (int i = 0; i < kMaxGradientStops; ++i) {
+                    const int stops = std::clamp(g.stop_count, 0, kMaxGradientStops);
+                    combine(uint32_t(stops));
+                    for (int i = 0; i < stops; ++i) {
                         combinec(g.stops[i].color);
                         combinef(g.stops[i].position);
                         combine(g.stops[i].has_position ? 1 : 0);
                     }
-                    combinef(g.radial_cx); combinef(g.radial_cy);
-                    combinef(g.radial_rx); combinef(g.radial_ry);
+                    if (g.kind == GradientKind::Radial) {
+                        combinef(g.radial_cx); combinef(g.radial_cy);
+                        combinef(g.radial_rx); combinef(g.radial_ry);
+                    }
                 };
                 auto combine_filter = [&](const FilterList& fl) {
-                    combine(uint32_t(fl.count));
+                    combine(uint32_t(std::max(0, fl.count)));
+                    if (fl.count <= 0) return;
                     for (int i = 0; i < fl.count && i < kMaxFilterOps; ++i) {
                         const FilterOp& op = fl.ops[i];
                         combine(uint32_t(op.kind));
@@ -2817,10 +2868,11 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                     }
                 };
                 auto combine_clip_path = [&](const ClipPath& cp) {
+                    combine(uint32_t(cp.kind));
+                    if (cp.kind == ClipPathKind::None) return;
                     auto len = [&](const ClipLength& l) {
                         combinef(l.value); combine(l.percent ? 1 : 0);
                     };
-                    combine(uint32_t(cp.kind));
                     for (int i = 0; i < 4; ++i) len(cp.inset[i]);
                     len(cp.cx); len(cp.cy); len(cp.rx); len(cp.ry);
                     combine(uint32_t(cp.point_count));
@@ -2829,8 +2881,9 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                     }
                 };
                 auto combine_shadows = [&](const ShadowStack& stack) {
-                    combine(stack.count);
+                    combine(uint32_t(std::max(0, stack.count)));
                     const int count = std::min(stack.count, kMaxShadowLayers);
+                    if (count <= 0) return;
                     for (int i = 0; i < count; ++i) {
                         const ShadowLayer& l = stack.layers[i];
                         combinef(l.dx);
@@ -2846,9 +2899,10 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                 };
                 auto combine_border_gradient = [&](const BorderGradient& g) {
                     combine(g.enabled ? 1 : 0);
+                    if (!g.enabled) return;
                     combinef(g.angle);
-                    combine(g.stop_count);
-                    for (int i = 0; i < 4; ++i) {
+                    combine(uint32_t(std::clamp(g.stop_count, 0, 4)));
+                    for (int i = 0; i < g.stop_count && i < 4; ++i) {
                         combinef(g.stops[i].position);
                         combinec(g.stops[i].color);
                     }
@@ -2908,7 +2962,9 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                 combinef(n.style.anim_perspective_px);
                 combinef(n.style.perspective);
                 combine(n.style.transform_matrix_valid ? 1 : 0);
-                for (int i = 0; i < 16; ++i) combinef(n.style.transform_matrix.m[i]);
+                if (n.style.transform_matrix_valid) {
+                    for (int i = 0; i < 16; ++i) combinef(n.style.transform_matrix.m[i]);
+                }
                 combine_filter(n.style.filter);
                 combine_filter(n.style.backdrop_filter);
                 combine_clip_path(n.style.clip_path);
@@ -3019,13 +3075,13 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                         combine_gradient(st.gradient);
                         combinef(st.opacity);
                         combine(st.liquid_glass ? 1 : 0);
-                        combine_glass(st.glass);
+                        if (st.liquid_glass) combine_glass(st.glass);
                         if (hover) {
                             combinec(st.hover_color);
                             combine_gradient(st.hover_gradient);
                             combinef(st.hover_opacity);
                             combine(st.hover_liquid_glass ? 1 : 0);
-                            combine_glass(st.hover_glass);
+                            if (st.hover_liquid_glass) combine_glass(st.hover_glass);
                         }
                     };
                     combine_style(sc.thumb, true);
@@ -3267,7 +3323,14 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
         m_partial = false;
         m_translate_active = false;
         m_damage.clear();
-        m_skip_ids.clear();
+        if (++m_skip_valid_gen == 0) {
+            std::fill(m_skip_gen.begin(), m_skip_gen.end(), 0);
+            m_skip_valid_gen = 1;
+        }
+        if (m_skip_gen.size() < frame.node_count()) {
+            m_skip_gen.resize(frame.node_count(), 0);
+            m_skip_bounds.resize(frame.node_count());
+        }
         m_damage_full = false;
         m_damage_cleared = false;
         m_damage_union = Rect{};
@@ -3333,11 +3396,7 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                             }
                         }
                     }
-                    if (changed.size() > 8) {
-                        Rect all = changed.front();
-                        for (const Rect& r : changed) all = union_rect(all, r);
-                        changed.assign(1, all);
-                    }
+                    cluster_damage_rects(changed, full_rect, 16);
                     float area = 0.0f;
                     for (const Rect& r : changed) area += r.w * r.h;
                     const float total_area = std::max(1.0f, full_rect.w * full_rect.h);
@@ -3419,7 +3478,10 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                         if (it->second.hash != entry.hash) {
                             changed_paths.push_back(path);
                         } else if (it->second.sub_hash == entry.sub_hash) {
-                            m_skip_ids.emplace(entry.node_id, entry.sub_rect);
+                            if (entry.node_id < m_skip_gen.size()) {
+                                m_skip_bounds[entry.node_id] = entry.sub_rect;
+                                m_skip_gen[entry.node_id] = m_skip_valid_gen;
+                            }
                         }
                     }
                 }
@@ -3477,9 +3539,17 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                 };
                 bool use_translation = false;
                 bool translation_effects_clear = true;
+                // Overlay/ancestor effects do not disable the scroll translation
+                // fast path: only their painted output (and the ghost copy the
+                // shifted retained texture leaves) needs its own damage rect.
+                std::vector<Rect> effect_overlay_damage;
                 if (frame_effects && cand && !cand_multi) {
                     const Rect region =
                         cand->has_child_clip ? cand->child_clip : cand->rect;
+                    const Rect view_rect{0.0f, 0.0f, frame.viewport().w,
+                                         frame.viewport().h};
+                    const float ec_dx = cand_prev->scroll_x - cand->scroll_x;
+                    const float ec_dy = cand_prev->scroll_y - cand->scroll_y;
                     for (NodeId nid = 0; nid < frame.node_count(); ++nid) {
                         const Node& nn = frame.node(nid);
                         float cap = 0.0f, out = 0.0f;
@@ -3499,10 +3569,26 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                             r.x + r.w + cap > region.x &&
                             r.y - cap < region.y + region.h &&
                             r.y + r.h + cap > region.y;
-                        if (overlaps) {
-                            translation_effects_clear = false;
-                            break;
+                        if (!overlaps) continue;
+                        // Effects inside the scrolling content translate with
+                        // the shifted copy exactly like any other painted node.
+                        bool inside_scroll = false;
+                        for (NodeId at = nn.parent; at != kInvalidNode &&
+                                                    at < frame.node_count();
+                             at = frame.node(at).parent) {
+                            if (at == cand->node_id) { inside_scroll = true; break; }
                         }
+                        if (inside_scroll) continue;
+                        const float pad = std::max(0.0f, out);
+                        const Rect raw{r.x - pad, r.y - pad, r.w + pad * 2.0f,
+                                       r.h + pad * 2.0f};
+                        const Rect out_r = intersect_rect(raw, view_rect);
+                        if (out_r.w > 0.0f && out_r.h > 0.0f)
+                            effect_overlay_damage.push_back(out_r);
+                        const Rect ghost = intersect_rect(
+                            Rect{raw.x + ec_dx, raw.y + ec_dy, raw.w, raw.h}, region);
+                        if (ghost.w > 0.0f && ghost.h > 0.0f)
+                            effect_overlay_damage.push_back(ghost);
                     }
                 }
                 if (translation_effects_clear && cand && !cand_multi &&
@@ -3542,7 +3628,7 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                     // Later painters overlapping the region are not copied
                     // blindly: their intersection is added to the damage
                     // repainted after the shifted copy lands.
-                    std::vector<Rect> later_overlap;
+                    std::vector<Rect> later_overlap = effect_overlay_damage;
                     // Entries painting before the container are covered by
                     // its background; only later painters (or any overlap
                     // under a translucent background) would be smeared.
@@ -3949,11 +4035,7 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                             }
                         }
                     }
-                    if (changed.size() > 8) {
-                        Rect all = changed.front();
-                        for (const Rect& r : changed) all = unite(all, r);
-                        changed.assign(1, all);
-                    }
+                    cluster_damage_rects(changed, full_rect, 16);
                     float area = 0.0f;
                     for (const Rect& r : changed) area += r.w * r.h;
                     const float total_area =

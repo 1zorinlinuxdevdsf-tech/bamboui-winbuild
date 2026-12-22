@@ -4,6 +4,7 @@
 #include <dawn/webgpu_cpp.h>
 #include <deque>
 #include <limits>
+#include <memory_resource>
 #include <string_view>
 #include <unordered_set>
 #include <unordered_map>
@@ -484,11 +485,15 @@ private:
     };
     // Keys are views into m_prev_arena chunks (sealed once full, so the
     // buffers behind the views never move while a snapshot references them).
-    std::unordered_map<std::string_view, PrevEntry> m_prev_snapshot;
+    // Both maps share a pool resource so clear/refill reuses node blocks
+    // instead of calling malloc/free per node every frame.
+    using SnapshotMap = std::pmr::unordered_map<std::string_view, PrevEntry>;
+    std::pmr::unsynchronized_pool_resource m_snapshot_pool;
+    SnapshotMap m_prev_snapshot{&m_snapshot_pool};
     std::deque<std::string> m_prev_arena;
     // Reused working snapshot/arena buffers (swapped with prev each frame) so
     // steady-state scroll frames do not allocate a path map/arena per frame.
-    std::unordered_map<std::string_view, PrevEntry> m_work_snapshot;
+    SnapshotMap m_work_snapshot{&m_snapshot_pool};
     // Current snapshot entries in paint order (and indexed by node id), used
     // to build precise per-effect backdrop fingerprints during encoding.
     std::vector<const PrevEntry*> m_current_entries_dfs;
@@ -514,8 +519,11 @@ private:
     bool m_damage_full = false;
     bool m_damage_cleared = false;
     // Unchanged subtrees that can be skipped when they miss the damage
-    // rects: maps node id -> subtree visual bounds (with shadow overflow).
-    std::unordered_map<NodeId, Rect> m_skip_ids;
+    // rects: node id -> subtree visual bounds (with shadow overflow).
+    // Stamped flat vectors avoid per-node hash node allocation every frame.
+    std::vector<Rect> m_skip_bounds;
+    std::vector<uint32_t> m_skip_gen;
+    uint32_t m_skip_valid_gen = 0;
     // Scroll-translation reuse for the current frame (see render()): copy
     // the retained region shifted via the scene texture, repaint strips.
     bool m_translate_active = false;

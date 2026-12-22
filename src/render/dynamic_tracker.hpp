@@ -25,23 +25,32 @@ struct VisibleDynamicTexture {
 [[nodiscard]] inline bool update_visible_dynamic(
     const Frame& frame, std::vector<VisibleDynamicTexture>& prev,
     std::vector<VisibleDynamicTexture>& next) {
-    next.clear();
+    // Reuse existing slots in place so steady-state frames keep the string
+    // capacities instead of destroying/hashing keys every repaint.
+    size_t used = 0;
+    auto slot = [&]() -> VisibleDynamicTexture& {
+        if (used >= next.size()) next.emplace_back();
+        return next[used++];
+    };
     for (NodeId id = 0; id < frame.node_count(); ++id) {
         const Node& n = frame.node(id);
         if (!n.image_rgba) continue;
         if (!paint::node_paint_visible(frame, id)) continue;
-        VisibleDynamicTexture stamp;
-        if (!n.image_key.empty()) stamp.key = n.image_key;
-        else if (!n.key.empty()) stamp.key = n.key;
-        else {
-            stamp.key = "node#";
+        VisibleDynamicTexture& stamp = slot();
+        if (!n.image_key.empty()) {
+            if (stamp.key != n.image_key) stamp.key = n.image_key;
+        } else if (!n.key.empty()) {
+            if (stamp.key != n.key) stamp.key = n.key;
+        } else {
+            stamp.key.clear();
+            stamp.key += "node#";
             stamp.key += std::to_string(id);
         }
         stamp.generation = n.image_generation;
         stamp.width = n.image_rgba_width;
         stamp.height = n.image_rgba_height;
-        next.push_back(std::move(stamp));
     }
+    if (next.size() > used) next.resize(used);
     bool changed = prev.size() != next.size();
     if (!changed) {
         for (const VisibleDynamicTexture& cur : next) {
