@@ -226,7 +226,11 @@ void test_properties() {
           "property registry backdrop-filter");
     check(anim::parse_css_property("offset_x") == anim::CssProperty::OffsetX,
           "legacy channel property accepted");
-    check(!anim::parse_css_property("width").has_value(), "layout property not animatable");
+    check(anim::parse_css_property("width") == anim::CssProperty::Width,
+          "layout property width is animatable");
+    check(anim::css_property_is_layout(anim::CssProperty::Width) &&
+              !anim::css_property_is_layout(anim::CssProperty::Opacity),
+          "registry classifies layout vs paint");
 
     std::string error;
     auto white = anim::parse_css_color("#fff", &error);
@@ -279,9 +283,12 @@ void test_properties() {
           "rotate turn angle");
     std::vector<std::string> t3warn;
     auto t3 = anim::parse_transform_list("translate3d(1px, 2px, 3px)", &error, &t3warn);
-    check(t3 && !t3warn.empty(), "translate3d warns about z");
-    check(!anim::parse_transform_list("perspective(100px)", &error),
-          "unsupported transform function rejected");
+    check(t3 && t3warn.empty(), "translate3d keeps z without warning");
+    check(t3 && near(anim::resolve_transform(*t3).translate_z, 3.0f), "translate3d z parsed");
+    auto persp = anim::parse_transform_list("perspective(100px)", &error);
+    check(persp && anim::transform_has_3d(*persp), "perspective transform supported");
+    check(!anim::parse_transform_list("nonsense(10px)", &error),
+          "unknown transform function rejected");
 
     // Interpolating matching transform lists stays per function (full turns).
     auto a_ops = anim::parse_transform_list("translateX(0px) scale(1) rotate(0deg)", &error);
@@ -334,8 +341,10 @@ void test_properties() {
     }
     auto blur = anim::parse_css_value(anim::CssProperty::Filter, "blur(6px)");
     check(blur && near(blur->blur, 6.0f), "filter blur parse");
-    check(!anim::parse_css_value(anim::CssProperty::Filter, "brightness(1.5)"),
-          "filter brightness unsupported");
+    auto bright = anim::parse_css_value(anim::CssProperty::Filter, "brightness(1.5)");
+    check(bright && bright->kind == anim::CssValueKind::Filter &&
+              bright->filter.count == 1 && bright->filter.ops[0].kind == FilterKind::Brightness,
+          "filter brightness supported");
     auto op = anim::parse_css_value(anim::CssProperty::Opacity, "50%");
     check(op && near(op->number, 0.5f), "opacity percent parse");
     auto transform_none = anim::parse_css_value(anim::CssProperty::Transform, "none");
@@ -439,7 +448,7 @@ void test_keyframes_and_effects() {
     std::string error;
     auto bad_prop = anim::parse_clip(R"json({
       "schema": 2, "id": "test/css/bad", "scope": "test",
-      "keyframes": { "from": { "width": "10px" }, "to": { "width": "20px" } },
+      "keyframes": { "from": { "mask-image": "x" }, "to": { "mask-image": "y" } },
       "animation": "100ms linear"
     })json", &error);
     check(!bad_prop.has_value(), "schema 2 rejects unsupported CSS property");
@@ -804,7 +813,7 @@ void test_transitions() {
           "invalid transition token rejected");
     check(!anim::parse_transition_css("transition-duration: nope;", &error).has_value(),
           "invalid transition duration rejected");
-    auto busy = anim::parse_transition_shorthand("clip-path 200ms ease", &error, &warnings);
+    auto busy = anim::parse_transition_shorthand("mask-image 200ms ease", &error, &warnings);
     check(busy.has_value() && !warnings.empty(), "unknown transition property warns");
 
     // Easing progress with delay and cubic timing.
@@ -889,7 +898,7 @@ void test_converter() {
                 has_z_warning = true;
             }
         }
-        check(has_z_warning, "converter warns translate3d z ignored");
+        check(!has_z_warning, "converter keeps translate3d z");
         std::string error;
         auto clip = anim::parse_clip(res.json, &error);
         check(clip.has_value() && clip->is_css(), "converted fadeInUp parses: " + error);
@@ -1040,9 +1049,9 @@ void test_converter() {
             }
             return false;
         };
-        check(has_warning("width"), "converter warns unsupported width");
-        check(has_warning("background-image"), "converter warns unsupported background-image");
-        check(has_warning("clip-path"), "converter warns unsupported clip-path");
+        check(!has_warning("width"), "converter supports width keyframes");
+        check(!has_warning("background-image"), "converter supports background-image gradients");
+        check(!has_warning("clip-path"), "converter supports clip-path");
         std::string error;
         auto clip = anim::parse_clip(shres.json, &error);
         check(clip && clip->css, "converted shimmer parses: " + error);
@@ -1112,6 +1121,55 @@ void test_converter() {
                   clip->css->spec.fill == anim::FillMode::Both &&
                   clip->css->spec.play_state == anim::PlayState::Paused,
               "converter explicit animation fields");
+    }
+}
+
+void test_converter_phase2() {
+    const std::string css = R"css(
+      @keyframes cardMorph {
+        from {
+          width: 64px;
+          height: auto;
+          transform: perspective(600px) rotateY(0deg);
+          filter: brightness(0.8) blur(1px);
+          clip-path: inset(10% 10% 10% 10%);
+        }
+        to {
+          width: 160px;
+          height: 120px;
+          transform: perspective(600px) rotateY(40deg) translateZ(10px);
+          filter: brightness(1.2) saturate(1.4) blur(2px);
+          clip-path: circle(45% at 50% 50%);
+          background-image: linear-gradient(90deg, #111 0%, #eee 100%);
+        }
+      }
+      .card {
+        animation: cardMorph 900ms ease-in-out both;
+        animation-timeline: scroll(nearest block);
+        animation-range: entry 0% exit 100%;
+        interpolate-size: allow-keywords;
+      }
+    )css";
+    anim::CssParseOptions opts;
+    opts.id = "global/css/phase2_converted";
+    opts.trigger = "manual";
+    auto res = anim::css_to_clip_json(css, opts);
+    check(res.ok, "phase2 converter ok: " + res.error);
+    if (!res.ok) return;
+    std::string error;
+    auto clip = anim::parse_clip(res.json, &error);
+    check(clip && clip->css, "phase2 converted clip parses: " + error);
+    if (clip && clip->css) {
+        check(clip->css->spec.timeline.type == anim::TimelineType::Scroll,
+              "phase2 converted timeline scroll");
+        check(clip->css->spec.allow_keywords, "phase2 converted interpolate-size");
+        check(clip->css->valid(), "phase2 converted data valid");
+        Style base;
+        const Style mid = sample_style(clip->css.get(), 450.0, base);
+        check(mid.filter.count >= 2, "phase2 converted filter chain count");
+        check(mid.clip_path.kind == ClipPathKind::Circle ||
+                  mid.clip_path.kind == ClipPathKind::Inset,
+              "phase2 converted clip-path kind");
     }
 }
 
@@ -1303,6 +1361,7 @@ int main() {
     test_keyframes_and_effects();
     test_transitions();
     test_converter();
+    test_converter_phase2();
     test_embedded_and_runtime();
     test_element_transition();
     if (g_failures == 0) {

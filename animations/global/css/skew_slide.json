@@ -8,6 +8,7 @@
   "description": "Deslizamiento oscilante con translateX, skewX y scale; skew queda como estado y translate/scale se pintan.",
   "inspiration": "MDN CSS transforms — https://developer.mozilla.org/docs/Web/CSS/transform",
   "loop": true,
+  "paint_hz": 60,
   "keyframes": {
     "from": {
       "transform": "translateX(-6px) skewX(0deg) scale(0.98)"

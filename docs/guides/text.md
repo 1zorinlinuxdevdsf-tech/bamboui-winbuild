@@ -62,6 +62,15 @@ Detalle verificado en el código del componente (`components/text/ui/ui.cpp`): l
 
 Sobre un `Element` a mano, el atajo para el caso más común es `ellipsis()`: una línea y corte, en una llamada.
 
+## Texto y animación de layout
+
+`font-size` es un canal de layout animable desde CSS: al cambiar el tamaño de
+fuente de un nodo de texto, el relayout incremental (`layout::relayout_dirty`)
+invalida la memo de texto del subárbol, vuelve a medir/shapear con HarfBuzz y
+actualiza la altura intrínseca; los hermanos fuera de ese subárbol no se
+re-miden. Si el nodo tiene `height: auto`, la altura sigue al contenido
+medido. Ver [Animaciones de layout, auto y FLIP](css-layout-animations.md).
+
 ## Medir antes de colocar
 
 `txt::api::measure` (`include/bamboo/components/text/TextApi.hpp`) mide un run con la fuente por defecto de la UI, con o sin ancho de wrap:

@@ -1,4 +1,5 @@
 #pragma once
+#include <bamboo/anim/CssEvents.hpp>
 #include <bamboo/anim/CssTransitions.hpp>
 #include <bamboo/ui/cursor.hpp>
 #include <bamboo/ui/style.hpp>
@@ -161,6 +162,48 @@ struct CssBasePaint {
     float anim_rotate_deg = 0.0f;
     float anim_skew_x_deg = 0.0f;
     float anim_skew_y_deg = 0.0f;
+    float anim_translate_z = 0.0f;
+    float anim_scale_z = 1.0f;
+    float anim_rotate_x_deg = 0.0f;
+    float anim_rotate_y_deg = 0.0f;
+    float anim_perspective_px = 0.0f;
+    Gradient gradient{};
+    FilterList filter{};
+    FilterList backdrop_filter{};
+    ClipPath clip_path{};
+    Mat4 transform_matrix{};
+    bool transform_matrix_valid = false;
+};
+
+// Layout fields a CSS schema v2 layer may overwrite, captured beside
+// CssBasePaint. auto_w/auto_h hold the node's measured intrinsic size so
+// "auto" width/height keyframes interpolate px->px deterministically.
+struct CssBaseLayout {
+    bool valid = false;
+    Length width{};
+    Length height{};
+    Length min_w{};
+    Length min_h{};
+    Length max_w{};
+    Length max_h{};
+    Length flex_basis{};
+    Edges padding{};
+    Edges margin{};
+    float top = kAuto;
+    float right = kAuto;
+    float bottom = kAuto;
+    float left = kAuto;
+    float gap = 0.0f;
+    float row_gap = -1.0f;
+    float column_gap = -1.0f;
+    float grow = 0.0f;
+    float shrink = 1.0f;
+    float font_size = 0.0f;
+    float border_width = 0.0f;
+    float auto_w = 0.0f;
+    float auto_h = 0.0f;
+    // Base layout box; relayout_animated_node derives the animated box from it.
+    Rect base_rect{};
 };
 
 // Opt-in CSS transition state for a node with Element::transition(css) and a
@@ -173,6 +216,9 @@ struct CssHoverTransition {
     double duration_ms = 0.0;
     bool active = false;
 };
+
+// Running FLIP animation state, owned by FlipTracker/Node (defined in Flip.hpp).
+struct FlipRun;
 
 struct Node {
     NodeKind kind = NodeKind::Container;
@@ -382,8 +428,10 @@ struct Node {
     std::string transition_css{};
     std::shared_ptr<const anim::TransitionList> transitions{};
     std::shared_ptr<CssHoverTransition> hover_transition{};
-    // Base paint capture for schema v2 CSS keyframe layers.
-    CssBasePaint css_base{};
+    // Base layout capture for schema v2 CSS keyframe layers. Paint captures
+    // live in the host's sparse side map keyed by node id, so nodes without
+    // CSS motion keep the smaller Node footprint.
+    CssBaseLayout css_layout_base{};
 
     // Paint-only action motion (the lift): the helper stores the runtime key
     // and the core samples it every frame, so the node never rebuilds to move.
@@ -402,6 +450,20 @@ struct Node {
     // Secondary general slot (enter/loop alongside a hover or another loop).
     std::string motion_alt_clip{};
     std::string motion_alt_key{};
+
+    // FLIP / layout transition opt-in (Element::layout_transition).
+    std::string layout_transition_key{};
+    double layout_transition_duration_ms = 300.0;
+    anim::TimingFunction layout_transition_timing = anim::TimingFunction::ease();
+    std::shared_ptr<FlipRun> flip_run{};
+    // General CSS transition state lives in the host runtime; the callback is
+    // shared by animation and transition lifecycle events.
+    std::function<void(const anim::CssEvent&)> animation_event_cb{};
+    anim::CssEventTracker motion_event_trackers[4]{};
+    // True when any motion slot was attached with a CSS clip that touches
+    // layout, so the host can skip the layout-animation path entirely when
+    // no node opted in.
+    bool motion_layout_hint = false;
 
     // Resolved during layout (inheritance from ancestors).
     uint32_t font = 0;
@@ -553,6 +615,13 @@ public:
     // Bumped by every layout pass. Caches keyed on geometry (the hit-test
     // bounds index) use it to notice that rects moved without a new frame.
     [[nodiscard]] uint32_t layout_epoch() const { return m_layout_epoch; }
+
+    // Build-time hints for optional host subsystems (zero-cost skip when no
+    // node opted into CSS layout animation or FLIP).
+    void note_layout_motion() { m_layout_motion_nodes++; }
+    [[nodiscard]] bool has_layout_motion() const { return m_layout_motion_nodes > 0; }
+    void note_layout_transition() { m_layout_transition_nodes++; }
+    [[nodiscard]] bool has_layout_transition() const { return m_layout_transition_nodes > 0; }
     void bump_layout_epoch() { ++m_layout_epoch; }
     // Tree generation the measure cache was filled from. A reflow keeps it,
     // a rebuild invalidates it.
@@ -578,6 +647,8 @@ private:
     uint32_t m_layout_epoch = 0;
     uint32_t m_measured_generation = 0xFFFFFFFFu;
     uint32_t m_measured_node_count = 0xFFFFFFFFu;
+    uint32_t m_layout_motion_nodes = 0;
+    uint32_t m_layout_transition_nodes = 0;
     UpdateMode m_update_mode = UpdateMode::None;
     std::vector<PendingBinding> m_pending_bindings{};
 };

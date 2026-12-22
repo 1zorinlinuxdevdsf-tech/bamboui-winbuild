@@ -65,6 +65,33 @@ struct Hasher {
     }
     void gradient(const Gradient& g) {
         color(g.from); color(g.to); f(g.angle); boolean(g.enabled);
+        u8(uint8_t(g.kind));
+        scalar(g.stop_count);
+        for (int i = 0; i < kMaxGradientStops; ++i) {
+            color(g.stops[i].color);
+            f(g.stops[i].position);
+            boolean(g.stops[i].has_position);
+        }
+        f(g.radial_cx); f(g.radial_cy); f(g.radial_rx); f(g.radial_ry);
+        boolean(g.radial_percent);
+    }
+    void filter_list(const FilterList& l) {
+        scalar(l.count);
+        for (int i = 0; i < l.count && i < kMaxFilterOps; ++i) {
+            const FilterOp& op = l.ops[i];
+            u8(uint8_t(op.kind));
+            f(op.amount); f(op.dx); f(op.dy); f(op.blur); color(op.color);
+        }
+    }
+    void clip_path(const ClipPath& p) {
+        auto len = [&](const ClipLength& l) { f(l.value); boolean(l.percent); };
+        u8(uint8_t(p.kind));
+        for (int i = 0; i < 4; ++i) len(p.inset[i]);
+        len(p.cx); len(p.cy); len(p.rx); len(p.ry);
+        scalar(p.point_count);
+        for (int i = 0; i < p.point_count && i < kMaxClipPolygonPoints; ++i) {
+            len(p.points[i].x); len(p.points[i].y);
+        }
     }
     void border_gradient(const BorderGradient& g) {
         boolean(g.enabled);
@@ -134,6 +161,7 @@ void hash_style_layout(Hasher& h, const Style& s) {
     h.u8(uint8_t(s.direction)); h.u8(uint8_t(s.wrap));
     h.u8(uint8_t(s.align_items)); h.u8(uint8_t(s.align_self));
     h.u8(uint8_t(s.justify)); h.f(s.gap);
+    h.f(s.row_gap); h.f(s.column_gap);
     h.u8(uint8_t(s.display)); h.u8(uint8_t(s.align_content));
     h.scalar(s.order);
     // grid
@@ -193,6 +221,13 @@ void hash_style_full(Hasher& h, const Style& s) {
     h.f(s.anim_scale_x); h.f(s.anim_scale_y);
     h.f(s.anim_translate_pct_x); h.f(s.anim_translate_pct_y);
     h.f(s.anim_rotate_deg); h.f(s.anim_skew_x_deg); h.f(s.anim_skew_y_deg);
+    h.f(s.anim_translate_z); h.f(s.anim_scale_z);
+    h.f(s.anim_rotate_x_deg); h.f(s.anim_rotate_y_deg);
+    h.f(s.anim_perspective_px); h.f(s.perspective);
+    h.boolean(s.transform_matrix_valid);
+    for (int i = 0; i < 16; ++i) h.f(s.transform_matrix.m[i]);
+    h.filter_list(s.filter); h.filter_list(s.backdrop_filter);
+    h.clip_path(s.clip_path);
     h.boolean(s.clip);
     h.boolean(s.icon_stretch);
     h.effect(s.effect);

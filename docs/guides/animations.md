@@ -48,7 +48,12 @@ iteraciones, dirección, fill, play-state y composición. Los dos formatos
 conviven en la misma librería, el mismo runtime y los mismos roles de
 manifiesto. El detalle completo (tabla de paridad, timing functions,
 propiedades, composición, transiciones, convertidor CSS → JSON y límites del
-renderer) está en [Animaciones y transiciones CSS](css-animations.md).
+renderer) está en [Animaciones y transiciones CSS](css-animations.md). La fase 2
+añade layout animable, `auto`/`interpolate-size`, FLIP, transiciones generales,
+eventos, timelines de scroll, transform 3D, cadenas de filtros, clip-path y
+gradientes animables: ver [Animaciones de layout, auto y FLIP](css-layout-animations.md),
+[Transiciones generales, eventos y timelines de scroll](css-timelines-events.md)
+y [Efectos de renderer CSS](css-render-effects.md).
 
 ## Qué reproduce qué: dos formas, un runtime
 
@@ -132,7 +137,7 @@ sus botones de ventana. Los clips globales sin rol en manifiesto
 (`global/enter/fade_up`, `global/feedback/shake`, `global/loop/breathe`…)
 se reproducen desde código o desde la galería.
 
-El catálogo completo de los 96 clips (13 históricos + 66 nuevos + 17 clips CSS
+El catálogo completo de los 116 clips (13 históricos + 66 nuevos + 37 clips CSS
 v2), con disparador, canales o propiedades CSS, componente que los reproduce e
 inspiración enlazada, está en [Catálogo de animaciones](animations-catalog.md).
 
@@ -226,9 +231,38 @@ schema 2 en distintas fases).
 
 Reglas para quien edita clips: un clip de scope switch/target switch solo puede sonar dentro del switch (todo lo demás lleva target asterisco); en v1 sin `duration_ms` la duración sale de los frames ((frames menos 1) dividido por tick_rate); en v2 la duración sale de `animation.duration_ms`/`duration`; y los ids son globales — si colisionan, renombra, no dupliques.
 
+## Rendimiento en la galería
+
+La galería `examples/anim_gallery` activa los clips `loop` visibles de forma
+perezosa: al hacer scroll entran y salen del viewport y sus players se
+pausan/reanudan (`paint_visibility.hpp` + callbacks `on_layout`/`on_scroll`).
+Los clips CSS pesados (detectados por sus propiedades: `filter`,
+`backdrop-filter` o canales de layout) sólo corren en hover o al pulsar
+«Reproducir» y declaran `paint_hz: 30`; los ligeros declaran `paint_hz: 60`.
+En reposo sobre «Todos» no queda ningún loop visible y no se fuerzan frames.
+
+- «Reproducir» en un loop pesado reproduce **una sola pasada** de la duración
+  del clip y apaga el target solo (`schedule_after`), sin dejar el
+  backdrop-filter encendido hasta cambiar de pestaña.
+- Los hovers de estilo (`hover_transition`/`hover_soft`) y los hovers de
+  movimiento usan el camino paint-only: `advance_hover` avanza `hover_mix` por
+  deadline sin reconstruir la galería. Antes un `play()` no paint-only dejaba
+  el árbol reconstruyéndose en cada frame del hover.
+- El auto-play sólo dispara reproducciones paint-only por tarjeta (hover,
+  press, click, toggle, enter y hovers de estilo). Las tarjetas de estado real
+  (checkbox/switch/slider/editor/select/timeline) no se conmutan en cada tick
+  automático; si el usuario las activa, su rebuild queda acotado a su propia
+  animación y no a un tick global.
+- Los loops ligeros se reinician con `Anim::restart()` (mantiene `looping` y
+  no necesita rebuild ni incrementar una nonce de estado).
+- En reposo sobre «Todos», con el puntero dentro de la ventana y sin input:
+  0 frames renderizados / 3 s y ~2 % de CPU; un loop ligero visible se queda
+  en ~60 fps (antes 323 fps / 90 % CPU); un clip `paint_hz: 30` produce ~30
+  actualizaciones/s; el hover de una tarjeta pesada se queda en 30 fps.
+
 ## Siguientes pasos
 
-- [Catálogo de animaciones](animations-catalog.md) — los 96 clips con trigger, canales o propiedades CSS, componente e inspiración.
+- [Catálogo de animaciones](animations-catalog.md) — los 116 clips con trigger, canales o propiedades CSS, componente e inspiración.
 - [Animaciones y transiciones CSS](css-animations.md) — schema 2, timing functions, composición, transiciones, convertidor y paridad honesta.
 - [Referencia de manifiestos](../reference/manifests.md) — cada campo del clip.
 - [Estado](state.md) — el viaje de ida y vuelta que un clip de estado necesita.

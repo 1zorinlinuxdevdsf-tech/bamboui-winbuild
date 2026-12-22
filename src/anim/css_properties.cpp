@@ -251,6 +251,20 @@ TransformOp make_skew(float ax, float ay) {
     return op;
 }
 
+TransformOp make_axis_angle(TransformOp::Kind kind, float deg) {
+    TransformOp op;
+    op.kind = kind;
+    op.x = deg;
+    return op;
+}
+
+TransformOp make_scalar(TransformOp::Kind kind, float v) {
+    TransformOp op;
+    op.kind = kind;
+    op.x = v;
+    return op;
+}
+
 float lerp(float a, float b, float t) { return a + (b - a) * t; }
 
 Color lerp_color(const Color& a, const Color& b, float t) {
@@ -285,19 +299,19 @@ TransformValue interpolate_transform(const TransformValue& a, const TransformVal
             TransformOp op = x;
             switch (x.kind) {
             case TransformOp::Kind::Translate:
-                op.x = lerp(x.x, y.x, t);
-                op.y = lerp(x.y, y.y, t);
-                break;
             case TransformOp::Kind::Scale:
+            case TransformOp::Kind::Skew:
                 op.x = lerp(x.x, y.x, t);
                 op.y = lerp(x.y, y.y, t);
                 break;
             case TransformOp::Kind::Rotate:
+            case TransformOp::Kind::RotateX:
+            case TransformOp::Kind::RotateY:
+            case TransformOp::Kind::RotateZ:
+            case TransformOp::Kind::TranslateZ:
+            case TransformOp::Kind::ScaleZ:
+            case TransformOp::Kind::Perspective:
                 op.x = lerp(x.x, y.x, t);
-                break;
-            case TransformOp::Kind::Skew:
-                op.x = lerp(x.x, y.x, t);
-                op.y = lerp(x.y, y.y, t);
                 break;
             case TransformOp::Kind::Matrix:
                 op.a = lerp(x.a, y.a, t);
@@ -306,6 +320,9 @@ TransformValue interpolate_transform(const TransformValue& a, const TransformVal
                 op.d = lerp(x.d, y.d, t);
                 op.e = lerp(x.e, y.e, t);
                 op.f = lerp(x.f, y.f, t);
+                break;
+            case TransformOp::Kind::Matrix3d:
+                for (int k = 0; k < 16; ++k) op.m[k] = lerp(x.m[k], y.m[k], t);
                 break;
             }
             out.ops.push_back(op);
@@ -319,8 +336,13 @@ TransformValue interpolate_transform(const TransformValue& a, const TransformVal
     out.ty_px = lerp(x.ty_px, y.ty_px, t);
     out.tx_pct = lerp(x.tx_pct, y.tx_pct, t);
     out.ty_pct = lerp(x.ty_pct, y.ty_pct, t);
+    out.translate_z = lerp(x.translate_z, y.translate_z, t);
     out.scale_x = lerp(x.scale_x, y.scale_x, t);
     out.scale_y = lerp(x.scale_y, y.scale_y, t);
+    out.scale_z = lerp(x.scale_z, y.scale_z, t);
+    out.rotate_x_deg = lerp(x.rotate_x_deg, y.rotate_x_deg, t);
+    out.rotate_y_deg = lerp(x.rotate_y_deg, y.rotate_y_deg, t);
+    out.perspective_px = lerp(x.perspective_px, y.perspective_px, t);
     float angle_delta = y.rotate_deg - x.rotate_deg;
     while (angle_delta > 180.0f) angle_delta -= 360.0f;
     while (angle_delta < -180.0f) angle_delta += 360.0f;
@@ -338,13 +360,16 @@ TransformValue add_transforms(const TransformValue& underlying, const TransformV
     out.ty_px += a.ty_px;
     out.tx_pct += a.tx_pct;
     out.ty_pct += a.ty_pct;
-    // Adding transformations composes them: translation sums, scale multiplies
-    // and rotation/skew add angles.
+    out.translate_z += a.translate_z;
     out.scale_x *= a.scale_x;
     out.scale_y *= a.scale_y;
+    out.scale_z *= a.scale_z;
     out.rotate_deg += a.rotate_deg;
+    out.rotate_x_deg += a.rotate_x_deg;
+    out.rotate_y_deg += a.rotate_y_deg;
     out.skew_x_deg += a.skew_x_deg;
     out.skew_y_deg += a.skew_y_deg;
+    out.perspective_px = a.perspective_px > 0.0f ? a.perspective_px : u.perspective_px;
     return transform_value_from_2d(out);
 }
 
@@ -417,34 +442,46 @@ std::optional<CssValue> parse_shadows(std::string_view text, std::string* error,
     return out;
 }
 
-std::optional<CssValue> parse_blur(std::string_view text, std::string* error) {
-    const std::string_view source = trim(text);
-    const std::string low = lower(source);
-    if (low == "none") {
-        CssValue out;
-        out.kind = CssValueKind::Blur;
-        out.blur = 0.0f;
-        return out;
-    }
-    const size_t open = low.find('(');
-    if (open == std::string::npos || low.back() != ')') {
-        if (error) *error = "filter/backdrop-filter expects blur(Npx)";
-        return std::nullopt;
-    }
-    const std::string name = low.substr(0, open);
-    if (name != "blur") {
-        if (error) *error = "unsupported filter function '" + name + "' (only blur() is supported)";
-        return std::nullopt;
-    }
-    const std::string_view inner = trim(source.substr(open + 1, source.size() - open - 2));
-    const Length length = parse_length(inner);
-    if (!length.valid || length.percent) {
-        if (error) *error = "blur() expects a pixel length";
+std::optional<CssValue> parse_filter_value(std::string_view text, std::string* error,
+                                           std::vector<std::string>* warnings) {
+    std::string filter_error;
+    auto list = parse_filter_list(text, &filter_error, warnings);
+    if (!list) {
+        if (error) *error = filter_error;
         return std::nullopt;
     }
     CssValue out;
-    out.kind = CssValueKind::Blur;
-    out.blur = std::max(0.0f, length.value);
+    out.kind = CssValueKind::Filter;
+    out.filter = *list;
+    out.blur = filter_total_blur(*list);
+    return out;
+}
+
+std::optional<CssValue> parse_css_length_value(std::string_view text, bool allow_auto,
+                                               std::string* error) {
+    const std::string_view source = trim(text);
+    CssValue out;
+    out.kind = CssValueKind::Length;
+    const std::string low = lower(source);
+    if (low == "auto") {
+        if (!allow_auto) {
+            if (error) *error = "auto is not valid for this property";
+            return std::nullopt;
+        }
+        out.length = CssLength{0.0f, CssLength::Unit::Auto};
+        return out;
+    }
+    if (low == "none") {
+        out.length = CssLength{0.0f, CssLength::Unit::Px};
+        return out;
+    }
+    const Length length = parse_length(source);
+    if (!length.valid) {
+        if (error) *error = "expected a px length, percentage or number: '" + std::string(source) + "'";
+        return std::nullopt;
+    }
+    out.length = CssLength{length.value, length.percent ? CssLength::Unit::Percent
+                                                        : CssLength::Unit::Px};
     return out;
 }
 
@@ -481,72 +518,202 @@ std::optional<CssValue> parse_radius(std::string_view text, std::string* error) 
 
 } // namespace
 
+namespace {
+
+struct PropertyInfo {
+    CssProperty property;
+    const char* name;
+    CssValueKind kind;
+    bool layout;
+    bool accepts_auto;
+};
+
+// The single source of truth for property names, value kinds and whether the
+// channel drives layout (relayout) or paint. Ordered like the enum.
+constexpr PropertyInfo kPropertyRegistry[] = {
+    {CssProperty::OffsetX, "offset_x", CssValueKind::Number, false, false},
+    {CssProperty::OffsetY, "offset_y", CssValueKind::Number, false, false},
+    {CssProperty::Scale, "scale", CssValueKind::Number, false, false},
+    {CssProperty::Opacity, "opacity", CssValueKind::Number, false, false},
+    {CssProperty::T, "t", CssValueKind::Number, false, false},
+    {CssProperty::Transform, "transform", CssValueKind::Transform, false, false},
+    {CssProperty::BackgroundColor, "background-color", CssValueKind::Color, false, false},
+    {CssProperty::Color, "color", CssValueKind::Color, false, false},
+    {CssProperty::BorderColor, "border-color", CssValueKind::Color, false, false},
+    {CssProperty::BorderRadius, "border-radius", CssValueKind::Radius, false, false},
+    {CssProperty::BoxShadow, "box-shadow", CssValueKind::Shadow, false, false},
+    {CssProperty::Filter, "filter", CssValueKind::Filter, false, false},
+    {CssProperty::BackdropFilter, "backdrop-filter", CssValueKind::Filter, false, false},
+    {CssProperty::BackgroundImage, "background-image", CssValueKind::Gradient, false, false},
+    {CssProperty::ClipPath, "clip-path", CssValueKind::ClipPath, false, false},
+    {CssProperty::Width, "width", CssValueKind::Length, true, true},
+    {CssProperty::Height, "height", CssValueKind::Length, true, true},
+    {CssProperty::MinWidth, "min-width", CssValueKind::Length, true, true},
+    {CssProperty::MinHeight, "min-height", CssValueKind::Length, true, true},
+    {CssProperty::MaxWidth, "max-width", CssValueKind::Length, true, true},
+    {CssProperty::MaxHeight, "max-height", CssValueKind::Length, true, true},
+    {CssProperty::PaddingTop, "padding-top", CssValueKind::Length, true, false},
+    {CssProperty::PaddingRight, "padding-right", CssValueKind::Length, true, false},
+    {CssProperty::PaddingBottom, "padding-bottom", CssValueKind::Length, true, false},
+    {CssProperty::PaddingLeft, "padding-left", CssValueKind::Length, true, false},
+    {CssProperty::MarginTop, "margin-top", CssValueKind::Length, true, true},
+    {CssProperty::MarginRight, "margin-right", CssValueKind::Length, true, true},
+    {CssProperty::MarginBottom, "margin-bottom", CssValueKind::Length, true, true},
+    {CssProperty::MarginLeft, "margin-left", CssValueKind::Length, true, true},
+    {CssProperty::Top, "top", CssValueKind::Length, true, true},
+    {CssProperty::Right, "right", CssValueKind::Length, true, true},
+    {CssProperty::Bottom, "bottom", CssValueKind::Length, true, true},
+    {CssProperty::Left, "left", CssValueKind::Length, true, true},
+    {CssProperty::Gap, "gap", CssValueKind::Length, true, false},
+    {CssProperty::RowGap, "row-gap", CssValueKind::Length, true, false},
+    {CssProperty::ColumnGap, "column-gap", CssValueKind::Length, true, false},
+    {CssProperty::FlexBasis, "flex-basis", CssValueKind::Length, true, true},
+    {CssProperty::FlexGrow, "flex-grow", CssValueKind::Number, true, false},
+    {CssProperty::FlexShrink, "flex-shrink", CssValueKind::Number, true, false},
+    {CssProperty::FontSize, "font-size", CssValueKind::Length, true, false},
+    {CssProperty::BorderWidth, "border-width", CssValueKind::Length, true, false},
+};
+
+const PropertyInfo* property_info(CssProperty property) {
+    for (const PropertyInfo& info : kPropertyRegistry) {
+        if (info.property == property) return &info;
+    }
+    return nullptr;
+}
+
+} // namespace
+
 std::optional<CssProperty> parse_css_property(std::string_view name) {
     const std::string key = lower(trim(name));
-    if (key == "transform") return CssProperty::Transform;
-    if (key == "opacity") return CssProperty::Opacity;
-    if (key == "background-color" || key == "background") return CssProperty::BackgroundColor;
-    if (key == "color") return CssProperty::Color;
-    if (key == "border-color") return CssProperty::BorderColor;
-    if (key == "border-radius") return CssProperty::BorderRadius;
-    if (key == "box-shadow") return CssProperty::BoxShadow;
-    if (key == "filter") return CssProperty::Filter;
-    if (key == "backdrop-filter") return CssProperty::BackdropFilter;
-    if (key == "offset_x") return CssProperty::OffsetX;
-    if (key == "offset_y") return CssProperty::OffsetY;
-    if (key == "scale") return CssProperty::Scale;
-    if (key == "t") return CssProperty::T;
+    if (key == "background") return CssProperty::BackgroundColor;
+    if (key == "background-color") return CssProperty::BackgroundColor;
+    if (key == "inset-inline" || key == "inset-block") return std::nullopt;
+    for (const PropertyInfo& info : kPropertyRegistry) {
+        if (key == info.name) return info.property;
+    }
     return std::nullopt;
 }
 
 const char* css_property_name(CssProperty property) {
-    switch (property) {
-    case CssProperty::OffsetX: return "offset_x";
-    case CssProperty::OffsetY: return "offset_y";
-    case CssProperty::Scale: return "scale";
-    case CssProperty::Opacity: return "opacity";
-    case CssProperty::T: return "t";
-    case CssProperty::Transform: return "transform";
-    case CssProperty::BackgroundColor: return "background-color";
-    case CssProperty::Color: return "color";
-    case CssProperty::BorderColor: return "border-color";
-    case CssProperty::BorderRadius: return "border-radius";
-    case CssProperty::BoxShadow: return "box-shadow";
-    case CssProperty::Filter: return "filter";
-    case CssProperty::BackdropFilter: return "backdrop-filter";
-    }
-    return "unknown";
+    const PropertyInfo* info = property_info(property);
+    return info ? info->name : "unknown";
 }
 
 CssValueKind css_property_kind(CssProperty property) {
-    switch (property) {
-    case CssProperty::OffsetX:
-    case CssProperty::OffsetY:
-    case CssProperty::Scale:
-    case CssProperty::Opacity:
-    case CssProperty::T:
-        return CssValueKind::Number;
-    case CssProperty::Transform: return CssValueKind::Transform;
-    case CssProperty::BackgroundColor:
-    case CssProperty::Color:
-    case CssProperty::BorderColor:
-        return CssValueKind::Color;
-    case CssProperty::BorderRadius: return CssValueKind::Radius;
-    case CssProperty::BoxShadow: return CssValueKind::Shadow;
-    case CssProperty::Filter:
-    case CssProperty::BackdropFilter:
-        return CssValueKind::Blur;
-    }
-    return CssValueKind::Number;
+    const PropertyInfo* info = property_info(property);
+    return info ? info->kind : CssValueKind::Number;
 }
 
 bool css_property_paints(CssProperty property) {
     return property != CssProperty::T;
 }
 
+bool css_property_is_layout(CssProperty property) {
+    const PropertyInfo* info = property_info(property);
+    return info && info->layout;
+}
+
 bool css_property_is_transform(CssProperty property) {
     return property == CssProperty::Transform || property == CssProperty::OffsetX ||
            property == CssProperty::OffsetY || property == CssProperty::Scale;
+}
+
+bool css_property_accepts_auto(CssProperty property) {
+    const PropertyInfo* info = property_info(property);
+    return info && info->accepts_auto;
+}
+
+const std::vector<CssProperty>& css_animatable_properties() {
+    static const std::vector<CssProperty> list = [] {
+        std::vector<CssProperty> out;
+        for (const PropertyInfo& info : kPropertyRegistry) out.push_back(info.property);
+        return out;
+    }();
+    return list;
+}
+
+std::optional<std::vector<CssDeclaration>> parse_css_declaration(
+    std::string_view name, std::string_view text, std::string* error,
+    std::vector<std::string>* warnings) {
+    const std::string key = lower(trim(name));
+    auto single = [&](CssProperty prop) -> std::optional<std::vector<CssDeclaration>> {
+        auto value = parse_css_value(prop, text, error, warnings);
+        if (!value) return std::nullopt;
+        return std::vector<CssDeclaration>{{prop, *value}};
+    };
+    // Shorthand expansion (CSS box / gap / border-width syntax).
+    if (key == "padding" || key == "margin" || key == "inset" || key == "border-width") {
+        CssProperty sides[4];
+        if (key == "padding") {
+            sides[0] = CssProperty::PaddingTop; sides[1] = CssProperty::PaddingRight;
+            sides[2] = CssProperty::PaddingBottom; sides[3] = CssProperty::PaddingLeft;
+        } else if (key == "margin") {
+            sides[0] = CssProperty::MarginTop; sides[1] = CssProperty::MarginRight;
+            sides[2] = CssProperty::MarginBottom; sides[3] = CssProperty::MarginLeft;
+        } else if (key == "inset") {
+            sides[0] = CssProperty::Top; sides[1] = CssProperty::Right;
+            sides[2] = CssProperty::Bottom; sides[3] = CssProperty::Left;
+        } else {
+            for (int i = 0; i < 4; ++i) sides[i] = CssProperty::BorderWidth;
+        }
+        const auto tokens = split_ws(text);
+        if (tokens.empty() || tokens.size() > 4) {
+            if (error) *error = key + ": expects one to four values";
+            return std::nullopt;
+        }
+        const auto fail = [&](std::string msg) -> std::optional<std::vector<CssDeclaration>> {
+            if (error) *error = std::move(msg);
+            return std::nullopt;
+        };
+        std::vector<CssDeclaration> out;
+        const bool allow_auto = key == "margin" || key == "inset";
+        const int n = int(tokens.size());
+        for (int side = 0; side < 4; ++side) {
+            size_t index = 0;
+            if (n == 1) index = 0;
+            else if (n == 2) index = size_t(side % 2);
+            else if (n == 3) index = side == 0 ? 0 : (side == 2 ? 2 : 1);
+            else index = size_t(side);
+            auto value = parse_css_length_value(tokens[index], allow_auto, error);
+            if (!value) return fail(key + ": " + (error ? *error : "invalid value"));
+            if (key == "border-width") {
+                out.push_back(CssDeclaration{sides[side], *value});
+            } else {
+                out.push_back(CssDeclaration{sides[side], *value});
+            }
+        }
+        if (key == "border-width") {
+            // Only BorderWidth is registered; a shorthand sets all edges at
+            // once but Style has one border_width, so collapse to the first
+            // value (the parser rejects mixed sides via warning).
+            std::vector<CssDeclaration> collapsed{out.front()};
+            return collapsed;
+        }
+        return out;
+    }
+    if (key == "gap") {
+        const auto tokens = split_ws(text);
+        if (tokens.empty() || tokens.size() > 2) {
+            if (error) *error = "gap expects one or two lengths";
+            return std::nullopt;
+        }
+        auto row = parse_css_length_value(tokens[0], false, error);
+        if (!row) return std::nullopt;
+        auto col = tokens.size() == 2 ? parse_css_length_value(tokens[1], false, error) : row;
+        if (!col) return std::nullopt;
+        return std::vector<CssDeclaration>{
+            {CssProperty::RowGap, *row}, {CssProperty::ColumnGap, *col}};
+    }
+    if (key == "all") {
+        if (error) *error = "all is not a single declaration value";
+        return std::nullopt;
+    }
+    const auto prop = parse_css_property(key);
+    if (!prop) {
+        if (error) *error = "unknown property '" + std::string(name) + "'";
+        return std::nullopt;
+    }
+    return single(*prop);
 }
 
 std::optional<Color> parse_css_color(std::string_view text, std::string* error) {
@@ -683,7 +850,7 @@ std::optional<TransformValue> parse_transform_list(std::string_view text,
         }
         const std::string name = lower(trim(source.substr(pos, open - pos)));
         const std::string_view inner = source.substr(open + 1, close - open - 1);
-        const std::vector<std::string_view> args = split_top_level(inner, ',');
+        const auto args = split_top_level(inner, ',');
         const auto fail = [&](std::string message) -> std::optional<TransformValue> {
             if (error) *error = std::move(message);
             return std::nullopt;
@@ -693,6 +860,7 @@ std::optional<TransformValue> parse_transform_list(std::string_view text,
             if (args.empty() || args.size() > 3) return fail(name + "() argument count");
             Length lx{0, false, true};
             Length ly{0, false, true};
+            Length lz{0, false, true};
             if (name == "translatex") {
                 lx = parse_length(args[0]);
                 if (!lx.valid) return fail("translatex() expects a length");
@@ -710,8 +878,12 @@ std::optional<TransformValue> parse_transform_list(std::string_view text,
                 if (args.size() != 3) return fail("translate3d() expects three arguments");
                 lx = parse_length(args[0]);
                 ly = parse_length(args[1]);
-                if (!lx.valid || !ly.valid) return fail("translate3d() expects lengths");
-                if (warnings) warnings->push_back("translate3d(): z component ignored (2D canvas)");
+                lz = parse_length(args[2]);
+                if (!lx.valid || !ly.valid || !lz.valid)
+                    return fail("translate3d() expects lengths");
+                if (lz.percent) {
+                    if (warnings) warnings->push_back("translate3d(): z percentage treated as px");
+                }
             }
             if (lx.percent != ly.percent) {
                 if (lx.value != 0.0f) out.ops.push_back(make_translate(lx.value, 0.0f, lx.percent, false));
@@ -719,28 +891,57 @@ std::optional<TransformValue> parse_transform_list(std::string_view text,
             } else {
                 out.ops.push_back(make_translate(lx.value, ly.value, lx.percent, ly.percent));
             }
-        } else if (name == "scale" || name == "scalex" || name == "scaley") {
-            if (args.empty() || args.size() > 2) return fail(name + "() argument count");
-            float sx = 1.0f, sy = 1.0f;
-            if (name == "scalex") {
-                if (!parse_float(args[0], &sx)) return fail("scalex() expects a number");
-                sy = 1.0f;
-            } else if (name == "scaley") {
-                if (!parse_float(args[0], &sy)) return fail("scaley() expects a number");
-                sx = 1.0f;
+            if (lz.value != 0.0f) out.ops.push_back(make_scalar(TransformOp::Kind::TranslateZ, lz.value));
+        } else if (name == "translatez") {
+            if (args.size() != 1) return fail("translatez() expects one length");
+            const Length lz = parse_length(args[0]);
+            if (!lz.valid) return fail("translatez() expects a length");
+            out.ops.push_back(make_scalar(TransformOp::Kind::TranslateZ, lz.value));
+        } else if (name == "scale" || name == "scalex" || name == "scaley" ||
+                   name == "scale3d" || name == "scalez") {
+            if (name == "scale3d") {
+                if (args.size() != 3) return fail("scale3d() expects three numbers");
+                float sx = 1.0f, sy = 1.0f, sz = 1.0f;
+                if (!parse_float(args[0], &sx) || !parse_float(args[1], &sy) ||
+                    !parse_float(args[2], &sz))
+                    return fail("scale3d() expects numbers");
+                out.ops.push_back(make_scale(sx, sy));
+                if (sz != 1.0f) out.ops.push_back(make_scalar(TransformOp::Kind::ScaleZ, sz));
+            } else if (name == "scalez") {
+                if (args.size() != 1) return fail("scalez() expects one number");
+                float sz = 1.0f;
+                if (!parse_float(args[0], &sz)) return fail("scalez() expects a number");
+                out.ops.push_back(make_scalar(TransformOp::Kind::ScaleZ, sz));
             } else {
-                if (!parse_float(args[0], &sx)) return fail("scale() expects a number");
-                sy = sx;
-                if (args.size() == 2 && !parse_float(args[1], &sy)) {
-                    return fail("scale() expects numbers");
+                if (args.empty() || args.size() > 2) return fail(name + "() argument count");
+                float sx = 1.0f, sy = 1.0f;
+                if (name == "scalex") {
+                    if (!parse_float(args[0], &sx)) return fail("scalex() expects a number");
+                    sy = 1.0f;
+                } else if (name == "scaley") {
+                    if (!parse_float(args[0], &sy)) return fail("scaley() expects a number");
+                    sx = 1.0f;
+                } else {
+                    if (!parse_float(args[0], &sx)) return fail("scale() expects a number");
+                    sy = sx;
+                    if (args.size() == 2 && !parse_float(args[1], &sy))
+                        return fail("scale() expects numbers");
                 }
+                out.ops.push_back(make_scale(sx, sy));
             }
-            out.ops.push_back(make_scale(sx, sy));
         } else if (name == "rotate") {
             if (args.size() != 1) return fail("rotate() expects one angle");
             float deg = 0.0f;
             if (!parse_angle_deg(args[0], &deg)) return fail("rotate() expects an angle");
             out.ops.push_back(make_rotate(deg));
+        } else if (name == "rotatex" || name == "rotatey" || name == "rotatez") {
+            if (args.size() != 1) return fail(name + "() expects one angle");
+            float deg = 0.0f;
+            if (!parse_angle_deg(args[0], &deg)) return fail(name + "() expects an angle");
+            const TransformOp::Kind kind = name == "rotatex" ? TransformOp::Kind::RotateX
+                                          : name == "rotatey" ? TransformOp::Kind::RotateY
+                                                              : TransformOp::Kind::RotateZ;
+            out.ops.push_back(make_axis_angle(kind, deg));
         } else if (name == "skew" || name == "skewx" || name == "skewy") {
             if (args.empty() || args.size() > 2) return fail(name + "() argument count");
             float ax = 0.0f, ay = 0.0f;
@@ -750,21 +951,34 @@ std::optional<TransformValue> parse_transform_list(std::string_view text,
                 if (!parse_angle_deg(args[0], &ay)) return fail("skewy() expects an angle");
             } else {
                 if (!parse_angle_deg(args[0], &ax)) return fail("skew() expects angles");
-                if (args.size() == 2 && !parse_angle_deg(args[1], &ay)) {
+                if (args.size() == 2 && !parse_angle_deg(args[1], &ay))
                     return fail("skew() expects angles");
-                }
             }
             out.ops.push_back(make_skew(ax, ay));
         } else if (name == "matrix") {
             std::vector<float> nums;
-            if (!parse_number_list(inner, &nums) || nums.size() != 6) {
+            if (!parse_number_list(inner, &nums) || nums.size() != 6)
                 return fail("matrix() expects six numbers");
-            }
             TransformOp op;
             op.kind = TransformOp::Kind::Matrix;
             op.a = nums[0]; op.b = nums[1]; op.c = nums[2];
             op.d = nums[3]; op.e = nums[4]; op.f = nums[5];
             out.ops.push_back(op);
+        } else if (name == "matrix3d") {
+            std::vector<float> nums;
+            if (!parse_number_list(inner, &nums) || nums.size() != 16)
+                return fail("matrix3d() expects sixteen numbers");
+            TransformOp op;
+            op.kind = TransformOp::Kind::Matrix3d;
+            for (int i = 0; i < 16; ++i) op.m[i] = nums[size_t(i)];
+            out.ops.push_back(op);
+        } else if (name == "perspective") {
+            if (args.size() != 1) return fail("perspective() expects one length");
+            const Length d = parse_length(args[0]);
+            if (!d.valid || d.percent)
+                return fail("perspective() expects a non-negative px length");
+            if (d.value <= 0.0f) return fail("perspective() distance must be positive");
+            out.ops.push_back(make_scalar(TransformOp::Kind::Perspective, d.value));
         } else {
             return fail("unsupported transform function '" + name + "()'");
         }
@@ -773,14 +987,15 @@ std::optional<TransformValue> parse_transform_list(std::string_view text,
     return out;
 }
 
-Transform2D resolve_transform(const TransformValue& value) {
+Transform2D resolve_transform_ops(const TransformOp* ops, size_t count) {
     Transform2D out;
     Mat2 linear;
     float tx_px = 0.0f, ty_px = 0.0f;
     float tx_pct = 0.0f, ty_pct = 0.0f;
     float direct_rotate = 0.0f;
     bool any_rotate = false;
-    for (const TransformOp& op : value.ops) {
+    for (size_t op_i = 0; op_i < count; ++op_i) {
+        const TransformOp& op = ops[op_i];
         switch (op.kind) {
         case TransformOp::Kind::Translate: {
             if (op.x_percent) tx_pct += op.x;
@@ -789,10 +1004,17 @@ Transform2D resolve_transform(const TransformValue& value) {
             else ty_px += linear.d * op.y;
             break;
         }
+        case TransformOp::Kind::TranslateZ:
+            out.translate_z += op.x;
+            break;
         case TransformOp::Kind::Scale:
             linear = mul(linear, Mat2{op.x, 0.0f, 0.0f, op.y});
             break;
-        case TransformOp::Kind::Rotate: {
+        case TransformOp::Kind::ScaleZ:
+            out.scale_z *= op.x;
+            break;
+        case TransformOp::Kind::Rotate:
+        case TransformOp::Kind::RotateZ: {
             const float rad = op.x * kDegToRad;
             const float cs = std::cos(rad);
             const float sn = std::sin(rad);
@@ -801,6 +1023,12 @@ Transform2D resolve_transform(const TransformValue& value) {
             any_rotate = true;
             break;
         }
+        case TransformOp::Kind::RotateX:
+            out.rotate_x_deg += op.x;
+            break;
+        case TransformOp::Kind::RotateY:
+            out.rotate_y_deg += op.x;
+            break;
         case TransformOp::Kind::Skew: {
             const float kx = std::tan(op.x * kDegToRad);
             const float ky = std::tan(op.y * kDegToRad);
@@ -813,6 +1041,16 @@ Transform2D resolve_transform(const TransformValue& value) {
             linear = mul(linear, Mat2{op.a, op.b, op.c, op.d});
             break;
         }
+        case TransformOp::Kind::Matrix3d: {
+            const Mat4 m4 = Mat4::from_css_matrix3d(op.m);
+            linear = mul(linear, Mat2{m4.m[0], m4.m[4], m4.m[1], m4.m[5]});
+            tx_px += linear.a * m4.m[3] + linear.c * m4.m[7];
+            ty_px += linear.b * m4.m[3] + linear.d * m4.m[7];
+            break;
+        }
+        case TransformOp::Kind::Perspective:
+            out.perspective_px = op.x;
+            break;
         }
     }
     float sx = 1.0f, sy = 1.0f, rot = 0.0f, skew = 0.0f;
@@ -833,6 +1071,10 @@ Transform2D resolve_transform(const TransformValue& value) {
     return out;
 }
 
+Transform2D resolve_transform(const TransformValue& value) {
+    return resolve_transform_ops(value.ops.data(), value.ops.size());
+}
+
 TransformValue transform_value_from_2d(const Transform2D& value) {
     TransformValue out;
     if (value.tx_px != 0.0f || value.ty_px != 0.0f) {
@@ -848,6 +1090,16 @@ TransformValue transform_value_from_2d(const Transform2D& value) {
     if (value.scale_x != 1.0f || value.scale_y != 1.0f) {
         out.ops.push_back(make_scale(value.scale_x, value.scale_y));
     }
+    if (value.perspective_px > 0.0f)
+        out.ops.push_back(make_scalar(TransformOp::Kind::Perspective, value.perspective_px));
+    if (value.rotate_x_deg != 0.0f)
+        out.ops.push_back(make_axis_angle(TransformOp::Kind::RotateX, value.rotate_x_deg));
+    if (value.rotate_y_deg != 0.0f)
+        out.ops.push_back(make_axis_angle(TransformOp::Kind::RotateY, value.rotate_y_deg));
+    if (value.translate_z != 0.0f)
+        out.ops.push_back(make_scalar(TransformOp::Kind::TranslateZ, value.translate_z));
+    if (value.scale_z != 1.0f)
+        out.ops.push_back(make_scalar(TransformOp::Kind::ScaleZ, value.scale_z));
     return out;
 }
 
@@ -856,7 +1108,220 @@ bool transform_is_identity(const TransformValue& value) {
     return std::fabs(r.tx_px) < 1e-6f && std::fabs(r.ty_px) < 1e-6f &&
            std::fabs(r.tx_pct) < 1e-6f && std::fabs(r.ty_pct) < 1e-6f &&
            std::fabs(r.scale_x - 1.0f) < 1e-6f && std::fabs(r.scale_y - 1.0f) < 1e-6f &&
-           std::fabs(r.rotate_deg) < 1e-6f && std::fabs(r.skew_x_deg) < 1e-6f;
+           std::fabs(r.rotate_deg) < 1e-6f && std::fabs(r.skew_x_deg) < 1e-6f &&
+           std::fabs(r.translate_z) < 1e-6f && std::fabs(r.scale_z - 1.0f) < 1e-6f &&
+           std::fabs(r.rotate_x_deg) < 1e-6f && std::fabs(r.rotate_y_deg) < 1e-6f &&
+           std::fabs(r.perspective_px) < 1e-6f;
+}
+
+bool transform_has_3d(const TransformValue& value) {
+    for (const TransformOp& op : value.ops) {
+        switch (op.kind) {
+        case TransformOp::Kind::TranslateZ:
+        case TransformOp::Kind::RotateX:
+        case TransformOp::Kind::RotateY:
+        case TransformOp::Kind::RotateZ:
+        case TransformOp::Kind::ScaleZ:
+        case TransformOp::Kind::Perspective:
+        case TransformOp::Kind::Matrix3d:
+            return true;
+        default:
+            break;
+        }
+    }
+    return false;
+}
+
+std::optional<Gradient> parse_css_gradient(std::string_view text, std::string* error,
+                                           std::vector<std::string>* warnings) {
+    const std::string source = lower(trim(text));
+    Gradient out;
+    if (source.empty() || source == "none") {
+        out.enabled = false;
+        return out;
+    }
+    const size_t open = source.find('(');
+    if (open == std::string::npos || source.back() != ')') {
+        if (error) *error = "background-image: expected linear-gradient() or radial-gradient()";
+        return std::nullopt;
+    }
+    const std::string name(trim(source.substr(0, open)));
+    const std::string_view inner = trim(std::string_view(source).substr(open + 1, source.size() - open - 2));
+    out.enabled = true;
+    out.kind = name == "radial-gradient" ? GradientKind::Radial : GradientKind::Linear;
+    if (name != "linear-gradient" && name != "radial-gradient") {
+        if (error) *error = "background-image: unsupported gradient '" + name + "'";
+        return std::nullopt;
+    }
+    auto parts = split_top_level(inner, ',');
+    if (parts.size() < 2) {
+        if (error) *error = "gradient needs at least two colour stops";
+        return std::nullopt;
+    }
+    size_t first_stop = 0;
+    const std::string first = lower(trim(parts[0]));
+    if (out.kind == GradientKind::Linear) {
+        float angle = 180.0f; // CSS default: to bottom
+        bool is_direction = false;
+        if (first.rfind("to ", 0) == 0) {
+            is_direction = true;
+            const std::string dir(trim(first.substr(3)));
+            if (dir == "right") angle = 0.0f;
+            else if (dir == "bottom") angle = 90.0f;
+            else if (dir == "left") angle = 180.0f;
+            else if (dir == "top") angle = 270.0f;
+            else if (dir == "right top" || dir == "top right") angle = 315.0f;
+            else if (dir == "right bottom" || dir == "bottom right") angle = 45.0f;
+            else if (dir == "left bottom" || dir == "bottom left") angle = 135.0f;
+            else if (dir == "left top" || dir == "top left") angle = 225.0f;
+            else {
+                if (error) *error = "linear-gradient: unknown direction '" + dir + "'";
+                return std::nullopt;
+            }
+        } else {
+            float deg = 0.0f;
+            if (parse_angle_deg(trim(parts[0]), &deg)) {
+                is_direction = true;
+                angle = deg;
+            }
+        }
+        // Convert CSS angle (0 = up, 90 = right) to BamboUI angle (0 = right,
+        // 90 = down): UI = CSS - 90.
+        out.angle = angle - 90.0f;
+        if (is_direction) first_stop = 1;
+    } else {
+        if (first.rfind("circle", 0) == 0 || first.rfind("ellipse", 0) == 0 ||
+            first.find(" at ") != std::string::npos) {
+            first_stop = 1;
+            const std::string_view raw = trim(parts[0]);
+            const std::string low_raw = lower(raw);
+            const size_t at = low_raw.find(" at ");
+            if (at != std::string::npos) {
+                std::string_view pos = trim(raw.substr(at + 4));
+                std::vector<std::string_view> toks = split_ws(pos);
+                auto parse_pct = [](std::string_view t, float* v) {
+                    if (t.empty() || t.back() != '%') return false;
+                    return parse_float(t.substr(0, t.size() - 1), v);
+                };
+                if (toks.size() == 2) {
+                    parse_pct(toks[0], &out.radial_cx);
+                    parse_pct(toks[1], &out.radial_cy);
+                }
+            }
+        }
+        out.angle = 0.0f;
+    }
+    const size_t stop_count = parts.size() - first_stop;
+    if (stop_count < 2) {
+        if (error) *error = "gradient needs at least two colour stops";
+        return std::nullopt;
+    }
+    int count = 0;
+    int had_position = 0;
+    for (size_t i = first_stop; i < parts.size(); ++i) {
+        if (count >= kMaxGradientStops) {
+            if (warnings) warnings->push_back("gradient: more than 4 stops truncated");
+            break;
+        }
+        const std::string_view part = trim(parts[i]);
+        const auto tokens = split_ws(part);
+        if (tokens.empty()) {
+            if (error) *error = "gradient: empty stop";
+            return std::nullopt;
+        }
+        Color color{};
+        size_t pos_index = 0;
+        // Find the longest prefix that parses as a colour (functions contain
+        // spaces in modern syntax, so try the whole token first, then pairs).
+        bool color_ok = false;
+        std::string color_error;
+        for (size_t take = tokens.size(); take >= 1; --take) {
+            std::string candidate;
+            for (size_t k = 0; k < take; ++k) {
+                if (k) candidate += ' ';
+                candidate += tokens[k];
+            }
+            if (auto c = parse_css_color(candidate, &color_error)) {
+                color = *c;
+                pos_index = take;
+                color_ok = true;
+                break;
+            }
+        }
+        if (!color_ok) {
+            if (error) *error = "gradient: invalid colour in stop '" + std::string(part) + "'";
+            return std::nullopt;
+        }
+        GradientStop stop;
+        stop.color = color;
+        if (pos_index < tokens.size()) {
+            std::string_view p = tokens[pos_index];
+            if (!p.empty() && p.back() == '%') {
+                float v = 0.0f;
+                if (parse_float(p.substr(0, p.size() - 1), &v)) {
+                    stop.position = std::clamp(v / 100.0f, 0.0f, 1.0f);
+                    stop.has_position = true;
+                    ++had_position;
+                }
+            }
+        }
+        out.stops[count++] = stop;
+    }
+    out.stop_count = count;
+    if (had_position == 0) {
+        for (int i = 0; i < count; ++i) {
+            out.stops[i].position = count > 1 ? float(i) / float(count - 1) : 0.0f;
+            out.stops[i].has_position = true;
+        }
+    } else {
+        // Fill missing positions by linear interpolation between explicit
+        // neighbours, like CSS gradient stop fix-up.
+        if (!out.stops[0].has_position) {
+            out.stops[0].position = 0.0f;
+            out.stops[0].has_position = true;
+        }
+        if (!out.stops[count - 1].has_position) {
+            out.stops[count - 1].position = 1.0f;
+            out.stops[count - 1].has_position = true;
+        }
+        for (int i = 1; i < count - 1; ++i) {
+            if (out.stops[i].has_position) continue;
+            int prev = i - 1;
+            int next = i + 1;
+            while (next < count && !out.stops[next].has_position) ++next;
+            const float p0 = out.stops[prev].position;
+            const float p1 = out.stops[next].position;
+            out.stops[i].position = p0 + (p1 - p0) * float(i - prev) / float(next - prev);
+            out.stops[i].has_position = true;
+        }
+    }
+    out.from = out.stops[0].color;
+    out.to = out.stops[count - 1].color;
+    return out;
+}
+
+std::string gradient_to_css(const Gradient& gradient) {
+    if (!gradient.enabled) return "none";
+    std::string out = gradient.kind == GradientKind::Radial ? "radial-gradient(" : "linear-gradient(";
+    char buf[128];
+    if (gradient.kind == GradientKind::Linear) {
+        std::snprintf(buf, sizeof(buf), "%.3gdeg, ", gradient.angle + 90.0f);
+        out += buf;
+    }
+    const int count = gradient.stop_count > 0 ? gradient.stop_count : 2;
+    for (int i = 0; i < count; ++i) {
+        if (i > 0) out += ", ";
+        const Color color = gradient.stop_count > 0
+                                ? gradient.stops[i].color
+                                : (i == 0 ? gradient.from : gradient.to);
+        const float pos = gradient.stop_count > 0 ? gradient.stops[i].position
+                                                  : (i == 0 ? 0.0f : 1.0f);
+        std::snprintf(buf, sizeof(buf), "#%02x%02x%02x%02x %.3g%%", color.r, color.g,
+                      color.b, color.a, pos * 100.0f);
+        out += buf;
+    }
+    out += ")";
+    return out;
 }
 
 std::optional<CssValue> parse_css_value(CssProperty property, std::string_view text,
@@ -880,6 +1345,9 @@ std::optional<CssValue> parse_css_value(CssProperty property, std::string_view t
             if (error) *error = std::string(css_property_name(property)) + " expects a number";
             return std::nullopt;
         }
+        if (property == CssProperty::FlexGrow || property == CssProperty::FlexShrink) {
+            if (v < 0.0f) v = 0.0f;
+        }
         return make_number(v);
     }
     if (kind == CssValueKind::Color) {
@@ -902,7 +1370,40 @@ std::optional<CssValue> parse_css_value(CssProperty property, std::string_view t
         return parse_radius(source, error);
     }
     if (kind == CssValueKind::Shadow) return parse_shadows(source, error, warnings);
-    if (kind == CssValueKind::Blur) return parse_blur(source, error);
+    if (kind == CssValueKind::Filter) return parse_filter_value(source, error, warnings);
+    if (kind == CssValueKind::Length) {
+        auto value = parse_css_length_value(source, css_property_accepts_auto(property), error);
+        if (!value) return std::nullopt;
+        if (property == CssProperty::FontSize || property == CssProperty::BorderWidth) {
+            if (value->length.unit == CssLength::Unit::Percent) {
+                if (property == CssProperty::BorderWidth) {
+                    if (error) *error = "border-width does not accept percentages";
+                    return std::nullopt;
+                }
+            }
+        }
+        return value;
+    }
+    if (kind == CssValueKind::ClipPath) {
+        std::string clip_error;
+        auto clip = parse_clip_path(source, &clip_error, warnings);
+        if (!clip) {
+            if (error) *error = clip_error;
+            return std::nullopt;
+        }
+        CssValue out;
+        out.kind = CssValueKind::ClipPath;
+        out.clip_path = *clip;
+        return out;
+    }
+    if (kind == CssValueKind::Gradient) {
+        auto gradient = parse_css_gradient(source, error, warnings);
+        if (!gradient) return std::nullopt;
+        CssValue out;
+        out.kind = CssValueKind::Gradient;
+        out.gradient = *gradient;
+        return out;
+    }
     return std::nullopt;
 }
 
@@ -938,9 +1439,148 @@ CssValue interpolate_shadow_values(const CssValue& from, const CssValue& to, flo
     return out;
 }
 
-CssValue interpolate_css_value(CssProperty property, const CssValue& from, const CssValue& to,
-                               float t) {
+CssValue resolve_auto_length(CssProperty property, const CssValue& value,
+                             const CssLengthContext* context) {
+    if (value.kind != CssValueKind::Length) return value;
+    if (value.length.unit != CssLength::Unit::Auto) return value;
+    const float fallback = property == CssProperty::Height || property == CssProperty::MinHeight ||
+                                   property == CssProperty::MaxHeight
+                               ? (context ? context->auto_h : 0.0f)
+                               : (context ? context->auto_w : 0.0f);
+    CssValue out = value;
+    out.length = CssLength{fallback, CssLength::Unit::Px};
+    return out;
+}
+
+CssValue resolve_length_reference(CssProperty property, const CssValue& value,
+                                  float reference) {
     (void)property;
+    if (value.kind != CssValueKind::Length) return value;
+    if (value.length.unit != CssLength::Unit::Percent) return value;
+    CssValue out = value;
+    out.length = CssLength{value.length.value * 0.01f * reference, CssLength::Unit::Px};
+    return out;
+}
+
+float css_length_px(const CssValue& value, float reference, float fallback) {
+    if (value.kind != CssValueKind::Length) return fallback;
+    if (value.length.unit == CssLength::Unit::Auto) return fallback;
+    if (value.length.unit == CssLength::Unit::Percent) {
+        return reference > 0.0f ? value.length.value * 0.01f * reference : fallback;
+    }
+    return value.length.value;
+}
+
+namespace {
+
+bool length_is_vertical(CssProperty property) {
+    return property == CssProperty::Height || property == CssProperty::MinHeight ||
+           property == CssProperty::MaxHeight || property == CssProperty::Top ||
+           property == CssProperty::Bottom;
+}
+
+CssValue interpolate_length_value(CssProperty property, const CssValue& from,
+                                  const CssValue& to, float t,
+                                  const CssLengthContext* context) {
+    auto axis_auto = [&]() {
+        return length_is_vertical(property) ? (context ? context->auto_h : 0.0f)
+                                            : (context ? context->auto_w : 0.0f);
+    };
+    auto axis_ref = [&]() {
+        return length_is_vertical(property) ? (context ? context->reference_h : 0.0f)
+                                            : (context ? context->reference_w : 0.0f);
+    };
+    auto as_px = [&](const CssLength& l, bool* ok) -> float {
+        if (l.unit == CssLength::Unit::Auto) {
+            if (!context || !context->valid) {
+                *ok = false;
+                return 0.0f;
+            }
+            return axis_auto();
+        }
+        if (l.unit == CssLength::Unit::Percent) {
+            if (context && context->valid && axis_ref() > 0.0f) {
+                return l.value * 0.01f * axis_ref();
+            }
+            return l.value;
+        }
+        return l.value;
+    };
+    bool ok_a = true, ok_b = true;
+    const float a = as_px(from.length, &ok_a);
+    const float b = as_px(to.length, &ok_b);
+    CssValue out = from;
+    out.kind = CssValueKind::Length;
+    if (ok_a && ok_b && context && context->valid) {
+        out.length = CssLength{a + (b - a) * t, CssLength::Unit::Px};
+        return out;
+    }
+    if (from.length.unit == to.length.unit && ok_a && ok_b) {
+        out.length = CssLength{a + (b - a) * t, from.length.unit};
+        return out;
+    }
+    if (from.length.unit == CssLength::Unit::Auto || to.length.unit == CssLength::Unit::Auto) {
+        return t < 0.5f ? from : to;
+    }
+    // Different relative units without a context: snap at the midpoint.
+    if (from.length.unit != to.length.unit) return t < 0.5f ? from : to;
+    out.length = CssLength{a + (b - a) * t, from.length.unit};
+    return out;
+}
+
+Gradient interpolate_gradient(const Gradient& a, const Gradient& b, float t) {
+    if (a.enabled != b.enabled) return t < 0.5f ? a : b;
+    if (!a.enabled) return a;
+    if (a.kind != b.kind) return t < 0.5f ? a : b;
+    Gradient out = a;
+    float delta = b.angle - a.angle;
+    while (delta > 180.0f) delta -= 360.0f;
+    while (delta < -180.0f) delta += 360.0f;
+    out.angle = a.angle + delta * t;
+    out.radial_cx = lerp(a.radial_cx, b.radial_cx, t);
+    out.radial_cy = lerp(a.radial_cy, b.radial_cy, t);
+    out.radial_rx = lerp(a.radial_rx, b.radial_rx, t);
+    out.radial_ry = lerp(a.radial_ry, b.radial_ry, t);
+    const int count = std::max(a.stop_count, b.stop_count);
+    if (a.stop_count == 0 && b.stop_count == 0) {
+        out.from = lerp_color(a.from, b.from, t);
+        out.to = lerp_color(a.to, b.to, t);
+        return out;
+    }
+    out.stop_count = std::min(count, kMaxGradientStops);
+    for (int i = 0; i < out.stop_count; ++i) {
+        auto stop_at = [](const Gradient& g, int idx) {
+            GradientStop s;
+            if (g.stop_count > 0) {
+                const int n = g.stop_count;
+                if (idx < n) return g.stops[idx];
+                return g.stops[n - 1];
+            }
+            s.color = idx == 0 ? g.from : g.to;
+            s.position = idx == 0 ? 0.0f : 1.0f;
+            s.has_position = true;
+            return s;
+        };
+        const GradientStop sa = stop_at(a, i);
+        const GradientStop sb = stop_at(b, i);
+        GradientStop& so = out.stops[i];
+        so.color = lerp_color(sa.color, sb.color, t);
+        so.position = lerp(sa.position, sb.position, t);
+        so.has_position = true;
+    }
+    out.from = out.stops[0].color;
+    out.to = out.stops[out.stop_count - 1].color;
+    return out;
+}
+
+} // namespace
+
+CssValue interpolate_css_value(CssProperty property, const CssValue& from, const CssValue& to,
+                               float t, const CssLengthContext* context) {
+    if (from.kind != to.kind) {
+        // Different value types cannot interpolate; snap at the midpoint.
+        return t < 0.5f ? from : to;
+    }
     switch (from.kind) {
     case CssValueKind::Number: {
         CssValue out = from;
@@ -970,6 +1610,24 @@ CssValue interpolate_css_value(CssProperty property, const CssValue& from, const
     case CssValueKind::Blur: {
         CssValue out = from;
         out.blur = std::max(0.0f, lerp(from.blur, to.blur, t));
+        return out;
+    }
+    case CssValueKind::Length:
+        return interpolate_length_value(property, from, to, t, context);
+    case CssValueKind::Filter: {
+        CssValue out = from;
+        out.filter = interpolate_filter_list(from.filter, to.filter, t);
+        out.blur = filter_total_blur(out.filter);
+        return out;
+    }
+    case CssValueKind::ClipPath: {
+        CssValue out = from;
+        out.clip_path = interpolate_clip_path(from.clip_path, to.clip_path, t);
+        return out;
+    }
+    case CssValueKind::Gradient: {
+        CssValue out = from;
+        out.gradient = interpolate_gradient(from.gradient, to.gradient, t);
         return out;
     }
     }
@@ -1036,6 +1694,24 @@ CssValue add_css_value(CssProperty property, const CssValue& underlying, const C
     case CssValueKind::Blur:
         out.blur = std::max(0.0f, underlying.blur + animated.blur);
         return out;
+    case CssValueKind::Length: {
+        if (underlying.length.unit == animated.length.unit &&
+            underlying.length.unit != CssLength::Unit::Auto) {
+            out.length.value = underlying.length.value + animated.length.value;
+        } else if (underlying.length.unit == CssLength::Unit::Px &&
+                   animated.length.unit == CssLength::Unit::Px) {
+            out.length.value = underlying.length.value + animated.length.value;
+        }
+        return out;
+    }
+    case CssValueKind::Filter: {
+        out.filter = animated.filter;
+        out.blur = filter_total_blur(out.filter);
+        return out;
+    }
+    case CssValueKind::ClipPath:
+    case CssValueKind::Gradient:
+        return animated;
     }
     return out;
 }
@@ -1048,6 +1724,189 @@ CssValue accumulate_css_value(CssProperty property, const CssValue& underlying,
         return out;
     }
     return add_css_value(property, underlying, animated);
+}
+
+namespace {
+
+CssValue make_length_px_kw(float v, bool is_auto) {
+    CssValue out;
+    out.kind = CssValueKind::Length;
+    out.length = CssLength{is_auto ? 0.0f : v,
+                           is_auto ? CssLength::Unit::Auto : CssLength::Unit::Px};
+    return out;
+}
+
+CssValue make_length_from_style(bamboo::Length l) {
+    CssValue out;
+    out.kind = CssValueKind::Length;
+    CssLength::Unit unit = CssLength::Unit::Auto;
+    if (l.unit == bamboo::Length::Unit::Px) unit = CssLength::Unit::Px;
+    else if (l.unit == bamboo::Length::Unit::Percent) unit = CssLength::Unit::Percent;
+    out.length = CssLength{l.value, unit};
+    return out;
+}
+
+float resolve_side_length(const CssLength& l, float base, bool* is_auto) {
+    *is_auto = l.unit == CssLength::Unit::Auto;
+    if (*is_auto) return kAuto;
+    if (l.unit == CssLength::Unit::Percent) return l.value * 0.01f * base;
+    return l.value;
+}
+
+} // namespace
+
+bool transform_is_simple_2d(const TransformValue& value) {
+    for (const TransformOp& op : value.ops) {
+        switch (op.kind) {
+        case TransformOp::Kind::Translate:
+        case TransformOp::Kind::Scale:
+        case TransformOp::Kind::Rotate:
+        case TransformOp::Kind::RotateZ:
+        case TransformOp::Kind::Skew:
+        case TransformOp::Kind::Matrix:
+            break;
+        default:
+            return false;
+        }
+    }
+    return true;
+}
+
+void write_style_transform_2d(Style& style, const Transform2D& t) {
+    style.anim_offset_x = t.tx_px;
+    style.anim_offset_y = t.ty_px;
+    style.anim_translate_pct_x = t.tx_pct;
+    style.anim_translate_pct_y = t.ty_pct;
+    style.anim_scale = 1.0f;
+    style.anim_scale_x = t.scale_x;
+    style.anim_scale_y = t.scale_y;
+    style.anim_scale_z = t.scale_z;
+    style.anim_translate_z = t.translate_z;
+    style.anim_rotate_deg = t.rotate_deg;
+    style.anim_rotate_x_deg = t.rotate_x_deg;
+    style.anim_rotate_y_deg = t.rotate_y_deg;
+    style.anim_skew_x_deg = t.skew_x_deg;
+    style.anim_skew_y_deg = t.skew_y_deg;
+    style.anim_perspective_px = t.perspective_px;
+    style.transform_matrix_valid = false;
+}
+
+Transform2D style_transform_2d(const Style& style) {
+    Transform2D t;
+    t.tx_px = style.anim_offset_x;
+    t.ty_px = style.anim_offset_y;
+    t.tx_pct = style.anim_translate_pct_x;
+    t.ty_pct = style.anim_translate_pct_y;
+    t.scale_x = style.anim_scale * style.anim_scale_x;
+    t.scale_y = style.anim_scale * style.anim_scale_y;
+    t.scale_z = style.anim_scale_z;
+    t.translate_z = style.anim_translate_z;
+    t.rotate_deg = style.anim_rotate_deg;
+    t.rotate_x_deg = style.anim_rotate_x_deg;
+    t.rotate_y_deg = style.anim_rotate_y_deg;
+    t.skew_x_deg = style.anim_skew_x_deg;
+    t.skew_y_deg = style.anim_skew_y_deg;
+    t.perspective_px = style.anim_perspective_px;
+    return t;
+}
+
+bool style_transform_is_plain_2d(const Style& style) {
+    return !style.transform_matrix_valid &&
+           style.anim_scale_z == 1.0f && style.anim_translate_z == 0.0f &&
+           style.anim_rotate_x_deg == 0.0f && style.anim_rotate_y_deg == 0.0f &&
+           style.anim_perspective_px == 0.0f;
+}
+
+void add_style_transform_2d(Style& style, const Transform2D& a) {
+    Transform2D out = style_transform_2d(style);
+    out.tx_px += a.tx_px;
+    out.ty_px += a.ty_px;
+    out.tx_pct += a.tx_pct;
+    out.ty_pct += a.ty_pct;
+    out.translate_z += a.translate_z;
+    out.scale_x *= a.scale_x;
+    out.scale_y *= a.scale_y;
+    out.scale_z *= a.scale_z;
+    out.rotate_deg += a.rotate_deg;
+    out.rotate_x_deg += a.rotate_x_deg;
+    out.rotate_y_deg += a.rotate_y_deg;
+    out.skew_x_deg += a.skew_x_deg;
+    out.skew_y_deg = 0.0f;
+    out.perspective_px = a.perspective_px > 0.0f ? a.perspective_px : out.perspective_px;
+    write_style_transform_2d(style, out);
+}
+
+bool try_interpolate_transform_2d(const TransformValue& a, const TransformValue& b, float t,
+                                  Transform2D* result) {
+    if (!transform_is_simple_2d(a) || !transform_is_simple_2d(b)) return false;
+    bool compatible = a.ops.size() == b.ops.size();
+    if (compatible) {
+        for (size_t i = 0; i < a.ops.size(); ++i) {
+            if (a.ops[i].kind != b.ops[i].kind ||
+                (a.ops[i].kind == TransformOp::Kind::Translate &&
+                 (a.ops[i].x_percent != b.ops[i].x_percent ||
+                  a.ops[i].y_percent != b.ops[i].y_percent))) {
+                compatible = false;
+                break;
+            }
+        }
+    }
+    if (compatible) {
+        if (a.ops.size() > 16) return false;
+        TransformOp ops[16]{};
+        for (size_t i = 0; i < a.ops.size(); ++i) {
+            const TransformOp& x = a.ops[i];
+            const TransformOp& y = b.ops[i];
+            TransformOp op = x;
+            switch (x.kind) {
+            case TransformOp::Kind::Translate:
+            case TransformOp::Kind::Scale:
+            case TransformOp::Kind::Skew:
+                op.x = lerp(x.x, y.x, t);
+                op.y = lerp(x.y, y.y, t);
+                break;
+            case TransformOp::Kind::Rotate:
+            case TransformOp::Kind::RotateZ:
+                op.x = lerp(x.x, y.x, t);
+                break;
+            case TransformOp::Kind::Matrix:
+                op.a = lerp(x.a, y.a, t);
+                op.b = lerp(x.b, y.b, t);
+                op.c = lerp(x.c, y.c, t);
+                op.d = lerp(x.d, y.d, t);
+                op.e = lerp(x.e, y.e, t);
+                op.f = lerp(x.f, y.f, t);
+                break;
+            default:
+                return false;
+            }
+            ops[i] = op;
+        }
+        *result = resolve_transform_ops(ops, a.ops.size());
+        return true;
+    }
+    const Transform2D x = resolve_transform(a);
+    const Transform2D y = resolve_transform(b);
+    Transform2D out;
+    out.tx_px = lerp(x.tx_px, y.tx_px, t);
+    out.ty_px = lerp(x.ty_px, y.ty_px, t);
+    out.tx_pct = lerp(x.tx_pct, y.tx_pct, t);
+    out.ty_pct = lerp(x.ty_pct, y.ty_pct, t);
+    out.translate_z = lerp(x.translate_z, y.translate_z, t);
+    out.scale_x = lerp(x.scale_x, y.scale_x, t);
+    out.scale_y = lerp(x.scale_y, y.scale_y, t);
+    out.scale_z = lerp(x.scale_z, y.scale_z, t);
+    out.rotate_x_deg = lerp(x.rotate_x_deg, y.rotate_x_deg, t);
+    out.rotate_y_deg = lerp(x.rotate_y_deg, y.rotate_y_deg, t);
+    out.perspective_px = lerp(x.perspective_px, y.perspective_px, t);
+    float angle_delta = y.rotate_deg - x.rotate_deg;
+    while (angle_delta > 180.0f) angle_delta -= 360.0f;
+    while (angle_delta < -180.0f) angle_delta += 360.0f;
+    out.rotate_deg = x.rotate_deg + angle_delta * t;
+    out.skew_x_deg = lerp(x.skew_x_deg, y.skew_x_deg, t);
+    out.skew_y_deg = lerp(x.skew_y_deg, y.skew_y_deg, t);
+    *result = out;
+    return true;
 }
 
 CssValue read_css_property(const Style& style, CssProperty property) {
@@ -1082,9 +1941,14 @@ CssValue read_css_property(const Style& style, CssProperty property) {
         t.ty_pct = style.anim_translate_pct_y;
         t.scale_x = style.anim_scale * style.anim_scale_x;
         t.scale_y = style.anim_scale * style.anim_scale_y;
+        t.scale_z = style.anim_scale_z;
+        t.translate_z = style.anim_translate_z;
         t.rotate_deg = style.anim_rotate_deg;
+        t.rotate_x_deg = style.anim_rotate_x_deg;
+        t.rotate_y_deg = style.anim_rotate_y_deg;
         t.skew_x_deg = style.anim_skew_x_deg;
         t.skew_y_deg = style.anim_skew_y_deg;
+        t.perspective_px = style.anim_perspective_px;
         out.transform = transform_value_from_2d(t);
         break;
     }
@@ -1108,16 +1972,93 @@ CssValue read_css_property(const Style& style, CssProperty property) {
         out.kind = CssValueKind::Shadow;
         out.shadows = style.shadows;
         break;
-    case CssProperty::Filter:
-    case CssProperty::BackdropFilter:
-        out.kind = CssValueKind::Blur;
-        out.blur = style.effect.kind == EffectKind::Blur ? style.effect.blur : 0.0f;
+    case CssProperty::Filter: {
+        out.kind = CssValueKind::Filter;
+        if (!style.filter.empty()) {
+            out.filter = style.filter;
+        } else if (style.effect.kind == EffectKind::Blur && style.effect.blur > 0.0f) {
+            out.filter.count = 1;
+            out.filter.ops[0].kind = FilterKind::Blur;
+            out.filter.ops[0].amount = style.effect.blur;
+        }
+        out.blur = filter_total_blur(out.filter);
+        break;
+    }
+    case CssProperty::BackdropFilter: {
+        out.kind = CssValueKind::Filter;
+        if (!style.backdrop_filter.empty()) {
+            out.filter = style.backdrop_filter;
+        } else if (style.effect.kind == EffectKind::Blur && style.effect.blur > 0.0f) {
+            out.filter.count = 1;
+            out.filter.ops[0].kind = FilterKind::Blur;
+            out.filter.ops[0].amount = style.effect.blur;
+        }
+        out.blur = filter_total_blur(out.filter);
+        break;
+    }
+    case CssProperty::BackgroundImage:
+        out.kind = CssValueKind::Gradient;
+        out.gradient = style.gradient;
+        break;
+    case CssProperty::ClipPath:
+        out.kind = CssValueKind::ClipPath;
+        out.clip_path = style.clip_path;
+        break;
+    case CssProperty::Width: return make_length_from_style(style.width);
+    case CssProperty::Height: return make_length_from_style(style.height);
+    case CssProperty::MinWidth: return make_length_from_style(style.min_w);
+    case CssProperty::MinHeight: return make_length_from_style(style.min_h);
+    case CssProperty::MaxWidth: return make_length_from_style(style.max_w);
+    case CssProperty::MaxHeight: return make_length_from_style(style.max_h);
+    case CssProperty::FlexBasis: return make_length_from_style(style.flex_basis);
+    case CssProperty::PaddingTop: return make_length_px_kw(style.padding.top, false);
+    case CssProperty::PaddingRight: return make_length_px_kw(style.padding.right, false);
+    case CssProperty::PaddingBottom: return make_length_px_kw(style.padding.bottom, false);
+    case CssProperty::PaddingLeft: return make_length_px_kw(style.padding.left, false);
+    case CssProperty::MarginTop: return make_length_px_kw(style.margin.top, style.margin.top == kAuto);
+    case CssProperty::MarginRight: return make_length_px_kw(style.margin.right, style.margin.right == kAuto);
+    case CssProperty::MarginBottom: return make_length_px_kw(style.margin.bottom, style.margin.bottom == kAuto);
+    case CssProperty::MarginLeft: return make_length_px_kw(style.margin.left, style.margin.left == kAuto);
+    case CssProperty::Top: return make_length_px_kw(style.top, style.top == kAuto);
+    case CssProperty::Right: return make_length_px_kw(style.right, style.right == kAuto);
+    case CssProperty::Bottom: return make_length_px_kw(style.bottom, style.bottom == kAuto);
+    case CssProperty::Left: return make_length_px_kw(style.left, style.left == kAuto);
+    case CssProperty::Gap:
+        out.kind = CssValueKind::Length;
+        out.length = CssLength{style.gap, CssLength::Unit::Px};
+        break;
+    case CssProperty::RowGap:
+        out.kind = CssValueKind::Length;
+        out.length = CssLength{style.row_gap >= 0.0f ? style.row_gap : style.gap,
+                               CssLength::Unit::Px};
+        break;
+    case CssProperty::ColumnGap:
+        out.kind = CssValueKind::Length;
+        out.length = CssLength{style.column_gap >= 0.0f ? style.column_gap : style.gap,
+                               CssLength::Unit::Px};
+        break;
+    case CssProperty::FlexGrow:
+        out.kind = CssValueKind::Number;
+        out.number = style.grow;
+        break;
+    case CssProperty::FlexShrink:
+        out.kind = CssValueKind::Number;
+        out.number = style.shrink;
+        break;
+    case CssProperty::FontSize:
+        out.kind = CssValueKind::Length;
+        out.length = CssLength{style.font_size, CssLength::Unit::Px};
+        break;
+    case CssProperty::BorderWidth:
+        out.kind = CssValueKind::Length;
+        out.length = CssLength{style.border_width, CssLength::Unit::Px};
         break;
     }
     return out;
 }
 
-void write_css_property(Style& style, CssProperty property, const CssValue& value) {
+void write_css_property(Style& style, CssProperty property, const CssValue& value,
+                        float base_w, float base_h) {
     switch (property) {
     case CssProperty::OffsetX:
         style.anim_offset_x = value.number;
@@ -1142,9 +2083,21 @@ void write_css_property(Style& style, CssProperty property, const CssValue& valu
         style.anim_scale = 1.0f;
         style.anim_scale_x = t.scale_x;
         style.anim_scale_y = t.scale_y;
+        style.anim_scale_z = t.scale_z;
+        style.anim_translate_z = t.translate_z;
         style.anim_rotate_deg = t.rotate_deg;
+        style.anim_rotate_x_deg = t.rotate_x_deg;
+        style.anim_rotate_y_deg = t.rotate_y_deg;
         style.anim_skew_x_deg = t.skew_x_deg;
         style.anim_skew_y_deg = t.skew_y_deg;
+        style.anim_perspective_px = t.perspective_px;
+        const bool needs_matrix = transform_has_3d(value.transform) &&
+                                  std::fabs(t.tx_pct) < 1e-5f &&
+                                  std::fabs(t.ty_pct) < 1e-5f;
+        style.transform_matrix_valid = needs_matrix;
+        if (needs_matrix) {
+            style.transform_matrix = transform_list_matrix(value.transform, 0.0f, 0.0f);
+        }
         break;
     }
     case CssProperty::BackgroundColor:
@@ -1163,13 +2116,149 @@ void write_css_property(Style& style, CssProperty property, const CssValue& valu
         style.shadows = value.shadows;
         break;
     case CssProperty::Filter:
-    case CssProperty::BackdropFilter:
-        if (value.blur > 0.0f) {
-            style.effect.kind = EffectKind::Blur;
-            style.effect.blur = value.blur;
-        } else if (style.effect.kind == EffectKind::Blur) {
+        style.filter = value.filter;
+        if (value.filter.count == 1 && value.filter.ops[0].kind == FilterKind::Blur) {
+            if (value.filter.ops[0].amount > 0.0f) {
+                style.effect.kind = EffectKind::Blur;
+                style.effect.blur = value.filter.ops[0].amount;
+            } else if (style.effect.kind == EffectKind::Blur) {
+                style.effect.kind = EffectKind::None;
+                style.effect.blur = 0.0f;
+            }
+        } else if (value.filter.empty() && style.effect.kind == EffectKind::Blur) {
             style.effect.kind = EffectKind::None;
             style.effect.blur = 0.0f;
+        }
+        break;
+    case CssProperty::BackdropFilter:
+        style.backdrop_filter = value.filter;
+        if (value.filter.count == 1 && value.filter.ops[0].kind == FilterKind::Blur) {
+            if (value.filter.ops[0].amount > 0.0f) {
+                style.effect.kind = EffectKind::Blur;
+                style.effect.blur = value.filter.ops[0].amount;
+            }
+        }
+        break;
+    case CssProperty::BackgroundImage:
+        style.gradient = value.gradient;
+        break;
+    case CssProperty::ClipPath:
+        style.clip_path = value.clip_path;
+        break;
+    case CssProperty::Width:
+    case CssProperty::Height:
+    case CssProperty::MinWidth:
+    case CssProperty::MinHeight:
+    case CssProperty::MaxWidth:
+    case CssProperty::MaxHeight:
+    case CssProperty::FlexBasis: {
+        bamboo::Length* target = property == CssProperty::Width ? &style.width
+                         : property == CssProperty::Height ? &style.height
+                         : property == CssProperty::MinWidth ? &style.min_w
+                         : property == CssProperty::MinHeight ? &style.min_h
+                         : property == CssProperty::MaxWidth ? &style.max_w
+                         : property == CssProperty::MaxHeight ? &style.max_h
+                                                             : &style.flex_basis;
+        if (value.kind != CssValueKind::Length) break;
+        if (value.length.unit == CssLength::Unit::Auto) *target = bamboo::Length{};
+        else if (value.length.unit == CssLength::Unit::Percent)
+            *target = bamboo::Length{value.length.value, bamboo::Length::Unit::Percent};
+        else *target = bamboo::Length{value.length.value, bamboo::Length::Unit::Px};
+        break;
+    }
+    case CssProperty::PaddingTop:
+    case CssProperty::PaddingRight:
+    case CssProperty::PaddingBottom:
+    case CssProperty::PaddingLeft: {
+        const float base = (property == CssProperty::PaddingTop || property == CssProperty::PaddingBottom)
+                               ? (base_h > 0.0f ? base_h : base_w)
+                               : base_w;
+        const float resolved = value.kind == CssValueKind::Length
+                                   ? (value.length.unit == CssLength::Unit::Percent
+                                          ? value.length.value * 0.01f * base
+                                          : value.length.value)
+                                   : 0.0f;
+        float* target = property == CssProperty::PaddingTop ? &style.padding.top
+                        : property == CssProperty::PaddingRight ? &style.padding.right
+                        : property == CssProperty::PaddingBottom ? &style.padding.bottom
+                                                                 : &style.padding.left;
+        *target = resolved;
+        break;
+    }
+    case CssProperty::MarginTop:
+    case CssProperty::MarginRight:
+    case CssProperty::MarginBottom:
+    case CssProperty::MarginLeft: {
+        const float base = (property == CssProperty::MarginTop || property == CssProperty::MarginBottom)
+                               ? base_w
+                               : base_w;
+        bool is_auto = false;
+        const float resolved = value.kind == CssValueKind::Length
+                                   ? resolve_side_length(value.length, base, &is_auto)
+                                   : 0.0f;
+        float* target = property == CssProperty::MarginTop ? &style.margin.top
+                        : property == CssProperty::MarginRight ? &style.margin.right
+                        : property == CssProperty::MarginBottom ? &style.margin.bottom
+                                                               : &style.margin.left;
+        *target = resolved;
+        break;
+    }
+    case CssProperty::Top:
+    case CssProperty::Right:
+    case CssProperty::Bottom:
+    case CssProperty::Left: {
+        const bool vertical = property == CssProperty::Top || property == CssProperty::Bottom;
+        const float base = vertical ? base_h : base_w;
+        bool is_auto = false;
+        const float resolved = value.kind == CssValueKind::Length
+                                   ? resolve_side_length(value.length, base, &is_auto)
+                                   : kAuto;
+        float* target = property == CssProperty::Top ? &style.top
+                        : property == CssProperty::Right ? &style.right
+                        : property == CssProperty::Bottom ? &style.bottom
+                                                          : &style.left;
+        *target = resolved;
+        break;
+    }
+    case CssProperty::Gap: {
+        const float v = value.kind == CssValueKind::Length
+                            ? (value.length.unit == CssLength::Unit::Percent
+                                   ? value.length.value * 0.01f * base_w
+                                   : value.length.value)
+                            : 0.0f;
+        style.gap = std::max(0.0f, v);
+        style.row_gap = -1.0f;
+        style.column_gap = -1.0f;
+        break;
+    }
+    case CssProperty::RowGap:
+    case CssProperty::ColumnGap: {
+        const float v = value.kind == CssValueKind::Length
+                            ? (value.length.unit == CssLength::Unit::Percent
+                                   ? value.length.value * 0.01f * base_w
+                                   : value.length.value)
+                            : 0.0f;
+        if (property == CssProperty::RowGap) style.row_gap = std::max(0.0f, v);
+        else style.column_gap = std::max(0.0f, v);
+        break;
+    }
+    case CssProperty::FlexGrow:
+        style.grow = std::max(0.0f, value.number);
+        break;
+    case CssProperty::FlexShrink:
+        style.shrink = std::max(0.0f, value.number);
+        break;
+    case CssProperty::FontSize:
+        if (value.kind == CssValueKind::Length) {
+            const float v = value.length.unit == CssLength::Unit::Percent
+                                ? value.length.value * 0.01f * (base_h > 0.0f ? base_h : base_w)
+                                : value.length.value;
+            style.font_size = std::max(0.0f, v);
+        }
+        break;
+    case CssProperty::BorderWidth:
+        if (value.kind == CssValueKind::Length) {
+            style.border_width = std::max(0.0f, value.length.value);
         }
         break;
     }
@@ -1177,11 +2266,7 @@ void write_css_property(Style& style, CssProperty property, const CssValue& valu
 
 std::map<CssProperty, CssValue> read_animatable_properties(const Style& style) {
     std::map<CssProperty, CssValue> out;
-    for (CssProperty property :
-         {CssProperty::Transform, CssProperty::Opacity,
-          CssProperty::BackgroundColor, CssProperty::Color,
-          CssProperty::BorderColor, CssProperty::BorderRadius,
-          CssProperty::BoxShadow, CssProperty::Filter}) {
+    for (const CssProperty property : css_animatable_properties()) {
         out[property] = read_css_property(style, property);
     }
     return out;

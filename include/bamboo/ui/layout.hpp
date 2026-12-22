@@ -34,6 +34,13 @@ bool relayout_subtree(Frame& frame, NodeId root, float scale);
 // that depend on its baseline should not be baseline-aligned.
 bool relayout_dirty(Frame& frame, NodeId root, float scale);
 
+// Relayouts one layout-animated node (width/height/padding/margin/inset/gap/
+// flex children/font-size) in place: derives its outer box from Style against
+// its base rect captured in Node::css_layout_base, measures and arranges only
+// that subtree, and never re-measures siblings. Returns false when the frame
+// was not measured for this generation/shape or the node is invalid.
+bool relayout_animated_node(Frame& frame, NodeId id, float scale);
+
 // Moves an already-laid-out scroll viewport to a new offset without measuring
 // or arranging anything: every descendant rect shifts by the delta and the
 // scrollbar thumb follows. Returns true when the offset actually changed.

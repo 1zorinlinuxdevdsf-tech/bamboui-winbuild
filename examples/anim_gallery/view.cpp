@@ -13,6 +13,9 @@
 #include <bamboo/components/titlebar/TitlebarApi.hpp>
 #include <bamboo/components/tooltip/TooltipApi.hpp>
 #include <bamboo/core/frame.hpp>
+#include <bamboo/ui/paint_visibility.hpp>
+#include <bamboo/anim/CssProperties.hpp>
+#include <bamboo/ui/layout.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -347,6 +350,9 @@ constexpr std::string_view kOverlayKeyPrefix = "gallery.overlay.";
 constexpr float kSliderMid = 50.0f;
 constexpr float kSliderLow = 25.0f;
 constexpr float kSliderHigh = 75.0f;
+// Loops start slightly before entering the viewport; heavy loops (filters,
+// backdrop-filter, layout) only run when actually visible and at paint_hz.
+constexpr float kLoopVisibleMargin = 120.0f;
 
 int g_applied_tick = -1;
 
@@ -402,6 +408,31 @@ bool css_animates_surface(const anim::Clip& clip) {
         case anim::CssProperty::Filter:
         case anim::CssProperty::BackdropFilter:
         case anim::CssProperty::Color:
+        case anim::CssProperty::BackgroundImage:
+        case anim::CssProperty::ClipPath:
+        case anim::CssProperty::Width:
+        case anim::CssProperty::Height:
+        case anim::CssProperty::MinWidth:
+        case anim::CssProperty::MinHeight:
+        case anim::CssProperty::MaxWidth:
+        case anim::CssProperty::MaxHeight:
+        case anim::CssProperty::PaddingTop:
+        case anim::CssProperty::PaddingRight:
+        case anim::CssProperty::PaddingBottom:
+        case anim::CssProperty::PaddingLeft:
+        case anim::CssProperty::MarginTop:
+        case anim::CssProperty::MarginRight:
+        case anim::CssProperty::MarginBottom:
+        case anim::CssProperty::MarginLeft:
+        case anim::CssProperty::Top:
+        case anim::CssProperty::Right:
+        case anim::CssProperty::Bottom:
+        case anim::CssProperty::Left:
+        case anim::CssProperty::Gap:
+        case anim::CssProperty::RowGap:
+        case anim::CssProperty::ColumnGap:
+        case anim::CssProperty::FlexBasis:
+        case anim::CssProperty::FontSize:
             return true;
         default:
             break;
@@ -507,32 +538,30 @@ std::string editor_name_for(const anim::Clip& clip) {
     return std::string(kEditorNamePrefix) + clip.id;
 }
 
-int bump_generation(Ui& ui, const std::string& key) {
-    const int gen = ui.state().get_int(key, 0) + 1;
-    ui.state().set_int(key, gen);
-    return gen;
+// Pending replay generations live in the view, not in app state: bumping one
+// must invalidate old callbacks without dirtying the tree (a state write would
+// force a full gallery rebuild for a paint-only replay).
+std::map<std::string, int, std::less<>>& local_generations() {
+    static std::map<std::string, int, std::less<>> gens;
+    return gens;
 }
 
-void schedule_auto_tick(Ui& ui, int gen, int current_tick) {
-    ui.schedule_after(kAutoInterval, [&ui, gen, current_tick]() {
-        if (!ui.state().get_bool(kKeyAuto, false)) return;
-        if (ui.state().get_int(kKeyAutoGen, 0) != gen) return;
-        const int next = current_tick + 1;
-        ui.state().set_int(kKeyTick, next);
-        ui.request_repaint();
-        schedule_auto_tick(ui, gen, next);
-    });
+int generation_value(const std::string& key) {
+    const auto it = local_generations().find(key);
+    return it == local_generations().end() ? 0 : it->second;
+}
+
+int bump_generation(Ui& ui, const std::string& key) {
+    (void)ui;
+    return ++local_generations()[key];
 }
 
 void set_autoplay(Ui& ui, bool on) {
     ui.state().set_bool(kKeyAuto, on);
-    const int gen = ui.state().get_int(kKeyAutoGen, 0) + 1;
-    ui.state().set_int(kKeyAutoGen, gen);
     if (on) {
         g_applied_tick = -1;
         const int tick = ui.state().get_int(kKeyTick, 0) + 1;
         ui.state().set_int(kKeyTick, tick);
-        schedule_auto_tick(ui, gen, tick);
     }
     ui.request_repaint();
 }
@@ -1356,7 +1385,53 @@ Element wrap_mount(Ui& ui, const anim::Clip& clip, Element content, bool select_
     return mount;
 }
 
-Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire) {
+struct LoopGateEntry {
+    NodeId node = kInvalidNode;
+    std::string key;
+    bool on = false;
+    bool heavy = false;
+};
+
+struct LoopGateState {
+    std::vector<LoopGateEntry> entries;
+};
+
+// Paint-only replay actions registered during a build and cycled by a timer
+// without rebuilding the gallery. The weak owner invalidates old timers when
+// a rebuild replaces the tree.
+struct AutoPlayState {
+    std::vector<std::function<void()>> actions;
+};
+std::weak_ptr<AutoPlayState> g_active_auto;
+
+void schedule_auto_cycle(Ui& ui, const std::shared_ptr<AutoPlayState>& state) {
+    ui.schedule_after(float(kAutoInterval), [&ui, state]() {
+        if (g_active_auto.lock() != state) return;
+        if (!ui.state().get_bool(kKeyAuto, false)) return;
+        for (const auto& action : state->actions) {
+            if (action) action();
+        }
+        schedule_auto_cycle(ui, state);
+    });
+}
+
+// Data-driven classification: filters, backdrop filters and layout channels
+// are the expensive CSS clips (texture captures / per-frame relayout).
+bool clip_is_heavy(const anim::Clip& clip) {
+    if (!clip.is_css() || !clip.css) return false;
+    for (const anim::CssProperty property : clip.css->properties()) {
+        if (anim::css_property_is_layout(property)) return true;
+        if (property == anim::CssProperty::Filter ||
+            property == anim::CssProperty::BackdropFilter) {
+            return true;
+        }
+    }
+    return false;
+}
+
+Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire,
+                   const std::shared_ptr<LoopGateState>& gates,
+                   const std::shared_ptr<AutoPlayState>& auto_state) {
     const Theme& th = ui.theme();
     const std::string scope = clip.scope;
     const std::string player_component = scope == "global" ? "gallery" : scope;
@@ -1377,10 +1452,18 @@ Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire) {
     const bool select_enter_card = scope == "select" && trigger == "enter";
     const bool hover_style_card = trigger == "hover" && !clip.paints_motion();
     const bool exit_card = trigger == "exit";
+    const bool timeline_card = clip.is_css() && clip.css &&
+                               clip.css->spec.timeline.type != anim::TimelineType::Time;
+    const bool loop_heavy = trigger == "loop" && clip_is_heavy(clip);
     const double hold_delay = double(clip.duration) + double(kReplayHold);
     bool auto_consumed = false;
+    // Auto-play only fires paint-only replays: state cards, selects and
+    // timelines still rebuild on their own trigger, never once per auto tick.
+    const bool auto_rebuild = state_bool_card || state_slider_card || editor_state_card ||
+                              editor_loop_card || select_enter_card || timeline_card || exit_card;
+    const bool auto_actions = auto_fire && !auto_rebuild;
 
-    if (auto_fire) {
+    if (auto_actions) {
         if (state_bool_card) {
             ui.state().set_bool(state_key, !ui.state().get_bool(state_key, true));
             auto_consumed = true;
@@ -1402,7 +1485,7 @@ Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire) {
             const int gen = bump_generation(ui, gen_key);
             ui.state().set_bool(select_open_key, true);
             ui.schedule_after(float(hold_delay), [&ui, gen_key, gen, select_open_key]() {
-                if (ui.state().get_int(gen_key, 0) != gen) return;
+                if (generation_value(gen_key) != gen) return;
                 ui.state().set_bool(select_open_key, false);
                 ui.request_repaint();
             });
@@ -1424,15 +1507,13 @@ Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire) {
     const bool internal_trigger = internal_hover || internal_press;
 
     if (hover_style_card) {
-        const bool demo_on = ui.state().get_bool(demo_key, false);
-        const AnimStep hs = ui.anim().play(
-            player_component, "hoverstyle:" + clip.id, clip.id, demo_on ? 1.0f : 0.0f);
+        // Paint-only hover blend: the node keeps its hover_clip and the core
+        // advances hover_mix on due frames without rebuilding the gallery.
         real.component.hover_transition(clip.id);
         Node& node = detail::frame().node(real.component.id());
-        const float mix_t = std::clamp(hs.t(), 0.0f, 1.0f);
-        node.hover_mix = mix_t;
-        node.hover_from = mix_t;
-        node.hover_to = mix_t;
+        node.hover_mix = 0.0f;
+        node.hover_from = 0.0f;
+        node.hover_to = 0.0f;
         node.hover_start = ui.anim().now();
     }
 
@@ -1467,14 +1548,33 @@ Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire) {
 
     if (hover_style_card) {
         stage.child(mount);
-        replay_action = [&ui, demo_key, gen_key, hold_delay]() {
-            const int gen = bump_generation(ui, gen_key);
-            ui.state().set_bool(demo_key, true);
-            ui.request_repaint();
-            ui.schedule_after(float(hold_delay), [&ui, demo_key, gen_key, gen]() {
-                if (ui.state().get_int(gen_key, 0) != gen) return;
-                ui.state().set_bool(demo_key, false);
-                ui.request_repaint();
+        const NodeId hover_id = real.component.id();
+        const std::string hover_component = player_component;
+        const std::string hover_clip_id = clip.id;
+        replay_action = [&ui, hover_id, hover_component, hover_clip_id, hold_delay]() {
+            const double now = ui.anim().now();
+            Frame& fr = detail::frame();
+            if (hover_id >= fr.node_count()) return;
+            Node& n = fr.node(hover_id);
+            if (n.hover_clip != hover_clip_id) return;
+            n.hover_from = 0.0f;
+            n.hover_to = 1.0f;
+            n.hover_start = now;
+            n.hover_mix = 0.0f;
+            ui.anim().wake_now();
+            ui.request_paint();
+            ui.schedule_after(float(hold_delay), [&ui, hover_id, hover_component,
+                                                  hover_clip_id]() {
+                Frame& f2 = detail::frame();
+                if (hover_id >= f2.node_count()) return;
+                Node& n2 = f2.node(hover_id);
+                if (n2.hover_clip != hover_clip_id || n2.component != hover_component)
+                    return;
+                n2.hover_from = 0.0f;
+                n2.hover_to = 0.0f;
+                n2.hover_mix = 0.0f;
+                n2.hover_start = ui.anim().now();
+                ui.request_paint();
             });
         };
         stage.cursor(Cursor::Hand);
@@ -1538,7 +1638,7 @@ Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire) {
                 ui.anim().set_target(exit_key, 1.0f);
                 ui.request_repaint();
                 ui.schedule_after(float(hold_delay), [&ui, gen_key, gen, exit_key]() {
-                    if (ui.state().get_int(gen_key, 0) != gen) return;
+                    if (generation_value(gen_key) != gen) return;
                     ui.anim().set_target(exit_key, 0.0f);
                     ui.request_repaint();
                 });
@@ -1589,7 +1689,7 @@ Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire) {
             const int gen = bump_generation(ui, gen_key);
             ui.schedule_after(float(hold_delay),
                               [&ui, gen_key, gen, keys, style_ids, clip_id]() {
-                if (ui.state().get_int(gen_key, 0) != gen) return;
+                if (generation_value(gen_key) != gen) return;
                 for (const NodeId id : style_ids) {
                     if (!node_alive(id)) continue;
                     Node& n = detail::frame().node(id);
@@ -1602,6 +1702,48 @@ Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire) {
                 ui.request_paint();
             });
         };
+    } else if (timeline_card) {
+        const std::string scroll_key = std::string(kScrollKeyPrefix) + "css." + clip.id;
+        Element viewport = div();
+        viewport.w(pct(100.0f)).h(pct(100.0f)).clip();
+        ScrollOptions so;
+        so.enabled = true;
+        so.mode = ScrollbarMode::Hidden;
+        so.axis = ScrollAxis::Vertical;
+        so.reserve_space = false;
+        viewport.scroll_options(so).scroll_key(scroll_key);
+        Element track = div();
+        track.flex_col().items_center().w(pct(100.0f)).gap(kStagePad);
+        track.child(div().w(pct(100.0f)).h(px(44.0f)).shrink(0.0f));
+        Element trigger_layer = div();
+        trigger_layer.flex().items_center().justify_center().w(pct(100.0f)).h(px(96.0f))
+            .p(kStagePad).rounded(kStageRadius).bg(rgb(palette::kSurfaceHigh))
+            .border(kThinBorder, rgb(palette::kBorderStrong));
+        trigger_layer.child(mount);
+        if (live) {
+            const AnimStep step = ui.anim().motion(
+                player_component, "gallery:" + clip.id + ":timeline", clip.id, true);
+            trigger_layer.motion(step);
+            if (gates && !step.key().empty()) {
+                gates->entries.push_back(
+                    LoopGateEntry{trigger_layer.id(), std::string(step.key()), false, clip_is_heavy(clip)});
+                ui.anim().set_target(step.key(), 0.0f);
+            }
+        }
+        track.child(trigger_layer);
+        track.child(div().w(pct(100.0f)).h(px(220.0f)).shrink(0.0f));
+        viewport.child(track);
+        const NodeId vp_id = viewport.id();
+        viewport.on_layout([vp_id](Rect) {
+            Frame& fr = detail::frame();
+            if (vp_id >= fr.node_count()) return;
+            Node& vn = fr.node(vp_id);
+            if (vn.scroll_offset <= 0.01f && vn.scroll_max > 1.0f) {
+                layout::set_scroll_offset(fr, vp_id, vn.scroll_max * 0.45f, 0.0f);
+            }
+        });
+        stage.child(viewport);
+        replay_action = [&ui]() { ui.request_repaint(); };
     } else {
         Element trigger_layer = div();
         trigger_layer.flex().items_center().justify_center().w(pct(100.0f)).h(pct(100.0f));
@@ -1630,6 +1772,26 @@ Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire) {
                 trigger_key = anim::motion_loop(
                     ui, trigger_layer, player_component,
                     role + ":loop:" + std::to_string(nonce), clip.id).key();
+                if (!trigger_key.empty()) {
+                    if (loop_heavy) {
+                        // Expensive loops (filters, backdrop-filter, layout
+                        // relayout) stay idle until hovered or played on demand;
+                        // their clips also declare paint_hz=30.
+                        ui.anim().set_target(trigger_key, 0.0f);
+                        trigger_layer.on_hover_enter([&ui, trigger_key]() {
+                            ui.anim().set_target(trigger_key, 1.0f);
+                            ui.request_paint();
+                        });
+                        trigger_layer.on_hover_leave([&ui, trigger_key]() {
+                            ui.anim().set_target(trigger_key, 0.0f);
+                            ui.request_paint();
+                        });
+                    } else if (gates) {
+                        gates->entries.push_back(
+                            LoopGateEntry{trigger_layer.id(), trigger_key, false, false});
+                        ui.anim().set_target(trigger_key, 0.0f);
+                    }
+                }
             } else if (trigger == "enter") {
                 trigger_key = anim::motion_enter(ui, trigger_layer, player_component,
                                                  role + ":enter", clip.id).key();
@@ -1654,7 +1816,7 @@ Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire) {
                     ui.request_paint();
                     ui.schedule_after(float(hold_delay),
                                       [&ui, gen_key, gen, replay_key]() {
-                        if (ui.state().get_int(gen_key, 0) != gen) return;
+                        if (generation_value(gen_key) != gen) return;
                         ui.anim().set_target(replay_key, 0.0f);
                         ui.request_paint();
                     });
@@ -1665,11 +1827,27 @@ Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire) {
             stage.child(trigger_layer);
             if (!trigger_key.empty()) {
                 if (trigger == "loop") {
-                    replay_action = [&ui, nonce_key]() {
-                        ui.state().set_int(nonce_key,
-                                           ui.state().get_int(nonce_key, 0) + 1);
-                        ui.request_repaint();
-                    };
+                    if (loop_heavy) {
+                        // Heavy loops replay one bounded pass and switch off
+                        // by themselves instead of running until the next tab.
+                        const float span = float(clip.duration) + 0.05f;
+                        replay_action = [&ui, trigger_key, span]() {
+                            ui.anim().snap(trigger_key, 0.0f);
+                            ui.anim().set_target(trigger_key, 1.0f);
+                            ui.request_paint();
+                            ui.schedule_after(span, [&ui, trigger_key]() {
+                                ui.anim().set_target(trigger_key, 0.0f);
+                                ui.request_paint();
+                            });
+                        };
+                    } else {
+                        // Light loops are gated by visibility; replaying is a
+                        // paint-only restart, never a tree rebuild.
+                        replay_action = [&ui, trigger_key]() {
+                            ui.anim().restart(trigger_key);
+                            ui.request_paint();
+                        };
+                    }
                 } else if (trigger == "toggle") {
                     replay_action = [&ui, trigger_key]() {
                         ui.anim().toggle_target(trigger_key);
@@ -1686,8 +1864,12 @@ Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire) {
         }
     }
 
-    if (auto_fire && !auto_consumed && replay_action && trigger != "loop") {
+    if (auto_actions && !auto_consumed && replay_action && trigger != "loop") {
         replay_action();
+    }
+    if (replay_action && trigger != "loop" && !auto_rebuild &&
+        ui.state().get_bool(kKeyAuto, false)) {
+        auto_state->actions.push_back(replay_action);
     }
 
     card.child(stage);
@@ -1990,13 +2172,43 @@ Element build(Ui& ui) {
 
     root.child(build_real_components(ui));
 
+    auto gates = std::make_shared<LoopGateState>();
+    auto auto_state = std::make_shared<AutoPlayState>();
     Element grid = div();
     grid.grid().grid_cols(kGridCols).gap(kGridGap).w(pct(100.0f));
     for (const anim::Clip* clip : clips) {
         if (filter != kAllScopes && clip->scope != filter) continue;
-        grid.child(build_card(ui, *clip, auto_fire));
+        grid.child(build_card(ui, *clip, auto_fire, gates, auto_state));
     }
     root.child(grid);
+    if (autoplay && !auto_state->actions.empty()) {
+        g_active_auto = auto_state;
+        schedule_auto_cycle(ui, auto_state);
+    } else if (!autoplay) {
+        g_active_auto.reset();
+    }
+    // Visibility-aware loop activation: cards entering the viewport start
+    // their loop; cards leaving it stop and stop waking the host. Light loops
+    // use a small pre-roll margin, expensive ones start only when visible.
+    if (ui.anim().live() && !gates->entries.empty()) {
+        auto update = [&ui, gates]() {
+            const Frame& fr = detail::frame();
+            for (LoopGateEntry& entry : gates->entries) {
+                if (entry.key.empty() || entry.node == kInvalidNode ||
+                    entry.node >= fr.node_count()) {
+                    continue;
+                }
+                const float margin = entry.heavy ? 0.0f : kLoopVisibleMargin;
+                const bool visible = paint::node_paint_visible(fr, entry.node, margin);
+                if (visible == entry.on) continue;
+                entry.on = visible;
+                ui.anim().set_target(entry.key, visible ? 1.0f : 0.0f);
+                if (visible) ui.request_paint();
+            }
+        };
+        root.on_layout([update](Rect) { update(); });
+        root.on_scroll([update](float, float, float, float) { update(); });
+    }
     return root;
 }
 

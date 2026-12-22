@@ -8,6 +8,7 @@
   "description": "Respiración infinita en dirección alternate que anima opacidad, radio y sombra.",
   "inspiration": "MDN CSS animations — https://developer.mozilla.org/docs/Web/CSS/CSS_animations",
   "loop": true,
+  "paint_hz": 60,
   "keyframes": {
     "from": {
       "opacity": 0.55,

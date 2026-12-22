@@ -35,7 +35,7 @@ LiftHandle lift(Ui& ui, Element& element, const LiftOptions& options) {
     node.motion_clip = options.clip;
     node.motion_key = step.key();
 
-    const std::string key = step.key();
+    const std::string key(step.key());
     switch (options.trigger) {
         case LiftTrigger::Hover:
             // The core re-evaluates this against the laid-out tree, so a

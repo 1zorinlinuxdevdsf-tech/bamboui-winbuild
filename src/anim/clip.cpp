@@ -2,6 +2,7 @@
 
 #include <bamboo/anim/CssAnimation.hpp>
 #include <bamboo/anim/CssProperties.hpp>
+#include <bamboo/anim/CssTimeline.hpp>
 #include <bamboo/anim/Timing.hpp>
 
 #include "../json/json.hpp"
@@ -27,6 +28,13 @@ float clamp01(float u) { return u < 0.0f ? 0.0f : (u > 1.0f ? 1.0f : u); }
 float ease_value(std::string_view name, float u) {
     if (const auto easing = parse_easing_name(name)) return evaluate_easing(*easing, u);
     return clamp01(u);
+}
+
+std::string lower(std::string_view text) {
+    std::string out(text);
+    std::transform(out.begin(), out.end(), out.begin(),
+                   [](unsigned char c) { return char(std::tolower(c)); });
+    return out;
 }
 
 bool known_trigger(std::string_view trigger) {
@@ -196,7 +204,10 @@ bool parse_animation_spec(const Value& animation, AnimationSpec* out, std::strin
         if (key != "duration_ms" && key != "duration" && key != "delay_ms" &&
             key != "delay" && key != "timing_function" && key != "easing" &&
             key != "iteration_count" && key != "direction" && key != "fill_mode" &&
-            key != "fill" && key != "play_state" && key != "composition") {
+            key != "fill" && key != "play_state" && key != "composition" &&
+            key != "timeline" && key != "animation_timeline" && key != "range" &&
+            key != "animation_range" && key != "interpolate_size" &&
+            key != "allow_keywords") {
             if (error) *error = "unknown animation field \"" + key + "\"";
             return false;
         }
@@ -282,6 +293,68 @@ bool parse_animation_spec(const Value& animation, AnimationSpec* out, std::strin
                            parse_play_state, out->play_state)) return false;
     if (!parse_enum_string("composition", animation.get("composition"),
                            parse_composition, out->composition)) return false;
+    const Value* timeline = animation.get("timeline");
+    if (!timeline) timeline = animation.get("animation_timeline");
+    if (timeline) {
+        if (timeline->kind == Value::Kind::String) {
+            std::string timeline_error;
+            auto parsed = parse_animation_timeline(timeline->string, &timeline_error);
+            if (!parsed) {
+                if (error) *error = "animation.timeline: " + timeline_error;
+                return false;
+            }
+            out->timeline = *parsed;
+        } else if (timeline->kind == Value::Kind::Object) {
+            TimelineSpec spec;
+            const std::string type = lower(string_field(*timeline, "type"));
+            if (type == "scroll") spec.type = TimelineType::Scroll;
+            else if (type == "view") spec.type = TimelineType::View;
+            else if (type.empty() || type == "time") spec.type = TimelineType::Time;
+            else {
+                if (error) *error = "animation.timeline: unknown type '" + type + "'";
+                return false;
+            }
+            const std::string scroller = lower(string_field(*timeline, "scroller"));
+            if (scroller == "root") spec.scroller = ScrollScroller::Root;
+            else if (scroller == "self") spec.scroller = ScrollScroller::Self;
+            else if (scroller == "nearest" || scroller.empty()) spec.scroller = ScrollScroller::Nearest;
+            else {
+                if (error) *error = "animation.timeline: unknown scroller '" + scroller + "'";
+                return false;
+            }
+            const std::string axis = lower(string_field(*timeline, "axis"));
+            if (axis == "inline" || axis == "x") spec.axis = ScrollAxis::Inline;
+            out->timeline = spec;
+        } else {
+            if (error) *error = "animation.timeline must be a string or object";
+            return false;
+        }
+    }
+    const Value* range = animation.get("range");
+    if (!range) range = animation.get("animation_range");
+    if (range) {
+        if (range->kind != Value::Kind::String) {
+            if (error) *error = "animation.range must be a string";
+            return false;
+        }
+        std::string range_error;
+        auto parsed = parse_animation_range(range->string, &range_error);
+        if (!parsed) {
+            if (error) *error = "animation.range: " + range_error;
+            return false;
+        }
+        out->range_start = parsed->first;
+        out->range_end = parsed->second;
+    }
+    if (const Value* keywords = animation.get("interpolate_size")) {
+        if (keywords->kind != Value::Kind::Bool) {
+            if (error) *error = "animation.interpolate_size must be a boolean";
+            return false;
+        }
+        if (keywords->boolean) out->allow_keywords = true;
+    } else if (const Value* keywords2 = animation.get("allow_keywords")) {
+        if (keywords2->kind == Value::Kind::Bool) out->allow_keywords = keywords2->boolean;
+    }
     return true;
 }
 
@@ -355,30 +428,32 @@ bool parse_keyframes_json(const Value& keyframes, std::vector<Keyframe>* out,
                 block.timing = *timing;
                 continue;
             }
-            const auto property = parse_css_property(property_name);
-            if (!property) {
-                if (error) *error = "keyframes \"" + selector_text +
-                                    "\": unsupported CSS property '" + property_name + "'";
-                return false;
-            }
             std::string text;
             if (value.kind == Value::Kind::String) {
                 text = value.string;
             } else if (value.kind == Value::Kind::Number) {
                 text = format_number(value.number);
             } else {
-                if (error) *error = "keyframes \"" + selector_text + "\": property '" +
+                if (error) *error = "keyframes "" + selector_text + "": property '" +
                                     property_name + "' must be a string or number";
                 return false;
             }
+            std::string decl_name = property_name;
+            const std::string low_name = lower(decl_name);
+            if ((low_name == "background" || low_name == "background-image") &&
+                lower(text).find("gradient(") != std::string::npos) {
+                decl_name = "background-image";
+            }
             std::string value_error;
-            const auto parsed_value = parse_css_value(*property, text, &value_error, nullptr);
-            if (!parsed_value) {
-                if (error) *error = "keyframes \"" + selector_text + "\": property '" +
+            auto declarations = parse_css_declaration(decl_name, text, &value_error, nullptr);
+            if (!declarations) {
+                if (error) *error = "keyframes "" + selector_text + "": property '" +
                                     property_name + "': " + value_error;
                 return false;
             }
-            block.values[*property] = *parsed_value;
+            for (const CssDeclaration& decl : *declarations) {
+                block.values[decl.property] = decl.value;
+            }
         }
         if (block.values.empty()) {
             // A block with only a timing function or nothing animatable has no

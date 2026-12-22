@@ -8,6 +8,7 @@
   "description": "Barrido de grises por escalones con steps(4, jump-none) para esqueletos de carga.",
   "inspiration": "Motion: Skeleton shimmer — https://motion.dev/examples/react-skeleton-shimmer",
   "loop": true,
+  "paint_hz": 60,
   "keyframes": {
     "from": {
       "background-color": "#161616"

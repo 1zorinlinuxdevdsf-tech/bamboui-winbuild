@@ -26,6 +26,10 @@ void Renderer::execute_effect_op(const BlurOp& op, wgpu::CommandEncoder& encoder
             // Same blur pass; the composite applies the colour grade/tint.
             execute_blur_op(op, encoder, globals_bg, scale);
             break;
+        case EffectKind::ContentFilter:
+        case EffectKind::BackdropFilter:
+            execute_filter_op(op, encoder, globals_bg, scale);
+            break;
         case EffectKind::None:
         default:
             break;

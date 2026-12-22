@@ -1,6 +1,9 @@
 #pragma once
+#include <bamboo/ui/clip_path.hpp>
 #include <bamboo/ui/color.hpp>
+#include <bamboo/ui/filter.hpp>
 #include <bamboo/ui/paint.hpp>
+#include <bamboo/ui/transform.hpp>
 #include <bamboo/ui/scroll.hpp>
 #include <bamboo/ui/shadow.hpp>
 #include <bamboo/ui/units.hpp>
@@ -86,7 +89,7 @@ inline GridTemplate equal_tracks(int n) {
     return out;
 }
 
-enum class EffectKind : uint8_t { None, Blur, LiquidGlass, Grain, BorderBeam, Vibrancy };
+enum class EffectKind : uint8_t { None, Blur, LiquidGlass, Grain, BorderBeam, Vibrancy, ContentFilter, BackdropFilter };
 
 // Film grain + ordered dithering over the element's already painted content.
 // Unlike blur/glass (which replace the backdrop *behind* the node), grain is a
@@ -228,6 +231,9 @@ struct Style {
     Align align_self = Align::Auto;
     Justify justify = Justify::Start;
     float gap = 0.0f;
+    // CSS row-gap / column-gap overrides. Negative means "use gap".
+    float row_gap = -1.0f;
+    float column_gap = -1.0f;
 
     // layout mode and multi-line distribution
     Display display = Display::Flex;
@@ -296,6 +302,25 @@ struct Style {
     float anim_rotate_deg = 0.0f;
     float anim_skew_x_deg = 0.0f;
     float anim_skew_y_deg = 0.0f;
+    // CSS 3D transform state. The 2D fast path only reads the fields above;
+    // the renderer projects these with a Mat4 when any of them is non-neutral.
+    float anim_translate_z = 0.0f;
+    float anim_scale_z = 1.0f;
+    float anim_rotate_x_deg = 0.0f;
+    float anim_rotate_y_deg = 0.0f;
+    // transform: perspective(Npx) or the parent property perspective: Npx.
+    float anim_perspective_px = 0.0f;
+    float perspective = 0.0f;
+    // Arbitrary 4x4 sampled transform (matrix3d / mixed 3D lists). When
+    // transform_matrix_valid is set the renderer uses this matrix instead of
+    // rebuilding one from the canonical fields above.
+    Mat4 transform_matrix{};
+    bool transform_matrix_valid = false;
+    // CSS filter chains and clip-path applied by the renderer as post passes /
+    // SDF masking. Empty / None means no cost.
+    FilterList filter{};
+    FilterList backdrop_filter{};
+    ClipPath clip_path{};
     bool clip = false;
     // Stretches an icon over its whole box instead of fitting it preserving
     // its aspect ratio (SVG preserveAspectRatio='none').

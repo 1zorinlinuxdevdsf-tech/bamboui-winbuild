@@ -8,11 +8,34 @@ namespace bamboo {
 // the start of the axis and `to` at the end; the angle is in degrees, 0 being
 // left to right and 90 top to bottom. Each stop carries its own alpha, so a
 // fade-out is the same path as a ramp between two hues.
+enum class GradientKind : uint8_t { Linear, Radial };
+
+struct GradientStop {
+    Color color = colors::transparent;
+    // Position along the gradient axis in 0..1; has_position false lets the
+    // renderer space stops evenly.
+    float position = 0.0f;
+    bool has_position = false;
+};
+
+inline constexpr int kMaxGradientStops = 4;
+
 struct Gradient {
     Color from = colors::transparent;
     Color to = colors::transparent;
     float angle = 0.0f;
     bool enabled = false;
+    // Extended CSS gradient data. stop_count == 0 keeps the legacy 2-stop
+    // {from, to, angle} path; stops[0]/stops[last] mirror from/to for paint
+    // paths that only know the endpoints.
+    GradientKind kind = GradientKind::Linear;
+    int stop_count = 0;
+    GradientStop stops[kMaxGradientStops]{};
+    float radial_cx = 50.0f;
+    float radial_cy = 50.0f;
+    float radial_rx = 50.0f;
+    float radial_ry = 50.0f;
+    bool radial_percent = true;
 };
 
 // One stop of a progressive border gradient. Positions are 0..1 along the

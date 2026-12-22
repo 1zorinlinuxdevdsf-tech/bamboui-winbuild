@@ -1,6 +1,7 @@
 #pragma once
 #include <bamboo/anim/CssAnimation.hpp>
 
+#include <cstdint>
 #include <map>
 #include <span>
 #include <vector>
@@ -32,10 +33,12 @@ struct CssPhase {
 // keyframe to the next; the animation timing function is the default.
 [[nodiscard]] std::map<CssProperty, CssValue> sample_css_keyframes(
     const CssAnimationData& data, float directed_progress,
-    const std::map<CssProperty, CssValue>& underlying);
+    const std::map<CssProperty, CssValue>& underlying,
+    const CssLengthContext* context = nullptr);
 [[nodiscard]] std::map<CssProperty, CssValue> sample_css_keyframes(
     const CssAnimationData& data, const AnimationSpec& spec,
-    float directed_progress, const std::map<CssProperty, CssValue>& underlying);
+    float directed_progress, const std::map<CssProperty, CssValue>& underlying,
+    const CssLengthContext* context = nullptr);
 
 // One animation layer active on a node. Multiple layers compose in order.
 struct CssLayer {
@@ -45,6 +48,13 @@ struct CssLayer {
     // Optional timing override (API play_css with custom timing). When null
     // the animation's own spec is used.
     const AnimationSpec* spec_override = nullptr;
+    // Optional measured box context used to resolve auto width/height
+    // keyframes ("interpolate-size: allow-keywords").
+    const CssLengthContext* length_context = nullptr;
+    // Scroll/view timeline override: when driven, progress comes from scroll
+    // position instead of local_time_ms.
+    bool timeline_driven = false;
+    float timeline_progress = 0.0f;
 };
 
 struct CssLayerSample {
@@ -67,5 +77,18 @@ struct CssTimelineResult {
 // each animation's composition mode against the evolving underlying value.
 [[nodiscard]] CssTimelineResult apply_css_layers(std::span<const CssLayer> layers,
                                                  const Style& base_style);
+// Same composition but skips layout channels: used by the host's paint path
+// after layout so a width/height keyframe cannot silently mutate the layout
+// style without a relayout.
+[[nodiscard]] CssTimelineResult apply_css_layers_paint_only(
+    std::span<const CssLayer> layers, const Style& base_style);
+// Zero-allocation paint-only path: writes the sampled paint properties in
+// place. result.values is not materialized (no std::map/CssValue churn).
+struct CssPaintSample {
+    bool any_active = false;
+    bool any_applied = false;
+};
+[[nodiscard]] CssPaintSample apply_css_layers_paint_only_into(
+    std::span<const CssLayer> layers, Style& style);
 
 } // namespace bamboo::anim
