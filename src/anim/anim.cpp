@@ -24,6 +24,21 @@ double clock_seconds() {
 
 float clamp01(float u) { return u < 0.0f ? 0.0f : (u > 1.0f ? 1.0f : u); }
 
+// Animation frames wake on the next scheduled deadline. Paint-only players
+// may declare a lower paint_hz; everything else follows a 60 Hz cadence so
+// an idle lightweight loop never spins at hundreds of fps.
+constexpr double kAnimFrameSeconds = 1.0 / 60.0;
+
+double next_paint_deadline(double now, bool paint_only, const anim::Clip* clip) {
+    if (paint_only && clip && clip->paint_hz > 0.0f) {
+        const double hz = double(clip->paint_hz);
+        double next = (std::floor(now * hz) + 1.0) / hz;
+        if (next <= now + 1e-9) next += 1.0 / hz;
+        return next;
+    }
+    return now + kAnimFrameSeconds;
+}
+
 } // namespace
 
 Anim::Anim() : m_library(std::make_unique<anim::Library>()) {}
@@ -34,6 +49,15 @@ double Anim::now_seconds() const {
 }
 
 void Anim::set_clock(std::function<double()> clock) { m_clock = std::move(clock); }
+
+void Anim::wake_at(double when) {
+    if (when <= 0.0) return;
+    m_external_wake = m_external_wake == 0.0 ? when : std::min(m_external_wake, when);
+}
+
+void Anim::schedule_frame(double seconds_from_now) {
+    wake_at(now_seconds() + (seconds_from_now > 0.0 ? seconds_from_now : kAnimFrameSeconds));
+}
 
 void Anim::attach(const ComponentRegistry& registry) {
     if (m_registry == &registry) return;
@@ -52,6 +76,7 @@ void Anim::set_live(bool live) {
     m_calls.clear();
     m_warned.clear();
     m_wake = 0.0;
+    m_external_wake = 0.0;
     m_last_poll = 0.0;
 }
 
@@ -122,7 +147,7 @@ void Anim::retarget(Player& player, float target, double now) {
     player.active = player.clip && player.clip->duration > 0.0f;
     player.touched = now;
     if (player.active) {
-        m_wake = m_wake == 0.0 ? player.end : std::min(m_wake, player.end);
+        m_wake = m_wake == 0.0 ? now : std::min(m_wake, now);
     }
 }
 
@@ -147,7 +172,10 @@ AnimStep Anim::sampled(const std::string& key, const anim::Clip* clip, float tar
         }
     }
     if (clip->is_css()) {
-        Player& player = m_players[key];
+        auto [player_it, player_inserted] = m_players.try_emplace(key);
+        (void)player_inserted;
+        Player& player = player_it->second;
+        const std::string_view stable_key = player_it->first;
         if (!player.clip || player.clip != clip) {
             player = Player{};
             player.clip = clip;
@@ -173,10 +201,9 @@ AnimStep Anim::sampled(const std::string& key, const anim::Clip* clip, float tar
             player.looping = player.css_target_on &&
                              (want_loop || clip->css->spec.infinite);
             if (player.active) {
-                const double frame = now + 1.0 / 120.0;
-                m_wake = m_wake == 0.0 ? frame : std::min(m_wake, frame);
+                m_wake = m_wake == 0.0 ? now : std::min(m_wake, now);
             }
-            return sample_css_key(key);
+            return sample_css_key(stable_key);
         }
         player.paint_only = paint_only;
         player.touched = now;
@@ -204,13 +231,16 @@ AnimStep Anim::sampled(const std::string& key, const anim::Clip* clip, float tar
         player.looping = player.active &&
                          (player.css_loop || clip->css->spec.infinite);
         if (player.active) {
-            const double frame = now + 1.0 / 120.0;
+            const double frame = next_paint_deadline(now, player.paint_only, player.clip);
             m_wake = m_wake == 0.0 ? frame : std::min(m_wake, frame);
         }
-        return sample_css_key(key);
+        return sample_css_key(stable_key);
     }
 
-    Player& player = m_players[key];
+    auto [player_it, player_inserted] = m_players.try_emplace(key);
+    (void)player_inserted;
+    Player& player = player_it->second;
+    const std::string_view stable_key = player_it->first;
     if (!player.clip || player.clip != clip) {
         // First sight of this instance: it is already where its props say, so
         // a window opening with ten switches never plays ten animations. A
@@ -231,7 +261,7 @@ AnimStep Anim::sampled(const std::string& key, const anim::Clip* clip, float tar
             player.end = now + double(clip->duration);
             player.active = true;
             m_wake = m_wake == 0.0 ? player.end : std::min(m_wake, player.end);
-            return AnimStep(player.out, clip, player.phase, key, true);
+            return AnimStep(player.out, clip, player.phase, stable_key, true);
         }
         const float initial = retain ? 0.0f : target;
         player.from = initial;
@@ -240,7 +270,7 @@ AnimStep Anim::sampled(const std::string& key, const anim::Clip* clip, float tar
         player.phase = 1.0f;
         player.end = now;
         player.active = false;
-        return AnimStep(initial, clip, 1.0f, key, false);
+        return AnimStep(initial, clip, 1.0f, stable_key, false);
     }
     player.paint_only = paint_only;
 
@@ -278,10 +308,14 @@ AnimStep Anim::sampled(const std::string& key, const anim::Clip* clip, float tar
         player.phase = clamp01(u);
         player.out = player.from + (player.to - player.from) * clip->eased(player.phase);
         player.active = true;
-        // A loop never sleeps: the host rebuilds while it is visible.
-        const double frame = now + 1.0 / 120.0;
-        m_wake = m_wake == 0.0 ? frame : std::min(m_wake, frame);
-        return AnimStep(player.out, clip, player.phase, key, true);
+        if (player.paint_only) {
+            const double frame = next_paint_deadline(now, player.paint_only, player.clip);
+            m_wake = m_wake == 0.0 ? frame : std::min(m_wake, frame);
+        } else {
+            // State loops are sampled by a rebuild, so keep the host awake.
+            m_wake = m_wake == 0.0 ? now : std::min(m_wake, now);
+        }
+        return AnimStep(player.out, clip, player.phase, stable_key, true);
     }
 
     const double elapsed = now - player.start;
@@ -296,7 +330,7 @@ AnimStep Anim::sampled(const std::string& key, const anim::Clip* clip, float tar
         player.active = true;
         m_wake = m_wake == 0.0 ? player.end : std::min(m_wake, player.end);
     }
-    return AnimStep(player.out, clip, player.phase, key, player.active);
+    return AnimStep(player.out, clip, player.phase, stable_key, player.active);
 }
 
 AnimStep Anim::step(std::string_view component, std::string_view role, float target,
@@ -361,7 +395,7 @@ AnimStep Anim::motion(std::string_view component, std::string_view role,
     return sampled(key, clip, 0.0f, true, loop, true, phase_offset);
 }
 
-AnimStep Anim::sample_css_key(const std::string& key) const {
+AnimStep Anim::sample_css_key(std::string_view key) const {
     const auto it = m_players.find(key);
     if (it == m_players.end() || !it->second.clip || !it->second.clip->is_css()) {
         return AnimStep(0.0f);
@@ -369,8 +403,7 @@ AnimStep Anim::sample_css_key(const std::string& key) const {
     const Player& player = it->second;
     double now = now_seconds();
     const anim::AnimationSpec spec = effective_css_spec(player);
-    if (player.paint_only && (spec.infinite || player.css_loop) &&
-        player.clip->paint_hz > 0.0f) {
+    if (player.paint_only && player.clip->paint_hz > 0.0f) {
         const double rate = double(player.clip->paint_hz);
         now = std::floor(now * rate) / rate;
         // Quantizing can land just before the player started; clamp so the
@@ -395,7 +428,7 @@ AnimStep Anim::sample_css_key(const std::string& key) const {
                                now_seconds() * 1000.0, timeline_driven, m_event_cb);
     }
     return AnimStep(timeline_driven ? 0.0f : phase.progress, player.clip,
-                    timeline_driven ? 0.0f : phase.progress, key, active, local,
+                    timeline_driven ? 0.0f : phase.progress, it->first, active, local,
                     apply, active, player.css_loop, player.css_override);
 }
 
@@ -420,7 +453,10 @@ AnimStep Anim::play_css(std::string_view component, std::string_view role,
         return AnimStep(0.0f);
     }
     const double now = now_seconds();
-    Player& player = m_players[key];
+    auto [player_it, player_inserted] = m_players.try_emplace(key);
+    (void)player_inserted;
+    Player& player = player_it->second;
+    const std::string_view stable_key = player_it->first;
     player = Player{};
     player.clip = clip;
     player.css = true;
@@ -439,20 +475,19 @@ AnimStep Anim::play_css(std::string_view component, std::string_view role,
     player.touched = now;
     player.active = true;
     player.looping = player.css_loop;
-    const double frame = now + 1.0 / 120.0;
-    m_wake = m_wake == 0.0 ? frame : std::min(m_wake, frame);
-    return sample_css_key(key);
+    m_wake = m_wake == 0.0 ? now : std::min(m_wake, now);
+    return sample_css_key(stable_key);
 }
 
 AnimStep Anim::sample(std::string_view key) const {
-    const auto it = m_players.find(std::string(key));
+    const auto it = m_players.find(key);
     if (it == m_players.end() || !it->second.clip) return AnimStep(0.0f);
-    if (it->second.clip->is_css()) return sample_css_key(std::string(key));
+    if (it->second.clip->is_css()) return sample_css_key(it->first);
 
     const Player& player = it->second;
     double now = now_seconds();
     const double duration = double(player.clip->duration);
-    if (player.paint_only && player.looping && player.clip->paint_hz > 0.0f) {
+    if (player.paint_only && player.clip->paint_hz > 0.0f) {
         // Quantize the shared clock to the clip's paint cadence so every
         // staggered node in the same clip advances on the same tick.
         const double rate = double(player.clip->paint_hz);
@@ -467,27 +502,27 @@ AnimStep Anim::sample(std::string_view key) const {
         const float phase = clamp01(u);
         const float out =
             player.from + (player.to - player.from) * player.clip->eased(phase);
-        return AnimStep(out, player.clip, phase, std::string(key), true);
+        return AnimStep(out, player.clip, phase, it->first, true);
     }
 
     const float u = duration > 0.0 ? float(elapsed / duration) : 1.0f;
     if (u >= 1.0f) {
-        return AnimStep(player.to, player.clip, 1.0f, std::string(key), false);
+        return AnimStep(player.to, player.clip, 1.0f, it->first, false);
     }
     const float phase = clamp01(u);
     const float out =
         player.from + (player.to - player.from) * player.clip->eased(phase);
-    return AnimStep(out, player.clip, phase, std::string(key), true);
+    return AnimStep(out, player.clip, phase, it->first, true);
 }
 
 void Anim::touch(std::string_view key) {
-    const auto it = m_players.find(std::string(key));
+    const auto it = m_players.find(key);
     if (it != m_players.end()) it->second.touched = now_seconds();
 }
 
 void Anim::set_target(std::string_view key, float target) {
     if (!m_live) return;
-    const auto it = m_players.find(std::string(key));
+    const auto it = m_players.find(key);
     if (it == m_players.end() || !it->second.clip) return;
     Player& player = it->second;
     if (player.clip->is_css()) {
@@ -511,6 +546,7 @@ void Anim::set_target(std::string_view key, float target) {
         player.active = player.css_always_on || player.css_target_on;
         player.looping = player.active &&
                          (player.css_loop || player.clip->css->spec.infinite);
+        m_wake = m_wake == 0.0 ? now : std::min(m_wake, now);
         return;
     }
     if (target == player.to && !player.looping) {
@@ -519,6 +555,33 @@ void Anim::set_target(std::string_view key, float target) {
     }
     player.looping = false;
     retarget(player, target, now_seconds());
+    wake_now();
+}
+
+void Anim::restart(std::string_view key) {
+    if (!m_live) return;
+    const auto it = m_players.find(key);
+    if (it == m_players.end() || !it->second.clip) return;
+    Player& player = it->second;
+    const double now = now_seconds();
+    player.touched = now;
+    if (player.clip->is_css()) {
+        player.css_start = now;
+        player.css_offset_ms = 0.0;
+        player.css_target_on = true;
+        player.active = true;
+        player.looping = player.css_loop || player.clip->css->spec.infinite;
+        player.events = anim::CssEventTracker{};
+    } else {
+        player.start = now;
+        player.end = now + double(player.clip->duration);
+        player.phase = 0.0f;
+        player.from = 0.0f;
+        player.out = 0.0f;
+        player.to = 1.0f;
+        player.active = true;
+    }
+    m_wake = m_wake == 0.0 ? now : std::min(m_wake, now);
 }
 
 void Anim::toggle_target(std::string_view key) {
@@ -527,7 +590,7 @@ void Anim::toggle_target(std::string_view key) {
 
 void Anim::snap(std::string_view key, float target) {
     if (!m_live) return;
-    const auto it = m_players.find(std::string(key));
+    const auto it = m_players.find(key);
     if (it == m_players.end() || !it->second.clip) return;
     Player& player = it->second;
     const double now = now_seconds();
@@ -544,6 +607,7 @@ void Anim::snap(std::string_view key, float target) {
         player.css_offset_ms = 0.0;
         player.active = player.css_target_on || player.css_always_on;
         player.looping = false;
+        m_wake = m_wake == 0.0 ? now : std::min(m_wake, now);
         return;
     }
     player.from = target;
@@ -558,7 +622,7 @@ void Anim::snap(std::string_view key, float target) {
 }
 
 float Anim::target(std::string_view key) const {
-    const auto it = m_players.find(std::string(key));
+    const auto it = m_players.find(key);
     return it == m_players.end() ? 0.0f : it->second.to;
 }
 
@@ -651,10 +715,24 @@ bool Anim::active() const {
 void Anim::tick() {
     if (!m_live) {
         m_wake = 0.0;
+        m_external_wake = 0.0;
+        m_due = false;
+        m_force_due = false;
         return;
     }
     const double now = now_seconds();
+    // Due when the previous deadline elapsed or a state change asked for a
+    // sample. Only due frames repaint/sample; everything else sleeps until
+    // the earliest combined deadline below.
+    const bool player_due = m_wake > 0.0 && now >= m_wake - 1e-6;
+    const bool external_due = m_external_wake > 0.0 && now >= m_external_wake - 1e-6;
+    if (external_due) m_external_wake = 0.0;
+    m_due = m_force_due || player_due || external_due;
+    m_force_due = false;
     m_wake = 0.0;
+    auto schedule = [&](double at) {
+        m_wake = m_wake == 0.0 ? at : std::min(m_wake, at);
+    };
     for (auto it = m_players.begin(); it != m_players.end();) {
         Player& player = it->second;
         if (player.clip && player.clip->is_css()) {
@@ -672,21 +750,17 @@ void Anim::tick() {
             if (player.active) {
                 if (loopish) {
                     if (!stale_paint_loop) {
-                        double frame = now + 1.0 / 120.0;
-                        if (player.paint_only && player.clip->paint_hz > 0.0f) {
-                            const double hz = double(player.clip->paint_hz);
-                            frame = (std::floor(now * hz) + 1.0) / hz;
-                        }
-                        m_wake = m_wake == 0.0 ? frame : std::min(m_wake, frame);
+                        schedule(next_paint_deadline(now, player.paint_only, player.clip));
                     }
                 } else {
-                    const double wake = now + 1.0 / 120.0;
-                    m_wake = m_wake == 0.0 ? wake : std::min(m_wake, wake);
+                    schedule(next_paint_deadline(now, player.paint_only, player.clip));
                 }
             }
             const double idle = player.looping ? 1.5 : 4.0;
-            const bool reap = (!player.paint_only && (!player.active || player.looping)) ||
-                              (player.looping && player.paint_only && stale_paint_loop);
+            // Off-screen paint-only loops stay in the table with a stale
+            // timestamp: they stop waking the host, and resume on the next
+            // gate/target change instead of being reaped and lost.
+            const bool reap = !player.paint_only && (!player.active || player.looping);
             if (reap && now - player.touched > idle) {
                 it = m_players.erase(it);
                 continue;
@@ -696,28 +770,23 @@ void Anim::tick() {
         }
         // A paint-only loop stops waking the host once its node stopped
         // referencing the key; otherwise a finished thinking indicator would
-        // keep the idle loop repainting at 120 Hz forever. The runtime may
-        // not drop it immediately because hover/click players can be
-        // retargeted from node keys after their last build.
+        // keep the idle loop repainting forever. The runtime may not drop it
+        // immediately because hover/click players can be retargeted from node
+        // keys after their last build.
         const bool stale_paint_loop =
             player.looping && player.paint_only && now - player.touched > 0.05;
         if (player.active) {
             if (player.looping) {
-                if (!stale_paint_loop) {
-                    double frame = now + 1.0 / 120.0;
-                    if (player.paint_only && player.clip->paint_hz > 0.0f) {
-                        const double hz = double(player.clip->paint_hz);
-                        frame = (std::floor(now * hz) + 1.0) / hz;
-                    }
-                    m_wake = m_wake == 0.0 ? frame : std::min(m_wake, frame);
-                }
+                if (!stale_paint_loop) schedule(next_paint_deadline(now, player.paint_only, player.clip));
             } else if (now >= player.end) {
                 player.out = player.to;
                 player.phase = 1.0f;
                 player.active = false;
+            } else if (player.paint_only) {
+                schedule(next_paint_deadline(now, player.paint_only, player.clip));
             } else {
-                const double wake = player.paint_only ? now + 1.0 / 120.0 : player.end;
-                m_wake = m_wake == 0.0 ? wake : std::min(m_wake, wake);
+                // State clips are sampled by a rebuild; pace those too.
+                schedule(now + kAnimFrameSeconds);
             }
         }
         // A component that stopped asking (its node is gone) must not keep a
@@ -726,13 +795,15 @@ void Anim::tick() {
         // players stay exempt: hover/click retarget them from node keys after
         // their last build, so reaping an idle one would swallow the trigger.
         const double idle = player.looping ? 1.5 : 4.0;
-        const bool reap = (!player.paint_only && (!player.active || player.looping)) ||
-                          (player.looping && player.paint_only && stale_paint_loop);
+        const bool reap = !player.paint_only && (!player.active || player.looping);
         if (reap && now - player.touched > idle) {
             it = m_players.erase(it);
             continue;
         }
         ++it;
+    }
+    if (m_external_wake > 0.0) {
+        m_wake = m_wake == 0.0 ? m_external_wake : std::min(m_wake, m_external_wake);
     }
 }
 

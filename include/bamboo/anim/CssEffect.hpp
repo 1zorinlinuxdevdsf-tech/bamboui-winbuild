@@ -1,6 +1,7 @@
 #pragma once
 #include <bamboo/anim/CssAnimation.hpp>
 
+#include <cstdint>
 #include <map>
 #include <span>
 #include <vector>
@@ -81,5 +82,13 @@ struct CssTimelineResult {
 // style without a relayout.
 [[nodiscard]] CssTimelineResult apply_css_layers_paint_only(
     std::span<const CssLayer> layers, const Style& base_style);
+// Zero-allocation paint-only path: writes the sampled paint properties in
+// place. result.values is not materialized (no std::map/CssValue churn).
+struct CssPaintSample {
+    bool any_active = false;
+    bool any_applied = false;
+};
+[[nodiscard]] CssPaintSample apply_css_layers_paint_only_into(
+    std::span<const CssLayer> layers, Style& style);
 
 } // namespace bamboo::anim

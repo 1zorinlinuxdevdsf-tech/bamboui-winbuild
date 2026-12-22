@@ -987,14 +987,15 @@ std::optional<TransformValue> parse_transform_list(std::string_view text,
     return out;
 }
 
-Transform2D resolve_transform(const TransformValue& value) {
+Transform2D resolve_transform_ops(const TransformOp* ops, size_t count) {
     Transform2D out;
     Mat2 linear;
     float tx_px = 0.0f, ty_px = 0.0f;
     float tx_pct = 0.0f, ty_pct = 0.0f;
     float direct_rotate = 0.0f;
     bool any_rotate = false;
-    for (const TransformOp& op : value.ops) {
+    for (size_t op_i = 0; op_i < count; ++op_i) {
+        const TransformOp& op = ops[op_i];
         switch (op.kind) {
         case TransformOp::Kind::Translate: {
             if (op.x_percent) tx_pct += op.x;
@@ -1068,6 +1069,10 @@ Transform2D resolve_transform(const TransformValue& value) {
     out.skew_x_deg = skew;
     out.skew_y_deg = 0.0f;
     return out;
+}
+
+Transform2D resolve_transform(const TransformValue& value) {
+    return resolve_transform_ops(value.ops.data(), value.ops.size());
 }
 
 TransformValue transform_value_from_2d(const Transform2D& value) {
@@ -1749,6 +1754,160 @@ float resolve_side_length(const CssLength& l, float base, bool* is_auto) {
 }
 
 } // namespace
+
+bool transform_is_simple_2d(const TransformValue& value) {
+    for (const TransformOp& op : value.ops) {
+        switch (op.kind) {
+        case TransformOp::Kind::Translate:
+        case TransformOp::Kind::Scale:
+        case TransformOp::Kind::Rotate:
+        case TransformOp::Kind::RotateZ:
+        case TransformOp::Kind::Skew:
+        case TransformOp::Kind::Matrix:
+            break;
+        default:
+            return false;
+        }
+    }
+    return true;
+}
+
+void write_style_transform_2d(Style& style, const Transform2D& t) {
+    style.anim_offset_x = t.tx_px;
+    style.anim_offset_y = t.ty_px;
+    style.anim_translate_pct_x = t.tx_pct;
+    style.anim_translate_pct_y = t.ty_pct;
+    style.anim_scale = 1.0f;
+    style.anim_scale_x = t.scale_x;
+    style.anim_scale_y = t.scale_y;
+    style.anim_scale_z = t.scale_z;
+    style.anim_translate_z = t.translate_z;
+    style.anim_rotate_deg = t.rotate_deg;
+    style.anim_rotate_x_deg = t.rotate_x_deg;
+    style.anim_rotate_y_deg = t.rotate_y_deg;
+    style.anim_skew_x_deg = t.skew_x_deg;
+    style.anim_skew_y_deg = t.skew_y_deg;
+    style.anim_perspective_px = t.perspective_px;
+    style.transform_matrix_valid = false;
+}
+
+Transform2D style_transform_2d(const Style& style) {
+    Transform2D t;
+    t.tx_px = style.anim_offset_x;
+    t.ty_px = style.anim_offset_y;
+    t.tx_pct = style.anim_translate_pct_x;
+    t.ty_pct = style.anim_translate_pct_y;
+    t.scale_x = style.anim_scale * style.anim_scale_x;
+    t.scale_y = style.anim_scale * style.anim_scale_y;
+    t.scale_z = style.anim_scale_z;
+    t.translate_z = style.anim_translate_z;
+    t.rotate_deg = style.anim_rotate_deg;
+    t.rotate_x_deg = style.anim_rotate_x_deg;
+    t.rotate_y_deg = style.anim_rotate_y_deg;
+    t.skew_x_deg = style.anim_skew_x_deg;
+    t.skew_y_deg = style.anim_skew_y_deg;
+    t.perspective_px = style.anim_perspective_px;
+    return t;
+}
+
+bool style_transform_is_plain_2d(const Style& style) {
+    return !style.transform_matrix_valid &&
+           style.anim_scale_z == 1.0f && style.anim_translate_z == 0.0f &&
+           style.anim_rotate_x_deg == 0.0f && style.anim_rotate_y_deg == 0.0f &&
+           style.anim_perspective_px == 0.0f;
+}
+
+void add_style_transform_2d(Style& style, const Transform2D& a) {
+    Transform2D out = style_transform_2d(style);
+    out.tx_px += a.tx_px;
+    out.ty_px += a.ty_px;
+    out.tx_pct += a.tx_pct;
+    out.ty_pct += a.ty_pct;
+    out.translate_z += a.translate_z;
+    out.scale_x *= a.scale_x;
+    out.scale_y *= a.scale_y;
+    out.scale_z *= a.scale_z;
+    out.rotate_deg += a.rotate_deg;
+    out.rotate_x_deg += a.rotate_x_deg;
+    out.rotate_y_deg += a.rotate_y_deg;
+    out.skew_x_deg += a.skew_x_deg;
+    out.skew_y_deg = 0.0f;
+    out.perspective_px = a.perspective_px > 0.0f ? a.perspective_px : out.perspective_px;
+    write_style_transform_2d(style, out);
+}
+
+bool try_interpolate_transform_2d(const TransformValue& a, const TransformValue& b, float t,
+                                  Transform2D* result) {
+    if (!transform_is_simple_2d(a) || !transform_is_simple_2d(b)) return false;
+    bool compatible = a.ops.size() == b.ops.size();
+    if (compatible) {
+        for (size_t i = 0; i < a.ops.size(); ++i) {
+            if (a.ops[i].kind != b.ops[i].kind ||
+                (a.ops[i].kind == TransformOp::Kind::Translate &&
+                 (a.ops[i].x_percent != b.ops[i].x_percent ||
+                  a.ops[i].y_percent != b.ops[i].y_percent))) {
+                compatible = false;
+                break;
+            }
+        }
+    }
+    if (compatible) {
+        if (a.ops.size() > 16) return false;
+        TransformOp ops[16]{};
+        for (size_t i = 0; i < a.ops.size(); ++i) {
+            const TransformOp& x = a.ops[i];
+            const TransformOp& y = b.ops[i];
+            TransformOp op = x;
+            switch (x.kind) {
+            case TransformOp::Kind::Translate:
+            case TransformOp::Kind::Scale:
+            case TransformOp::Kind::Skew:
+                op.x = lerp(x.x, y.x, t);
+                op.y = lerp(x.y, y.y, t);
+                break;
+            case TransformOp::Kind::Rotate:
+            case TransformOp::Kind::RotateZ:
+                op.x = lerp(x.x, y.x, t);
+                break;
+            case TransformOp::Kind::Matrix:
+                op.a = lerp(x.a, y.a, t);
+                op.b = lerp(x.b, y.b, t);
+                op.c = lerp(x.c, y.c, t);
+                op.d = lerp(x.d, y.d, t);
+                op.e = lerp(x.e, y.e, t);
+                op.f = lerp(x.f, y.f, t);
+                break;
+            default:
+                return false;
+            }
+            ops[i] = op;
+        }
+        *result = resolve_transform_ops(ops, a.ops.size());
+        return true;
+    }
+    const Transform2D x = resolve_transform(a);
+    const Transform2D y = resolve_transform(b);
+    Transform2D out;
+    out.tx_px = lerp(x.tx_px, y.tx_px, t);
+    out.ty_px = lerp(x.ty_px, y.ty_px, t);
+    out.tx_pct = lerp(x.tx_pct, y.tx_pct, t);
+    out.ty_pct = lerp(x.ty_pct, y.ty_pct, t);
+    out.translate_z = lerp(x.translate_z, y.translate_z, t);
+    out.scale_x = lerp(x.scale_x, y.scale_x, t);
+    out.scale_y = lerp(x.scale_y, y.scale_y, t);
+    out.scale_z = lerp(x.scale_z, y.scale_z, t);
+    out.rotate_x_deg = lerp(x.rotate_x_deg, y.rotate_x_deg, t);
+    out.rotate_y_deg = lerp(x.rotate_y_deg, y.rotate_y_deg, t);
+    out.perspective_px = lerp(x.perspective_px, y.perspective_px, t);
+    float angle_delta = y.rotate_deg - x.rotate_deg;
+    while (angle_delta > 180.0f) angle_delta -= 360.0f;
+    while (angle_delta < -180.0f) angle_delta += 360.0f;
+    out.rotate_deg = x.rotate_deg + angle_delta * t;
+    out.skew_x_deg = lerp(x.skew_x_deg, y.skew_x_deg, t);
+    out.skew_y_deg = lerp(x.skew_y_deg, y.skew_y_deg, t);
+    *result = out;
+    return true;
+}
 
 CssValue read_css_property(const Style& style, CssProperty property) {
     CssValue out;

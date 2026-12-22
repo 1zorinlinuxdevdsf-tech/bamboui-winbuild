@@ -120,6 +120,15 @@ std::optional<Gradient> parse_css_gradient(std::string_view text,
 
 // Resolve a transform list to the canonical 2D transform (plus 3D state).
 [[nodiscard]] Transform2D resolve_transform(const TransformValue& value);
+// Allocation-free transform helpers for the paint-only sampler.
+[[nodiscard]] bool transform_is_simple_2d(const TransformValue& value);
+[[nodiscard]] bool style_transform_is_plain_2d(const Style& style);
+[[nodiscard]] Transform2D style_transform_2d(const Style& style);
+void write_style_transform_2d(Style& style, const Transform2D& t);
+void add_style_transform_2d(Style& style, const Transform2D& a);
+[[nodiscard]] bool try_interpolate_transform_2d(const TransformValue& a,
+                                                const TransformValue& b, float t,
+                                                Transform2D* result);
 [[nodiscard]] TransformValue transform_value_from_2d(const Transform2D& value);
 [[nodiscard]] bool transform_is_identity(const TransformValue& value);
 [[nodiscard]] bool transform_has_3d(const TransformValue& value);

@@ -428,8 +428,9 @@ struct Node {
     std::string transition_css{};
     std::shared_ptr<const anim::TransitionList> transitions{};
     std::shared_ptr<CssHoverTransition> hover_transition{};
-    // Base paint/layout captures for schema v2 CSS keyframe layers.
-    CssBasePaint css_base{};
+    // Base layout capture for schema v2 CSS keyframe layers. Paint captures
+    // live in the host's sparse side map keyed by node id, so nodes without
+    // CSS motion keep the smaller Node footprint.
     CssBaseLayout css_layout_base{};
 
     // Paint-only action motion (the lift): the helper stores the runtime key

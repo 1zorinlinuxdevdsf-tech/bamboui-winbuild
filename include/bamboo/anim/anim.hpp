@@ -2,6 +2,7 @@
 #include <bamboo/anim/AnimClip.hpp>
 #include <bamboo/anim/CssEvents.hpp>
 
+#include <algorithm>
 #include <functional>
 #include <map>
 #include <memory>
@@ -28,18 +29,18 @@ public:
     explicit AnimStep(float t) : m_t(t) {}
     AnimStep(float t, const anim::Clip* clip, float phase)
         : m_t(t), m_phase(phase), m_clip(clip) {}
-    AnimStep(float t, const anim::Clip* clip, float phase, std::string key,
+    AnimStep(float t, const anim::Clip* clip, float phase, std::string_view key,
              bool playing = true, double css_local_ms = 0.0, bool css_apply = false,
              bool css_active = true, bool css_loop = false,
              std::shared_ptr<const anim::AnimationSpec> css_spec = {})
-        : m_key(std::move(key)), m_t(t), m_phase(phase), m_clip(clip),
+        : m_key(key), m_t(t), m_phase(phase), m_clip(clip),
           m_playing(playing), m_css_local_ms(css_local_ms), m_css_apply(css_apply),
           m_css_active(css_active), m_css_loop(css_loop), m_css_spec(std::move(css_spec)) {}
 
     [[nodiscard]] float t() const { return m_t; }
     [[nodiscard]] float phase() const { return m_phase; }
     [[nodiscard]] bool playing() const { return m_playing; }
-    [[nodiscard]] const std::string& key() const { return m_key; }
+    [[nodiscard]] std::string_view key() const { return m_key; }
     [[nodiscard]] const anim::Clip* clip() const { return m_clip; }
     [[nodiscard]] bool is_css() const { return m_clip && m_clip->is_css(); }
     // CSS schema v2 players expose local animation time in milliseconds and
@@ -56,7 +57,7 @@ public:
     }
 
 private:
-    std::string m_key{};
+    std::string_view m_key{};
     float m_t = 1.0f;
     float m_phase = 1.0f;
     const anim::Clip* m_clip = nullptr;
@@ -143,6 +144,8 @@ public:
     void touch(std::string_view key);
 
     void set_target(std::string_view key, float target);
+    // Restarts a looping paint-only player from phase 0 keeping its loop mode.
+    void restart(std::string_view key);
     void toggle_target(std::string_view key);
     [[nodiscard]] float target(std::string_view key) const;
 
@@ -182,7 +185,21 @@ public:
 
     // Seconds until the next frame this runtime would visibly change, or
     // infinity when nothing is playing.
-    [[nodiscard]] double next_wake() const { return m_wake; }
+    [[nodiscard]] double next_wake() const {
+        if (m_wake > 0.0 && m_external_wake > 0.0) return std::min(m_wake, m_external_wake);
+        return m_wake > 0.0 ? m_wake : m_external_wake;
+    }
+    // True on the loop iteration whose animation deadline elapsed (or after
+    // request_sample()), so hosts sample/repaint only on due frames.
+    [[nodiscard]] bool due() const { return m_due; }
+    // Forces one sample pass on the next tick (rebuilds, hover/input edges).
+    void request_sample() { m_force_due = true; }
+    // Moves the next wake to now for a player state/target change.
+    void wake_now() { wake_at(now_seconds()); }
+    // Host-owned deadline (hover transitions, FLIP, transitions runtime).
+    // Combined with the player deadlines so one wait sleeps until the earliest.
+    void wake_at(double when);
+    void schedule_frame(double seconds_from_now);
     // True while at least one state clip is still travelling toward its target.
     // State clips are sampled by the component during a build, so a host that
     // shows them must rebuild while this is true, not only repaint.
@@ -221,7 +238,7 @@ private:
     [[nodiscard]] AnimStep sampled(const std::string& key, const anim::Clip* clip,
                                    float target, bool retain, bool loop,
                                    bool paint_only = false, float phase_offset = 0.0f);
-    [[nodiscard]] AnimStep sample_css_key(const std::string& key) const;
+    [[nodiscard]] AnimStep sample_css_key(std::string_view key) const;
     [[nodiscard]] anim::AnimationSpec effective_css_spec(const Player& player) const;
     [[nodiscard]] double css_local_ms(const Player& player, double now,
                                       const anim::AnimationSpec& spec) const;
@@ -234,7 +251,10 @@ private:
     std::map<std::string, int, std::less<>> m_calls;
     mutable std::set<std::string, std::less<>> m_warned;
     double m_wake = 0.0;
+    double m_external_wake = 0.0;
     double m_last_poll = 0.0;
+    bool m_due = false;
+    bool m_force_due = true;
     bool m_live = false;
     std::function<double()> m_clock;
     std::function<void(const anim::CssEvent&)> m_event_cb;

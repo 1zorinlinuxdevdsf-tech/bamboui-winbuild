@@ -32,6 +32,7 @@
 #define GLFW_EXPOSE_NATIVE_WIN32 1
 #endif
 #include <GLFW/glfw3.h>
+#include <unordered_map>
 #if defined(__linux__) || defined(_WIN32)
 #include <GLFW/glfw3native.h>
 // Xlib defines `None` as a macro (0L), which collides with hot::Key::None
@@ -685,6 +686,13 @@ struct AppState final : Ui {
 
     bool m_dirty = true;
     bool m_needs_render = false;
+    // Newly built nodes need one motion pass even between animation deadlines.
+    bool m_motion_force = true;
+    // Sparse sets of nodes that own a motion player / hover style; rebuilt
+    // with the tree so per-frame advance never walks thousands of static nodes.
+    std::vector<NodeId> m_motion_nodes;
+    std::vector<NodeId> m_hover_nodes;
+    std::unordered_map<NodeId, CssBasePaint> m_css_bases;
     bool m_window_shown = false;
     bool m_native_titlebar = true;
     bool m_dragging = false;
@@ -1852,6 +1860,7 @@ void begin_hover_transition(AppState& state, Node& node, float target) {
             node.hover_mix = 0.0f;
         }
         state.m_needs_render = true;
+        if (ht.active) state.anim().wake_now();
         return;
     }
 
@@ -1871,6 +1880,7 @@ void begin_hover_transition(AppState& state, Node& node, float target) {
         node.hover_start = now;
         node.hover_mix = node.hover_from;
         state.m_needs_render = true;
+        state.anim().wake_now();
         return;
     }
 
@@ -1952,9 +1962,11 @@ void update_motion_press(AppState& state, NodeId target) {
 // Advances the hover transitions that are still running and asks for a
 // repaint while any of them is mid-flight. Paint only: no layout, no rebuild.
 void advance_hover(AppState& state) {
-    if (!state.anim().live()) return;
+    if (!state.anim().live() || !state.anim().due()) return;
+    bool any = false;
     const double now = state.anim().now();
-    for (NodeId id = 0; id < state.frame.node_count(); ++id) {
+    for (const NodeId id : state.m_hover_nodes) {
+        if (id >= state.frame.node_count()) continue;
         Node& node = state.frame.node(id);
         if (!node.has_hover_style) continue;
         if (node.hover_transition && node.hover_transition->active && node.transitions) {
@@ -1971,6 +1983,7 @@ void advance_hover(AppState& state) {
                 node.hover_start = now;
             }
             state.m_needs_render = true;
+            if (ht.active) any = true;
             continue;
         }
         if (node.hover_clip.empty()) continue;
@@ -1986,7 +1999,9 @@ void advance_hover(AppState& state) {
                 0.0f, 1.0f);
         }
         state.m_needs_render = true;
+        if (node.hover_mix != node.hover_to) any = true;
     }
+    if (any) state.anim().schedule_frame(0.0);
 }
 
 // Paint-only action motion: sample every node that owns a motion player and
@@ -2028,168 +2043,182 @@ CssBasePaint capture_css_base(const Style& s) {
     return b;
 }
 
-void restore_css_base(Style& s, const CssBasePaint& b) {
-    s.opacity = b.opacity;
-    s.bg = b.bg;
-    s.text_color = b.text_color;
-    s.border_color = b.border_color;
-    s.radius = b.radius;
-    s.shadows = b.shadows;
-    s.effect.kind = b.effect_kind;
-    s.effect.blur = b.effect_blur;
-    s.anim_offset_x = b.anim_offset_x;
-    s.anim_offset_y = b.anim_offset_y;
-    s.anim_scale = b.anim_scale;
-    s.anim_scale_x = b.anim_scale_x;
-    s.anim_scale_y = b.anim_scale_y;
-    s.anim_translate_pct_x = b.anim_translate_pct_x;
-    s.anim_translate_pct_y = b.anim_translate_pct_y;
-    s.anim_rotate_deg = b.anim_rotate_deg;
-    s.anim_skew_x_deg = b.anim_skew_x_deg;
-    s.anim_skew_y_deg = b.anim_skew_y_deg;
-    s.anim_translate_z = b.anim_translate_z;
-    s.anim_scale_z = b.anim_scale_z;
-    s.anim_rotate_x_deg = b.anim_rotate_x_deg;
-    s.anim_rotate_y_deg = b.anim_rotate_y_deg;
-    s.anim_perspective_px = b.anim_perspective_px;
-    s.gradient = b.gradient;
-    s.filter = b.filter;
-    s.backdrop_filter = b.backdrop_filter;
-    s.clip_path = b.clip_path;
-    s.transform_matrix = b.transform_matrix;
-    s.transform_matrix_valid = b.transform_matrix_valid;
-}
 
-bool same_color(Color a, Color b) {
-    return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
-}
-
-bool same_shadow_stack(const ShadowStack& a, const ShadowStack& b) {
-    if (a.count != b.count) return false;
-    for (int i = 0; i < a.count && i < kMaxShadowLayers; ++i) {
-        const ShadowLayer& x = a.layers[i];
-        const ShadowLayer& y = b.layers[i];
-        if (x.dx != y.dx || x.dy != y.dy || x.blur != y.blur || x.spread != y.spread ||
-            x.spread_x != y.spread_x || x.spread_y != y.spread_y ||
-            x.intensity != y.intensity || x.opacity != y.opacity ||
-            !same_color(x.color, y.color)) {
-            return false;
+uint64_t css_layers_paint_mask(std::span<const anim::CssLayer> layers) {
+    uint64_t mask = 0;
+    for (const anim::CssLayer& layer : layers) {
+        if (!layer.animation) continue;
+        for (const anim::Keyframe& frame : layer.animation->keyframes) {
+            for (const auto& entry : frame.values) {
+                const anim::CssProperty property = entry.first;
+                if (property == anim::CssProperty::T ||
+                    anim::css_property_is_layout(property)) {
+                    continue;
+                }
+                mask |= 1ull << uint32_t(property);
+            }
         }
     }
-    return true;
+    return mask;
 }
 
-struct AnimatedPaintSnapshot {
-    float opacity = 1.0f;
-    Color bg{};
-    Color text_color{};
-    Color border_color{};
-    Radius4 radius{};
-    ShadowStack shadows{};
-    EffectKind effect_kind = EffectKind::None;
-    float effect_blur = 0.0f;
-    float anim_offset_x = 0.0f;
-    float anim_offset_y = 0.0f;
-    float anim_scale = 1.0f;
-    float anim_scale_x = 1.0f;
-    float anim_scale_y = 1.0f;
-    float anim_translate_pct_x = 0.0f;
-    float anim_translate_pct_y = 0.0f;
-    float anim_rotate_deg = 0.0f;
-    float anim_skew_x_deg = 0.0f;
-    float anim_skew_y_deg = 0.0f;
-    float anim_translate_z = 0.0f;
-    float anim_scale_z = 1.0f;
-    float anim_rotate_x_deg = 0.0f;
-    float anim_rotate_y_deg = 0.0f;
-    float anim_perspective_px = 0.0f;
-    FilterList filter{};
-    FilterList backdrop_filter{};
-    ClipPath clip_path{};
-    Mat4 transform_matrix{};
-    bool transform_matrix_valid = false;
-    bool gradient_enabled = false;
-    float gradient_angle = 0.0f;
-    Color gradient_from{};
-    Color gradient_to{};
-};
-
-AnimatedPaintSnapshot capture_animated_paint(const Style& s) {
-    AnimatedPaintSnapshot out;
-    out.opacity = s.opacity;
-    out.bg = s.bg;
-    out.text_color = s.text_color;
-    out.border_color = s.border_color;
-    out.radius = s.radius;
-    out.shadows = s.shadows;
-    out.effect_kind = s.effect.kind;
-    out.effect_blur = s.effect.blur;
-    out.anim_offset_x = s.anim_offset_x;
-    out.anim_offset_y = s.anim_offset_y;
-    out.anim_scale = s.anim_scale;
-    out.anim_scale_x = s.anim_scale_x;
-    out.anim_scale_y = s.anim_scale_y;
-    out.anim_translate_pct_x = s.anim_translate_pct_x;
-    out.anim_translate_pct_y = s.anim_translate_pct_y;
-    out.anim_rotate_deg = s.anim_rotate_deg;
-    out.anim_skew_x_deg = s.anim_skew_x_deg;
-    out.anim_skew_y_deg = s.anim_skew_y_deg;
-    out.anim_translate_z = s.anim_translate_z;
-    out.anim_scale_z = s.anim_scale_z;
-    out.anim_rotate_x_deg = s.anim_rotate_x_deg;
-    out.anim_rotate_y_deg = s.anim_rotate_y_deg;
-    out.anim_perspective_px = s.anim_perspective_px;
-    out.filter = s.filter;
-    out.backdrop_filter = s.backdrop_filter;
-    out.clip_path = s.clip_path;
-    out.transform_matrix = s.transform_matrix;
-    out.transform_matrix_valid = s.transform_matrix_valid;
-    out.gradient_enabled = s.gradient.enabled;
-    out.gradient_angle = s.gradient.angle;
-    out.gradient_from = s.gradient.from;
-    out.gradient_to = s.gradient.to;
-    return out;
+// Restores only the paint fields an active layer can write, so an opacity or
+// transform animation never copies the whole 1 KB filter/shadow/clip capture.
+void restore_css_base_selected(Style& s, const CssBasePaint& b, uint64_t mask) {
+    using P = anim::CssProperty;
+    auto has = [&](P p) { return (mask & (1ull << uint32_t(p))) != 0; };
+    if (has(P::OffsetX)) s.anim_offset_x = b.anim_offset_x;
+    if (has(P::OffsetY)) s.anim_offset_y = b.anim_offset_y;
+    if (has(P::Scale)) s.anim_scale = b.anim_scale;
+    if (has(P::Opacity)) s.opacity = b.opacity;
+    if (has(P::Transform)) {
+        s.anim_offset_x = b.anim_offset_x;
+        s.anim_offset_y = b.anim_offset_y;
+        s.anim_scale = b.anim_scale;
+        s.anim_scale_x = b.anim_scale_x;
+        s.anim_scale_y = b.anim_scale_y;
+        s.anim_translate_pct_x = b.anim_translate_pct_x;
+        s.anim_translate_pct_y = b.anim_translate_pct_y;
+        s.anim_rotate_deg = b.anim_rotate_deg;
+        s.anim_skew_x_deg = b.anim_skew_x_deg;
+        s.anim_skew_y_deg = b.anim_skew_y_deg;
+        s.anim_translate_z = b.anim_translate_z;
+        s.anim_scale_z = b.anim_scale_z;
+        s.anim_rotate_x_deg = b.anim_rotate_x_deg;
+        s.anim_rotate_y_deg = b.anim_rotate_y_deg;
+        s.anim_perspective_px = b.anim_perspective_px;
+        s.transform_matrix = b.transform_matrix;
+        s.transform_matrix_valid = b.transform_matrix_valid;
+    }
+    if (has(P::BackgroundColor)) s.bg = b.bg;
+    if (has(P::Color)) s.text_color = b.text_color;
+    if (has(P::BorderColor)) s.border_color = b.border_color;
+    if (has(P::BorderRadius)) s.radius = b.radius;
+    if (has(P::BoxShadow)) s.shadows = b.shadows;
+    if (has(P::Filter)) s.filter = b.filter;
+    if (has(P::BackdropFilter)) s.backdrop_filter = b.backdrop_filter;
+    if (has(P::Filter) || has(P::BackdropFilter)) {
+        s.effect.kind = b.effect_kind;
+        s.effect.blur = b.effect_blur;
+    }
+    if (has(P::BackgroundImage)) s.gradient = b.gradient;
+    if (has(P::ClipPath)) s.clip_path = b.clip_path;
 }
 
-bool same_animated_paint(const AnimatedPaintSnapshot& a, const Style& b) {
-    return a.opacity == b.opacity &&
-           same_color(a.bg, b.bg) &&
-           same_color(a.text_color, b.text_color) &&
-           same_color(a.border_color, b.border_color) &&
-           a.radius.tl == b.radius.tl && a.radius.tr == b.radius.tr &&
-           a.radius.br == b.radius.br && a.radius.bl == b.radius.bl &&
-           same_shadow_stack(a.shadows, b.shadows) &&
-           a.effect_kind == b.effect.kind && a.effect_blur == b.effect.blur &&
-           a.anim_offset_x == b.anim_offset_x && a.anim_offset_y == b.anim_offset_y &&
-           a.anim_scale == b.anim_scale && a.anim_scale_x == b.anim_scale_x &&
-           a.anim_scale_y == b.anim_scale_y &&
-           a.anim_translate_pct_x == b.anim_translate_pct_x &&
-           a.anim_translate_pct_y == b.anim_translate_pct_y &&
-           a.anim_rotate_deg == b.anim_rotate_deg &&
-           a.anim_skew_x_deg == b.anim_skew_x_deg &&
-           a.anim_skew_y_deg == b.anim_skew_y_deg &&
-           a.anim_translate_z == b.anim_translate_z &&
-           a.anim_scale_z == b.anim_scale_z &&
-           a.anim_rotate_x_deg == b.anim_rotate_x_deg &&
-           a.anim_rotate_y_deg == b.anim_rotate_y_deg &&
-           a.anim_perspective_px == b.anim_perspective_px &&
-           filter_lists_equal(a.filter, b.filter) &&
-           filter_lists_equal(a.backdrop_filter, b.backdrop_filter) &&
-           clip_paths_equal(a.clip_path, b.clip_path) &&
-           a.transform_matrix_valid == b.transform_matrix_valid &&
-           (!a.transform_matrix_valid ||
-            std::memcmp(a.transform_matrix.m, b.transform_matrix.m,
-                        sizeof(a.transform_matrix.m)) == 0) &&
-           a.gradient_enabled == b.gradient.enabled &&
-           a.gradient_angle == b.gradient.angle &&
-           same_color(a.gradient_from, b.gradient.from) &&
-           same_color(a.gradient_to, b.gradient.to);
+uint64_t mix_hash(uint64_t h, uint64_t v) {
+    h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+    return h;
+}
+
+uint64_t hash_float(uint64_t h, float f) {
+    uint32_t u;
+    std::memcpy(&u, &f, sizeof(u));
+    return mix_hash(h, u);
+}
+
+uint64_t hash_color(uint64_t h, Color c) {
+    return mix_hash(h, uint64_t(c.r) | (uint64_t(c.g) << 8) | (uint64_t(c.b) << 16) |
+                           (uint64_t(c.a) << 24));
+}
+
+void hash_filter_list(uint64_t& h, const FilterList& fl) {
+    h = mix_hash(h, uint64_t(fl.count));
+    for (int i = 0; i < fl.count && i < kMaxFilterOps; ++i) {
+        const FilterOp& op = fl.ops[i];
+        h = mix_hash(h, uint64_t(op.kind));
+        h = hash_float(h, op.amount);
+        h = hash_float(h, op.dx);
+        h = hash_float(h, op.dy);
+        h = hash_float(h, op.blur);
+        h = hash_color(h, op.color);
+    }
+}
+
+void hash_clip_path(uint64_t& h, const ClipPath& cp) {
+    h = mix_hash(h, uint64_t(cp.kind));
+    if (cp.kind == ClipPathKind::None) return;
+    for (int i = 0; i < 4; ++i) {
+        h = hash_float(h, cp.inset[i].value);
+        h = mix_hash(h, cp.inset[i].percent ? 1u : 0u);
+    }
+    auto len = [&](const ClipLength& l) {
+        h = hash_float(h, l.value);
+        h = mix_hash(h, l.percent ? 1u : 0u);
+    };
+    len(cp.cx); len(cp.cy); len(cp.rx); len(cp.ry);
+    h = mix_hash(h, uint64_t(cp.point_count));
+    for (int i = 0; i < cp.point_count && i < kMaxClipPolygonPoints; ++i) {
+        len(cp.points[i].x);
+        len(cp.points[i].y);
+    }
+}
+
+// Compact paint signature for motion sampling: compare a 64-bit hash instead
+// of copying ShadowStack/FilterList/ClipPath/Mat4 per node per frame.
+uint64_t animated_paint_hash(const Style& s) {
+    uint64_t h = 1469598103934665603ull;
+    h = hash_float(h, s.opacity);
+    h = hash_color(h, s.bg);
+    h = hash_color(h, s.text_color);
+    h = hash_color(h, s.border_color);
+    h = hash_float(h, s.radius.tl); h = hash_float(h, s.radius.tr);
+    h = hash_float(h, s.radius.br); h = hash_float(h, s.radius.bl);
+    h = mix_hash(h, uint64_t(std::max(0, s.shadows.count)));
+    for (int i = 0; i < s.shadows.count && i < kMaxShadowLayers; ++i) {
+        const ShadowLayer& l = s.shadows.layers[i];
+        h = hash_float(h, l.dx); h = hash_float(h, l.dy);
+        h = hash_float(h, l.blur); h = hash_float(h, l.spread);
+        h = hash_float(h, l.spread_x); h = hash_float(h, l.spread_y);
+        h = hash_float(h, l.intensity); h = hash_float(h, l.opacity);
+        h = hash_color(h, l.color);
+    }
+    h = mix_hash(h, uint64_t(s.effect.kind));
+    h = hash_float(h, s.effect.blur);
+    h = hash_float(h, s.anim_offset_x); h = hash_float(h, s.anim_offset_y);
+    h = hash_float(h, s.anim_scale);
+    h = hash_float(h, s.anim_scale_x); h = hash_float(h, s.anim_scale_y);
+    h = hash_float(h, s.anim_translate_pct_x);
+    h = hash_float(h, s.anim_translate_pct_y);
+    h = hash_float(h, s.anim_rotate_deg);
+    h = hash_float(h, s.anim_skew_x_deg); h = hash_float(h, s.anim_skew_y_deg);
+    h = hash_float(h, s.anim_translate_z); h = hash_float(h, s.anim_scale_z);
+    h = hash_float(h, s.anim_rotate_x_deg); h = hash_float(h, s.anim_rotate_y_deg);
+    h = hash_float(h, s.anim_perspective_px);
+    hash_filter_list(h, s.filter);
+    hash_filter_list(h, s.backdrop_filter);
+    hash_clip_path(h, s.clip_path);
+    h = mix_hash(h, s.transform_matrix_valid ? 1u : 0u);
+    if (s.transform_matrix_valid) {
+        for (int i = 0; i < 16; ++i) h = hash_float(h, s.transform_matrix.m[i]);
+    }
+    h = mix_hash(h, s.gradient.enabled ? 1u : 0u);
+    if (s.gradient.enabled) {
+        h = hash_float(h, s.gradient.angle);
+        h = hash_color(h, s.gradient.from);
+        h = hash_color(h, s.gradient.to);
+    }
+    return h;
 }
 
 } // namespace
 
-void advance_motion(AppState& state) {
+void collect_motion_nodes(AppState& state) {
+    state.m_motion_nodes.clear();
+    state.m_hover_nodes.clear();
+    for (NodeId id = 0; id < state.frame.node_count(); ++id) {
+        const Node& node = state.frame.node(id);
+        if (!node.motion_key.empty() || !node.motion_alt_key.empty() ||
+            !node.motion_press_key.empty() || !node.motion_click_key.empty()) {
+            state.m_motion_nodes.push_back(id);
+        }
+        if (node.has_hover_style) state.m_hover_nodes.push_back(id);
+    }
+}
+
+void advance_motion(AppState& state, bool force = false) {
     if (!state.anim().live()) return;
+    if (!force && !state.m_motion_force && !state.anim().due()) return;
+    state.m_motion_force = false;
     bool visible = false;
     bool layout_dirty_any = false;
 
@@ -2218,7 +2247,8 @@ void advance_motion(AppState& state) {
         if (step.playing()) playing = true;
     };
 
-    for (NodeId id = 0; id < state.frame.node_count(); ++id) {
+    for (const NodeId id : state.m_motion_nodes) {
+        if (id >= state.frame.node_count()) continue;
         Node& node = state.frame.node(id);
         if (node.motion_key.empty() && node.motion_alt_key.empty() &&
             node.motion_press_key.empty() && node.motion_click_key.empty()) {
@@ -2229,7 +2259,7 @@ void advance_motion(AppState& state) {
         // force frames. They resume on the first frame they become visible.
         if (!paint::node_paint_visible(state.frame, id)) continue;
 
-        const AnimatedPaintSnapshot previous = capture_animated_paint(node.style);
+        const uint64_t previous = animated_paint_hash(node.style);
         AnimStep primary;
         AnimStep alt;
         AnimStep press;
@@ -2275,11 +2305,6 @@ void advance_motion(AppState& state) {
         };
         const bool any_css_clip = is_css_step(primary) || is_css_step(alt) ||
                                   is_css_step(press) || is_css_step(click);
-        if (any_css_clip || node.css_base.valid) {
-            if (!node.css_base.valid) node.css_base = capture_css_base(node.style);
-            restore_css_base(node.style, node.css_base);
-        }
-
         float offset_x = 0.0f, offset_y = 0.0f, anim_scale = 1.0f;
         float opacity = -1.0f;
         bool playing = false;
@@ -2342,6 +2367,15 @@ void advance_motion(AppState& state) {
         consume(press, press_apply, 2);
         consume(click, has_click, 3);
 
+        const uint64_t css_mask =
+            layer_count > 0 ? css_layers_paint_mask(layer_span()) : ~0ull;
+        auto base_it = state.m_css_bases.find(id);
+        if (any_css_clip || base_it != state.m_css_bases.end()) {
+            if (base_it == state.m_css_bases.end()) {
+                base_it = state.m_css_bases.emplace(id, capture_css_base(node.style)).first;
+            }
+            restore_css_base_selected(node.style, base_it->second, css_mask);
+        }
         if (applied_v1) {
             node.style.anim_offset_x = offset_x;
             node.style.anim_offset_y = offset_y;
@@ -2350,9 +2384,8 @@ void advance_motion(AppState& state) {
         }
         bool parent_relayout = false;
         if (layer_count > 0) {
-            const anim::CssTimelineResult result =
-                anim::apply_css_layers_paint_only(layer_span(), node.style);
-            node.style = result.style;
+            const anim::CssPaintSample result =
+                anim::apply_css_layers_paint_only_into(layer_span(), node.style);
             if (result.any_active) playing = true;
             if (anim::css_layers_have_layout(layer_span())) {
                 if (!node.css_layout_base.valid)
@@ -2394,8 +2427,9 @@ void advance_motion(AppState& state) {
         }
 
         // A rebuilt node starts neutral, so an idle player still has to be
-        // written back once; only stop repainting when the state is unchanged.
-        if (!same_animated_paint(previous, node.style) || playing) visible = true;
+        // written back once; only repaint when the sampled paint changed.
+        (void)playing;
+        if (animated_paint_hash(node.style) != previous) visible = true;
     }
     if (layout_dirty_any) {
         if (!layout::relayout_dirty(state.frame, state.frame.root(), state.m_scale)) {
@@ -2434,13 +2468,16 @@ void apply_transitions_after_build(AppState& state) {
     }
     if (state.m_transitions.any_active()) {
         layout::relayout_dirty(state.frame, state.frame.root(), state.m_scale);
+        state.anim().wake_now();
     }
 }
 
 void advance_transitions(AppState& state) {
     if (!state.anim().live() || state.m_transitions.empty()) return;
+    if (!state.anim().due()) return;
     const double now_ms = state.anim().now() * 1000.0;
     bool any_layout = false;
+    bool any_active = false;
     for (NodeId id = 0; id < state.frame.node_count(); ++id) {
         Node& node = state.frame.node(id);
         if (!node.transitions || node.has_hover_style) continue;
@@ -2476,12 +2513,13 @@ void advance_transitions(AppState& state) {
                                      anim::read_css_property(blended, property));
         }
         node.style = updated;
-        if (active) state.m_needs_render = true;
+        if (active) { state.m_needs_render = true; any_active = true; }
         if (layout_changed) {
             node.layout_dirty = true;
             state.m_needs_render = true;
         }
     }
+    if (any_active || state.m_transitions.any_active()) state.anim().schedule_frame(0.0);
     if (any_layout) {
         if (!layout::relayout_dirty(state.frame, state.frame.root(), state.m_scale)) {
             layout::compute(state.frame, state.frame.root(), state.frame.viewport().w,
@@ -2493,8 +2531,12 @@ void advance_transitions(AppState& state) {
 void advance_flip(AppState& state) {
     if (state.frame.root() == kInvalidNode) return;
     if (!state.frame.has_layout_transition() && state.m_flip.active_count() == 0) return;
+    if (!state.anim().due()) return;
     const double now_ms = state.anim().now() * 1000.0;
-    if (state.m_flip.advance(state.frame, now_ms)) state.m_needs_render = true;
+    if (state.m_flip.advance(state.frame, now_ms)) {
+        state.m_needs_render = true;
+        state.anim().schedule_frame(0.0);
+    }
 }
 
 // Hover feedback is driven by the same per-run regions as click handling.
@@ -4864,11 +4906,11 @@ int App::run(const WindowOptions& options, const Theme& theme,
         // Paint transitions (hover) only need a repaint. State clips are
         // sampled by the component while it builds, so a playing one needs the
         // tree rebuilt to advance the thumb or tick to the next instant.
-        if (state.anim().active() &&
+        state.anim().tick();
+        if (state.anim().active() && state.anim().due() &&
             !(state.m_pressed && state.m_splitter_node != kInvalidNode)) {
             state.m_dirty = true;
         }
-        state.anim().tick();
         // Paint transitions must keep running while a splitter is dragged; only
         // rebuilds are suppressed there, otherwise the press fade freezes mid
         // gesture and snaps after the release.
@@ -4876,8 +4918,6 @@ int App::run(const WindowOptions& options, const Theme& theme,
         advance_motion(state);
         advance_transitions(state);
         advance_flip(state);
-        const double anim_wake = state.anim().next_wake();
-        if (anim_wake > 0.0 && state.anim().now() >= anim_wake) state.m_needs_render = true;
         update_caret_blink(state);
 
         if (glfwGetTime() >= state.m_renderer.next_animation_time()) {
@@ -4918,6 +4958,7 @@ int App::run(const WindowOptions& options, const Theme& theme,
             state.anim().begin_build();
             if (state.frame.has_layout_transition()) state.m_flip.capture(state.frame);
             state.frame.begin(state.m_logical_w, state.m_logical_h, ++state.m_generation);
+            state.m_css_bases.clear();
 
             const auto build_begin = std::chrono::steady_clock::now();
             state.state().begin_read_tracking();
@@ -5065,9 +5106,13 @@ int App::run(const WindowOptions& options, const Theme& theme,
                 state.m_bindings.apply_all(state.frame, true, false);
             }
             state.m_retained.finalize(state.frame, state.frame.root(), retained_ctx);
-            if (state.frame.has_layout_motion()) advance_motion(state);
+            collect_motion_nodes(state);
+            if (state.frame.has_layout_motion()) advance_motion(state, true);
+            state.m_motion_force = true;
+            state.anim().request_sample();
             if (state.frame.has_layout_transition()) {
-                state.m_flip.start(state.frame, state.anim().now() * 1000.0);
+                if (state.m_flip.start(state.frame, state.anim().now() * 1000.0) > 0)
+                    state.anim().wake_now();
                 advance_flip(state);
             }
             if (first_frame) state.m_startup.layout = elapsed_ms(layout_begin);

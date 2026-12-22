@@ -446,6 +446,76 @@ void test_headless_and_wiring() {
     detail::set_frame(nullptr);
 }
 
+void test_pacing_deadlines() {
+    auto run_loop = [](const char* clip_id, int seconds_window, int min_wakes,
+                       int max_wakes) {
+        Anim anim;
+        anim.set_live(true);
+        double now = 10.0;
+        anim.set_clock([&now] { return now; });
+        const AnimStep step = anim.motion("global", "pacing", clip_id, true);
+        check(!step.key().empty(), (std::string("pacing player created ") + clip_id).c_str());
+        anim.tick();
+        check(anim.due(), "first animation tick is due");
+        const double t0 = now;
+        anim.touch(step.key());
+        int wakes = 0;
+        for (int i = 0; i < 200; ++i) {
+            const double nw = anim.next_wake();
+            if (nw <= 0.0 || nw > t0 + double(seconds_window)) break;
+            now = nw;
+            anim.tick();
+            anim.touch(step.key());
+            if (anim.due()) ++wakes;
+        }
+        check(wakes >= min_wakes && wakes <= max_wakes,
+              (std::string("pacing wake count ") + clip_id + " = " +
+               std::to_string(wakes)).c_str());
+        // Stopping the loop leaves the runtime with no wake and no due ticks.
+        anim.set_target(step.key(), 0.0f);
+        anim.tick();
+        anim.tick();
+        check(anim.next_wake() <= 0.0 && !anim.due(),
+              (std::string("idle after stop ") + clip_id).c_str());
+    };
+    run_loop("global/css/pulse_soft", 1, 54, 62);          // 60 Hz clip
+    run_loop("global/css/backdrop_filter_panel", 1, 26, 32); // paint_hz 30
+
+    // Combined deadlines: two paint-only loops use the earliest deadline and
+    // a 30 Hz paint clip does not add extra wakes of its own.
+    Anim anim;
+    anim.set_live(true);
+    double now = 10.0;
+    anim.set_clock([&now] { return now; });
+    const AnimStep slow = anim.motion("global", "slow", "global/css/backdrop_filter_panel", true);
+    const AnimStep fast = anim.motion("global", "fast", "global/css/pulse_soft", true);
+    anim.tick();
+    anim.touch(slow.key());
+    anim.touch(fast.key());
+    const double t0 = now;
+    int wakes = 0;
+    for (int i = 0; i < 200; ++i) {
+        const double nw = anim.next_wake();
+        if (nw <= 0.0 || nw > t0 + 1.0) break;
+        now = nw;
+        anim.tick();
+        anim.touch(slow.key());
+        anim.touch(fast.key());
+        if (anim.due()) ++wakes;
+    }
+    check(wakes >= 54 && wakes <= 62, "combined deadline follows faster 60 Hz loop");
+    // restart keeps a looping player active at phase ~0
+    const double before = now;
+    anim.restart(fast.key());
+    anim.tick();
+    check(anim.due() && anim.next_wake() > before, "restart wakes a looping player");
+    anim.set_target(fast.key(), 0.0f);
+    anim.set_target(slow.key(), 0.0f);
+    anim.tick();
+    anim.tick();
+    check(anim.next_wake() <= 0.0 && !anim.due(), "no idle wakes after loops stop");
+}
+
 } // namespace
 
 int main() {
@@ -457,6 +527,7 @@ int main() {
     test_catalog(clips);
     test_playback(clips);
     test_headless_and_wiring();
+    test_pacing_deadlines();
 
     if (g_failures == 0) {
         std::printf("anim tests: all checks passed\n");

@@ -1,7 +1,9 @@
 #include <bamboo/anim/CssEffect.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <vector>
 
 namespace bamboo::anim {
 
@@ -252,9 +254,224 @@ CssTimelineResult apply_css_layers(std::span<const CssLayer> layers,
     return apply_css_layers_impl(layers, base_style, true);
 }
 
+namespace {
+
+struct PaintEntry {
+    float offset = 0.0f;
+    const CssValue* value = nullptr;
+    const std::optional<TimingFunction>* timing = nullptr;
+};
+
+CssPhase paint_layer_phase(const CssLayer& layer, const AnimationSpec& spec) {
+    CssPhase phase;
+    if (layer.timeline_driven) {
+        phase.applies = true;
+        phase.active = true;
+        phase.progress = clamp01(layer.timeline_progress);
+        if (spec.direction == AnimationDirection::Reverse ||
+            spec.direction == AnimationDirection::AlternateReverse) {
+            phase.progress = 1.0f - phase.progress;
+        }
+    } else {
+        phase = compute_css_phase(spec, layer.local_time_ms, layer.loop_override);
+    }
+    return phase;
+}
+
+void write_composed_paint(Style& style, CssProperty property, Composition composition,
+                          const CssValue& animated) {
+    if (composition == Composition::Replace) {
+        write_css_property(style, property, animated);
+        return;
+    }
+    const CssValue underlying = read_css_property(style, property);
+    const CssValue out = composition == Composition::Add
+                             ? add_css_value(property, underlying, animated)
+                             : accumulate_css_value(property, underlying, animated);
+    write_css_property(style, property, out);
+}
+
+void write_transform_composed(Style& style, Composition composition, const TransformValue& value) {
+    if (transform_is_simple_2d(value) &&
+        (composition == Composition::Replace || style_transform_is_plain_2d(style))) {
+        const Transform2D t = resolve_transform(value);
+        if (composition == Composition::Replace) write_style_transform_2d(style, t);
+        else add_style_transform_2d(style, t);
+        return;
+    }
+    CssValue cv;
+    cv.kind = CssValueKind::Transform;
+    cv.transform = value;
+    write_composed_paint(style, CssProperty::Transform, composition, cv);
+}
+
+void apply_property_paint(Style& style, CssProperty property, Composition composition,
+                          const CssLayer& layer, const AnimationSpec& spec,
+                          const CssPhase& phase) {
+    const CssAnimationData& data = *layer.animation;
+    const float progress = clamp01(phase.progress);
+    std::array<PaintEntry, 32> fixed{};
+    PaintEntry* entries = fixed.data();
+    size_t capacity = fixed.size();
+    size_t count = 0;
+    std::vector<PaintEntry> overflow;
+    const auto grow = [&]() {
+        if (entries == fixed.data()) {
+            overflow.assign(entries, entries + count);
+        } else {
+            std::vector<PaintEntry> tmp(entries, entries + count);
+            overflow.swap(tmp);
+        }
+        overflow.reserve(count * 2 + 4);
+        entries = overflow.data();
+        capacity = overflow.capacity();
+    };
+    for (const Keyframe& frame : data.keyframes) {
+        const auto it = frame.values.find(property);
+        if (it == frame.values.end()) continue;
+        if (count >= capacity) grow();
+        bool merged = false;
+        for (size_t i = 0; i < count; ++i) {
+            if (std::fabs(entries[i].offset - frame.offset) < 1e-6f) {
+                entries[i].value = &it->second;
+                entries[i].timing = &frame.timing;
+                merged = true;
+                break;
+            }
+        }
+        if (!merged) {
+            entries[count++] = PaintEntry{frame.offset, &it->second, &frame.timing};
+        }
+    }
+    if (count == 0) return;
+    // Insertion sort by offset (keyframes are usually already ordered).
+    for (size_t i = 1; i < count; ++i) {
+        PaintEntry key = entries[i];
+        size_t j = i;
+        while (j > 0 && entries[j - 1].offset > key.offset) {
+            entries[j] = entries[j - 1];
+            --j;
+        }
+        entries[j] = key;
+    }
+    if (entries[0].offset > 1e-6f || entries[count - 1].offset < 1.0f - 1e-6f) {
+        const CssValue fallback = read_css_property(style, property);
+        if (entries[0].offset > 1e-6f) {
+            if (count >= capacity) grow();
+            for (size_t i = count; i > 0; --i) entries[i] = entries[i - 1];
+            entries[0] = PaintEntry{0.0f, &fallback, nullptr};
+            ++count;
+        }
+        if (entries[count - 1].offset < 1.0f - 1e-6f) {
+            if (count >= capacity) grow();
+            entries[count++] = PaintEntry{1.0f, &fallback, nullptr};
+        }
+    }
+    if (progress <= entries[0].offset) {
+        if (property == CssProperty::Transform) {
+            write_transform_composed(style, composition, entries[0].value->transform);
+        } else {
+            write_composed_paint(style, property, composition, *entries[0].value);
+        }
+        return;
+    }
+    if (progress >= entries[count - 1].offset) {
+        if (property == CssProperty::Transform) {
+            write_transform_composed(style, composition,
+                                     entries[count - 1].value->transform);
+        } else {
+            write_composed_paint(style, property, composition, *entries[count - 1].value);
+        }
+        return;
+    }
+    for (size_t i = 0; i + 1 < count; ++i) {
+        const PaintEntry& a = entries[i];
+        const PaintEntry& b = entries[i + 1];
+        if (progress < a.offset || progress > b.offset) continue;
+        const float span = b.offset - a.offset;
+        const float local = span > 1e-7f ? (progress - a.offset) / span : 1.0f;
+        TimingFunction timing = spec.timing;
+        if (a.timing && a.timing->has_value()) timing = **a.timing;
+        const float eased = timing.evaluate(clamp01(local));
+        if (property == CssProperty::Transform) {
+            Transform2D interp;
+            if (try_interpolate_transform_2d(a.value->transform, b.value->transform,
+                                             eased, &interp) &&
+                (composition == Composition::Replace || style_transform_is_plain_2d(style))) {
+                if (composition == Composition::Replace) write_style_transform_2d(style, interp);
+                else add_style_transform_2d(style, interp);
+                return;
+            }
+        }
+        const CssValue value =
+            interpolate_css_value(property, *a.value, *b.value, eased, layer.length_context);
+        write_composed_paint(style, property, composition, value);
+        return;
+    }
+}
+
+} // namespace
+
+CssPaintSample apply_css_layers_paint_only_into(std::span<const CssLayer> layers,
+                                                Style& style) {
+    CssPaintSample result;
+    for (const CssLayer& layer : layers) {
+        if (!layer.animation) continue;
+        const AnimationSpec& spec = layer.spec_override ? *layer.spec_override
+                                                        : layer.animation->spec;
+        const CssPhase phase = paint_layer_phase(layer, spec);
+        result.any_active = result.any_active || phase.active;
+        if (!phase.applies) continue;
+        result.any_applied = true;
+        const Composition composition =
+            (layer.spec_override ? layer.spec_override->composition
+                                 : layer.animation->spec.composition);
+        uint64_t seen = 0;
+        for (const Keyframe& frame : layer.animation->keyframes) {
+            for (const auto& entry : frame.values) {
+                const CssProperty property = entry.first;
+                if (property == CssProperty::T) continue;
+                if (css_property_is_layout(property)) continue;
+                const uint64_t bit = 1ull << uint32_t(property);
+                if (seen & bit) continue;
+                seen |= bit;
+                apply_property_paint(style, property, composition, layer, spec, phase);
+            }
+        }
+    }
+    return result;
+}
+
 CssTimelineResult apply_css_layers_paint_only(std::span<const CssLayer> layers,
                                               const Style& base_style) {
-    return apply_css_layers_impl(layers, base_style, false);
+    CssTimelineResult result;
+    result.style = base_style;
+    Style& style = result.style;
+    for (const CssLayer& layer : layers) {
+        if (!layer.animation) continue;
+        const AnimationSpec& spec = layer.spec_override ? *layer.spec_override
+                                                        : layer.animation->spec;
+        const CssPhase phase = paint_layer_phase(layer, spec);
+        result.any_active = result.any_active || phase.active;
+        if (!phase.applies) continue;
+        result.any_applied = true;
+        const Composition composition =
+            (layer.spec_override ? layer.spec_override->composition
+                                 : layer.animation->spec.composition);
+        uint64_t seen = 0;
+        for (const Keyframe& frame : layer.animation->keyframes) {
+            for (const auto& entry : frame.values) {
+                const CssProperty property = entry.first;
+                if (property == CssProperty::T) continue;
+                if (css_property_is_layout(property)) continue;
+                const uint64_t bit = 1ull << uint32_t(property);
+                if (seen & bit) continue;
+                seen |= bit;
+                apply_property_paint(style, property, composition, layer, spec, phase);
+            }
+        }
+    }
+    return result;
 }
 
 } // namespace bamboo::anim

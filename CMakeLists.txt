@@ -860,6 +860,15 @@ target_compile_definitions(bamboo_css_runtime_tests PRIVATE
     BAMBOO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME css_runtime COMMAND bamboo_css_runtime_tests)
 
+# Steady-state CSS paint sampling and motion polling: zero allocations and
+# compact retained Node footprint.
+add_executable(bamboo_perf_pacing_tests tests/perf_pacing_test.cpp)
+target_link_libraries(bamboo_perf_pacing_tests PRIVATE bamboo)
+target_include_directories(bamboo_perf_pacing_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_definitions(bamboo_perf_pacing_tests PRIVATE
+    BAMBOO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME perf_pacing COMMAND bamboo_perf_pacing_tests)
+
 add_executable(bamboo_hot_tests tests/hot_reload_test.cpp)
 target_link_libraries(bamboo_hot_tests PRIVATE bamboo)
 target_include_directories(bamboo_hot_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
