@@ -13,7 +13,10 @@ struct Glyph {
     uv: vec4<f32>,     // u0, v0, u1, v1
     color: vec4<f32>,  // premultiplied
     clip: vec4<f32>,   // x, y, w, h; w/h <= 0 means no clip
-    params: vec4<f32>, // x: 1 = premultiplied color glyph (emoji)
+    params: vec4<f32>, // x: 1 = premultiplied color glyph (emoji), y: 1 = transformed quad
+    quad0: vec4<f32>,  // tl.xy, tr.xy (projected screen space)
+    quad1: vec4<f32>,  // br.xy, bl.xy
+    quadw: vec4<f32>,  // homogeneous w at tl, tr, br, bl
 };
 
 @group(0) @binding(1) var<storage, read> glyphs: array<Glyph>;
@@ -27,6 +30,8 @@ struct VSOut {
     @location(0) uv: vec2<f32>,
     @location(1) @interpolate(flat) color: vec4<f32>,
     @location(2) @interpolate(flat) params: vec4<f32>,
+    @location(3) world: vec2<f32>,
+    @location(4) @interpolate(flat) clipv: vec4<f32>,
 };
 
 const QUAD: array<vec2<f32>, 6> = array<vec2<f32>, 6>(
@@ -39,6 +44,28 @@ fn vs_main(@builtin(vertex_index) vid: u32,
            @builtin(instance_index) iid: u32) -> VSOut {
     let g = glyphs[iid];
     let q = QUAD[vid];
+
+    if (g.params.y > 0.5) {
+        var corner = vec4<f32>(g.quad0.x, g.quad0.y, g.quadw.x, 1.0);
+        if (q.x > 0.5 && q.y < 0.5) {
+            corner = vec4<f32>(g.quad0.z, g.quad0.w, g.quadw.y, 1.0);
+        } else if (q.x > 0.5 && q.y > 0.5) {
+            corner = vec4<f32>(g.quad1.x, g.quad1.y, g.quadw.z, 1.0);
+        } else if (q.x < 0.5 && q.y > 0.5) {
+            corner = vec4<f32>(g.quad1.z, g.quad1.w, g.quadw.w, 1.0);
+        }
+        let w = max(corner.z, 0.0001);
+        let ndc = vec2<f32>((corner.x / globals.resolution.x) * 2.0 - 1.0,
+                            1.0 - (corner.y / globals.resolution.y) * 2.0);
+        var out: VSOut;
+        out.position = vec4<f32>(ndc.x * w, ndc.y * w, 0.0, w);
+        out.uv = mix(g.uv.xy, g.uv.zw, q);
+        out.color = g.color;
+        out.params = g.params;
+        out.world = corner.xy;
+        out.clipv = g.clip;
+        return out;
+    }
 
     var origin = vec2<f32>(g.rect.x, g.rect.y);
     var size = vec2<f32>(g.rect.z, g.rect.w);
@@ -57,6 +84,8 @@ fn vs_main(@builtin(vertex_index) vid: u32,
             culled.uv = g.uv.xy;
             culled.color = g.color;
             culled.params = g.params;
+            culled.world = vec2<f32>(0.0);
+            culled.clipv = g.clip;
             return culled;
         }
         // The visible part keeps the texture coordinates of the whole quad,
@@ -79,6 +108,8 @@ fn vs_main(@builtin(vertex_index) vid: u32,
     out.uv = mix(uv0, uv1, q);
     out.color = g.color;
     out.params = g.params;
+    out.world = p;
+    out.clipv = g.clip;
     return out;
 }
 
@@ -119,6 +150,12 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     // sharpness (Chromium-style); the alpha is the max coverage so blending
     // stays correct at edges.
     let mask = textureSample(atlas_tex, atlas_sampler, in.uv);
+    if (in.params.y > 0.5 && in.clipv.z > 0.0 && in.clipv.w > 0.0) {
+        if (in.world.x < in.clipv.x || in.world.x > in.clipv.x + in.clipv.z ||
+            in.world.y < in.clipv.y || in.world.y > in.clipv.y + in.clipv.w) {
+            discard;
+        }
+    }
     // Color glyphs (emoji) are premultiplied texels: emit as-is, no tint.
     if (in.params.x > 0.5) {
         return vec4<f32>(mask.rgb * in.color.a, mask.a * in.color.a);

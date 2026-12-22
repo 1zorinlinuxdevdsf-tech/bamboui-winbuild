@@ -17,6 +17,10 @@ struct Image {
     tint: vec4<f32>,   // straight rgb + opacity
     clip: vec4<f32>,   // x, y, w, h; w/h <= 0 means no clip
     radius: vec4<f32>, // tl, tr, br, bl; all zero means a plain rectangle
+    quad0: vec4<f32>,  // tl.xy, tr.xy projected screen space
+    quad1: vec4<f32>,  // br.xy, bl.xy
+    quadw: vec4<f32>,  // homogeneous w at the four corners
+    xform: vec4<f32>,  // x: 1 = transformed quad
 };
 
 @group(0) @binding(1) var<storage, read> images: array<Image>;
@@ -32,6 +36,9 @@ struct VSOut {
     @location(2) @interpolate(flat) rect: vec4<f32>,
     @location(3) @interpolate(flat) tint: vec4<f32>,
     @location(4) @interpolate(flat) radius: vec4<f32>,
+    @location(5) local: vec2<f32>,
+    @location(6) @interpolate(flat) xform: f32,
+    @location(7) @interpolate(flat) clipv: vec4<f32>,
 };
 
 const QUAD: array<vec2<f32>, 6> = array<vec2<f32>, 6>(
@@ -44,6 +51,32 @@ fn vs_main(@builtin(vertex_index) vid: u32,
            @builtin(instance_index) iid: u32) -> VSOut {
     let img = images[iid];
     let q = QUAD[vid];
+
+    if (img.xform.x > 0.5) {
+        var corner = vec4<f32>(img.quad0.x, img.quad0.y, img.quadw.x, 1.0);
+        if (q.x > 0.5 && q.y < 0.5) {
+            corner = vec4<f32>(img.quad0.z, img.quad0.w, img.quadw.y, 1.0);
+        } else if (q.x > 0.5 && q.y > 0.5) {
+            corner = vec4<f32>(img.quad1.x, img.quad1.y, img.quadw.z, 1.0);
+        } else if (q.x < 0.5 && q.y > 0.5) {
+            corner = vec4<f32>(img.quad1.z, img.quad1.w, img.quadw.w, 1.0);
+        }
+        let w = max(corner.z, 0.0001);
+        let ndc = vec2<f32>((corner.x / globals.resolution.x) * 2.0 - 1.0,
+                            1.0 - (corner.y / globals.resolution.y) * 2.0);
+        var out: VSOut;
+        out.position = vec4<f32>(ndc.x * w, ndc.y * w, 0.0, w);
+        out.world = corner.xy;
+        out.uv = mix(img.uv.xy, img.uv.zw, q);
+        out.rect = img.rect;
+        out.tint = img.tint;
+        out.radius = img.radius;
+        out.local = vec2<f32>(img.rect.x + q.x * img.rect.z,
+                              img.rect.y + q.y * img.rect.w);
+        out.xform = 1.0;
+        out.clipv = img.clip;
+        return out;
+    }
 
     var origin = vec2<f32>(img.rect.x, img.rect.y);
     var size = vec2<f32>(img.rect.z, img.rect.w);
@@ -62,6 +95,9 @@ fn vs_main(@builtin(vertex_index) vid: u32,
             culled.rect = img.rect;
             culled.tint = img.tint;
             culled.radius = img.radius;
+            culled.local = vec2<f32>(0.0);
+            culled.xform = 0.0;
+            culled.clipv = img.clip;
             return culled;
         }
         let inv = vec2<f32>(1.0) /
@@ -84,6 +120,9 @@ fn vs_main(@builtin(vertex_index) vid: u32,
     out.rect = img.rect;
     out.tint = img.tint;
     out.radius = img.radius;
+    out.local = p;
+    out.xform = 0.0;
+    out.clipv = img.clip;
     return out;
 }
 
@@ -100,8 +139,14 @@ fn sd_rounded_box(p: vec2<f32>, half: vec2<f32>, r: vec4<f32>) -> f32 {
 fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     // Derivatives and texture fetches both require uniform control flow, so
     // they come first and the radius check only skips arithmetic.
-    let aa = max(fwidth(in.world.x) * 0.5, 0.25);
+    let aa = max(fwidth(in.local.x) * 0.5, 0.25);
     let texel = textureSample(image_tex, image_sampler, in.uv);
+    if (in.xform > 0.5 && in.clipv.z > 0.0 && in.clipv.w > 0.0) {
+        if (in.world.x < in.clipv.x || in.world.x > in.clipv.x + in.clipv.z ||
+            in.world.y < in.clipv.y || in.world.y > in.clipv.y + in.clipv.w) {
+            discard;
+        }
+    }
 
     // No corner radius: the quad is the shape, so there is no edge to resolve.
     // This is what most raster images and every GIF frame take.
@@ -112,7 +157,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     }
 
     let half = vec2<f32>(in.rect.z, in.rect.w) * 0.5;
-    let local = in.world - vec2<f32>(in.rect.x, in.rect.y) - half;
+    let local = in.local - vec2<f32>(in.rect.x, in.rect.y) - half;
     let d = sd_rounded_box(local, half, in.radius);
     let edge = 1.0 - smoothstep(-aa, aa, d);
     let a = texel.a * in.tint.a * edge;

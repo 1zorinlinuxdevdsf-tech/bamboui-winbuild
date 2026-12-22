@@ -87,6 +87,21 @@ private:
         // Cached axis directions: xy = fill gradient axis, zw = border
         // gradient axis. Avoids cos/sin per fragment for every gradient.
         float grad_axis[4];
+        float xform[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        float quad0[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        float quad1[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        float quadw[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        float cp_box[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        float cp_a[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        float cp_b[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        float cp_c[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        float cp_p0[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        float cp_p1[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        float cp_p2[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        float grad_mid0[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        float grad_mid1[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        float grad_pos[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        float grad_info[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     };
 
     struct GlyphInstance {
@@ -94,7 +109,10 @@ private:
         float uv[4];
         float color[4];
         float clip[4];
-        float params[4] = {0.0f, 0.0f, 0.0f, 0.0f}; // x: 1 = color glyph
+        float params[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        float quad0[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        float quad1[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        float quadw[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     };
 
     struct ImageInstance {
@@ -103,6 +121,10 @@ private:
         float tint[4];
         float clip[4];
         float radius[4];
+        float quad0[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        float quad1[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        float quadw[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        float xform[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     };
 
     // One backdrop-blur barrier recorded during paint, in paint order. The
@@ -131,6 +153,7 @@ private:
         // Seconds, for the beam's rotation (shader multiplies by speed).
         float beam_time = 0.0f;
         Vibrancy vibrancy{};
+        FilterList filter{};
         size_t rects = 0, glyphs = 0, images = 0, rasters = 0, tris = 0;
         // Node that owns this barrier; lets backdrop caching key only on the
         // nodes painted before it that actually intersect its capture region.
@@ -172,7 +195,7 @@ private:
     void paint(const Frame& frame, NodeId id, float opacity, float scale,
                double now_seconds, const Theme& theme, int layer, int inherited,
                const Rect& clip, bool has_clip, float anim_dx = 0.0f,
-               float anim_dy = 0.0f);
+               float anim_dy = 0.0f, const Mat4* parent_xform = nullptr);
     void ensure_buffers(size_t rect_count, size_t glyph_count, size_t image_count, size_t tri_vertex_count = 0);
     // Returns the shaped layout for this node, shaping it only when the frame,
     // the available width or the text actually changed.
@@ -221,6 +244,9 @@ private:
                            const wgpu::BindGroup& globals_bg, float scale);
     void execute_blur_op(const BlurOp& op, wgpu::CommandEncoder& encoder,
                          const wgpu::BindGroup& globals_bg, float scale);
+    void init_filter_pipelines(const wgpu::Device& device, wgpu::TextureFormat format);
+    void execute_filter_op(const BlurOp& op, wgpu::CommandEncoder& encoder,
+                           const wgpu::BindGroup& globals_bg, float scale);
     // Shared backdrop service (src/render/effects/backdrop): copies a device-px
     // region of the scene into a mipmapped texture so any effect can read it
     // at any blur level with textureSampleLevel (WebGL's textureLod). Effects
@@ -367,6 +393,10 @@ private:
     wgpu::RenderPipeline m_blur_pipeline;
     wgpu::RenderPipeline m_composite_pipeline;
     wgpu::RenderPipeline m_grain_pipeline;
+    wgpu::ShaderModule m_filter_shader;
+    wgpu::BindGroupLayout m_filter_layout;
+    wgpu::PipelineLayout m_filter_pipeline_layout;
+    wgpu::RenderPipeline m_filter_pipeline;
     wgpu::RenderPipeline m_beam_pipeline;
     wgpu::RenderPipeline m_blit_pipeline;
     // Dual-filter pyramid backdrop blur (src/render/effects/blur/pyramid.wgsl).
