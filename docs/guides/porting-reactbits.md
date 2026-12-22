@@ -1,85 +1,62 @@
 ---
-title: "Portar componentes de React Bits a BamboUI"
+title: "Portar React Bits a BamboUI (réplicas 1:1)"
 group: guides
 order: 175
-summary: "Cinco componentes reales portados de React Bits (Aurora, TiltedCard, ShinyText, CountUp, SpotlightCard): fuente, licencia MIT + Commons Clause v1.0, autoría, mapeo a primitivas BamboUI, animaciones, pruebas y showcase."
+summary: "Ports 1:1 de React Bits (David Haz): 8 fondos (Aurora, Plasma, Orb, Galaxy, RippleGrid en WGSL; DotGrid, Particles, Waves en Canvas2D) y 4+1 componentes (Aurora, TiltedCard, ShinyText, CountUp, SpotlightCard), con fuentes exactas, defaults reales, licencia MIT + Commons Clause v1.0, mapeos y límites honestos."
 ---
 
-# Portar componentes de React Bits
+# Portar React Bits a BamboUI
 
-Esta rama integra **cinco componentes reales** adaptados de [React Bits](https://reactbits.dev) (repositorio [DavidHDev/react-bits](https://github.com/DavidHDev/react-bits), autor **David Haz**). Los ports son reimplementaciones en C++20 sobre las primitivas de BamboUI (no copias literales de JSX/CSS); cada manifiesto `components/<id>/data/component.json` y su página documentan fuente, licencia y autoría.
+Esta rama reemplaza las aproximaciones anteriores por **réplicas 1:1 de componentes reales de [React Bits](https://reactbits.dev)** (repo [DavidHDev/react-bits](https://github.com/DavidHDev/react-bits), autor **David Haz**). Se consultó el código fuente de `main` (JSX/CSS/GLSL) y el `LICENSE.md` real:
 
-## Licencia y atribución
+> **MIT + Commons Clause License Condition v1.0 — Copyright (c) 2026 David Haz**
+> Permiso amplio como parte de una aplicación/producto; la Commons Clause prohíbe vender, sublicenciar o redistribuir los componentes en sí (sueltos, empaquetados o como port). En BamboUI cada manifiesto JSON (`components/<id>/data/component.json`, `shaders/surfaces/<id>.json`), cada cabecera WGSL y cada página citan componente, archivo fuente, URL, licencia y autoría.
 
-React Bits se distribuye bajo **MIT + Commons Clause License Condition v1.0** (`LICENSE.md` del repo, Copyright (c) 2026 David Haz). La Commons Clause añade a MIT la restricción de no vender los componentes en sí (por ejemplo, como librería/plantilla empaquetada); su uso dentro de apps y productos es libre. En BamboUI:
+## Tabla de mapeo 1:1
 
-- Cada `component.json` incluye los campos informativos `attribution`, `license` y `source` (además de la descripción), y los JSON de animación/shader inspirados incluyen `inspiration`/`attribution`.
-- Cada página de componente tiene una sección de Fuente y licencia.
-- El showcase y esta guía repiten la atribución.
+### Fondos (sección 1 del showcase)
 
-## Los cinco componentes
+| React Bits (fuente exacta en `src/content/…`) | Nuestro módulo | Implementación | Defaults/params reales | Diferencias/limitaciones |
+| --- | --- | --- | --- | --- |
+| **Aurora** — `Backgrounds/Aurora/Aurora.jsx` | `shaders/surfaces/aurora.{json,wgsl}` + `components/aurora` | WGSL: `snoise2`, permute/mod289, sRGB→OKLab→OKLCH + `unwrapHues`, 3 capas, smootherstep, dither; `alpha_mode: premultiplied`; reach de puntero suavizado (ease .6/.9/1.4) | `colorStops ['#5227FF','#7cff67','#5227FF']` (hasta 5), `amplitude 1`, `blend .5`, `height .45`, `scale 1`, `glow .6`, `brightness 1`, `layers 1`, `speed 1`, `direction top`, `lightMode false` | `intro` usa el reloj global (`clamp(time/2.4)`) en vez de tiempo desde montaje; el puntero entra con easing en lugar de snap; sin `time` override controlado |
+| **Plasma** — `Backgrounds/Plasma/Plasma.jsx` | `shaders/surfaces/plasma.{json,wgsl}` | WGSL fusiona los 2 pases (volume 60 pasos + composite) inline en float; math de raymarch/twist/wave/orbit/phases, tono, shine, grano, fade, lightMode | `color '#a6a3b8'`, `speed 1`, `scale 1`, `twist 1`, `wave 1`, `softness .5`, `shine 1`, `brightness 1`, `grain .04`, `quality .75` (→ `resolution_scale .5` por coste) | `direction` es numérico (0 forward/1 reverse/2 pingpong); yaw/pitch usan el puntero suavizado genérico (sin muelle 40/11); dither del volumen 8-bit omitido (float inline); heat del puntero directo |
+| **Orb** — `Backgrounds/Orb/Orb.jsx` | `shaders/surfaces/orb.{json,wgsl}` | WGSL: `hash33`, `snoise3`, `light1/light2`, `draw()`, `toPlane()` con tilt, `shiftHue` YIQ, reveal/grow | `colors ['#9c43fe','#4cc2e9','#101499']`, `backgroundColor '#000000'`, `size 1`, `glow 1`, `bleed 1`, `wobble 1`, `highlight 1`, `trail 1`, `tiltX/Y 0`, `speed 1`, `hoverIntensity 1`, `rotateOnHover true`, `followCursor true`, `intro true` | Sin estado de click (`pulse`/`echo` reset), `rotation` por hover se aproxima desde la zona de hover estacionaria, `reach` sin muelle 70/7 (easing genérico) |
+| **Galaxy** — `Backgrounds/Galaxy/Galaxy.jsx` | `shaders/surfaces/galaxy.{json,wgsl}` | WGSL: `Hash21`, `tri/tris/trisn`, `hsv2rgb`, `Star` con warp, `StarLayer` 2..8 capas, REPEL de puntero, paleta opcional (runtime en vez de `#define`) | `focal [.5,.5]`, `rotation [1,0]`, `starSpeed .5`, `density 1`, `hueShift 140`, `speed 1`, `glowIntensity .3`, `saturation 0`, `mouseRepulsion true`, `repulsionStrength 2`, `twinkleIntensity .3`, `rotationSpeed .1`, `transparent true`, `starSize 1`, `flareIntensity 1`, `layers 4` | `clickWarp`/click boost no portado; `uMouse` conserva el eje y del original (misma convención); `variation` no existe en el original |
+| **RippleGrid** — `Backgrounds/RippleGrid/RippleGrid.jsx` | `shaders/surfaces/ripple_grid.{json,wgsl}` | WGSL: SDF de rejilla lines/dots/cross, ondas de choque, tilt en perspectiva, glow/far/fade, schedule analítico de auto-ripples del centro (0.4 s + k·interval) + ripple de intro | `color '#ffffff'`, `variant lines`, `cellSize 48`, `lineWidth 1`, `glow .6`, `rippleStrength 1`, `rippleSpeed 1`, `rippleSize 1`, `autoRipple center`, `rippleInterval 2.6`, `tilt 0`, `rotation 0`, `fade .5` | `autoRipple: random` se trata como center; no se almacenan ripples de click ni de arrastre del puntero (no hay estado en `shader_surface`), sólo glow de proximidad; ripples automáticos exactos |
+| **DotGrid** — `Backgrounds/DotGrid/DotGrid.jsx` | `components/dot_grid` (Canvas2D) | `DotGridState`: física exacta de muelles (`zeta=1-0.85*bounce`, `omega=4/(zeta*returnDuration)`, coupling `(tension*900)^2/cell²`, viscosidad, subpasos limit 24), drive `6500*tanh(speed/900)*strength`, shock del click (`front=age*650`, perfil gaussiano), energía y `backOut` de intro; dibujo Canvas2D círculo/cuadrado, stretch por velocidad y halo radial | `dotSize 5`, `gap 18`, `baseColor '#3a3446'`, `activeColor '#ffffff'`, `proximity 140`, `strength 1`, `bounce .6`, `tension .4`, `returnDuration .8`, `shockRadius 320`, `shockStrength 5`, `swell .8`, `stretch .5`, `glow .5`, `shape circle`, `fade 0`, `intro true`, `mouseInteraction true`, `clickShock true` | El original rasteriza SDF instanciado + halo exponencial; aquí cuerpo por primitivas Canvas2D y halo por gradiente radial. El estirado usa la velocidad del muelle (no la velocidad+wv de la instancia) y el cuadrado no se estira |
+| **Particles** — `Backgrounds/Particles/Particles.jsx` | `components/particles` (Canvas2D) | `ParticlesState`: PRNG mulberry32 (`variation*7919+1`), rechazo en cubo, `cbrt`, colores + `ink()` en lightMode, matriz de rotación/bob, `FOCAL=1/tan(7.5°)`, proyección, parallax/repel/attract, bursts (`BURST_SPEED 520`, `BURST_WIDTH 46`), drift up/down/forward, twinkle, conexiones y reveal; dibujo Canvas2D con glow radial y 4 formas | `particleCount 200`, `particleSpread 10`, `speed .1`, `particleColors ['#ffffff']` (CSV), `moveParticlesOnHover true`, `particleHoverFactor 1`, `alphaParticles false`, `particleBaseSize 100`, `sizeRandomness 1`, `cameraDistance 20`, `disableRotation false`, `shape circle`, `glow .5`, `twinkle .3`, `depthOfField 0`, `connections false`, `connectionDistance 110`, `hoverEffect parallax`, `hoverRadius 140`, `clickBurst true`, `drift none`, `driftSpeed 1`, `intro true` | Shimmer aproximado por partícula (el original lo varía por UV local); DOF se aplica como blur conceptual vía alpha/tamaño pero no blur gaussiano; las conexiones usan fuerza bruta O(n²) sin buckets (mismo resultado, tope 9000 líneas); ratio de dispositivo fijo 1 en unidades lógicas |
+| **Waves** — `Backgrounds/Waves/Waves.jsx` | `components/waves` (Canvas2D) | `WavesState`: `perlin` con gradientes hash exactos, `wave()` (turn 12·twist, amplitud/2 en y), campo 2D de muelles (`CELL=12`, `RIPPLE_SPEED 640`, `RIPPLE_WIDTH 64`, `RIPPLE_IMPULSE`, drive `26000*tanh(speed/1400)*strength`), muestreo Catmull-Rom 4×4 con límite `tanh`, reveal intro; dibujo por polilíneas Canvas2D | `lineColor '#ffffff'`, `accentColor` vacío, `lineStyle solid`, `spacing 10`, `lineWidth 1`, `rotation 0`, `amplitude 32`, `scale 1`, `twist 1`, `speed 1`, `variation 0`, `mouseInteraction true`, `mouseRadius 175`, `mouseStrength 1`, `bounce .5`, `returnDuration 1.4`, `clickRipple true`, `intro true`, `fade 0`, `lightMode false` | El original dibuja cintas instanciadas con cobertura AA y alpha/color por vértice; BamboUI dibuja polilíneas del mismo trazado y superpone tramos con energía para el color de acento (sin interpolación por píxel del heat). `dashed` se aproxima por tramos; `fade` de bordes no se aplica; `background_color` no se pinta (el original no lo usa en el canvas) |
 
-| Id | Origen React Bits | Implementación en BamboUI | Animaciones / datos |
+Los antiguos presets `metaballs` y `spotlight` (aproximaciones sin fuente React Bits) se eliminaron y fueron reemplazados por `galaxy` y `ripple_grid` (más `orb`), todos fondos reales de React Bits.
+
+### Componentes (sección 4 del showcase)
+
+| React Bits (fuente exacta) | Nuestro módulo | Qué es 1:1 | Mapeo / límites |
 | --- | --- | --- | --- |
-| `aurora` | [Aurora](https://reactbits.dev/backgrounds/aurora) (WebGL2 fragment con stops OKLCH, ruido simplex y capas) | Componente sobre `shader_surface` preset `aurora` (nuestro WGSL con ruido/cortinas y colores configurables; `color_a/b/c`, `background`, `speed`, `amplitude`, `density`, `intensity`, `pointer_follow`) | `enter → global/enter/fade_up`; preset JSON con `paint_hz`/`resolution_scale` |
-| `tilted_card` | [TiltedCard](https://reactbits.dev/components/tilted-card) (spring de tilt 3D, glare, sombra, flip) | Tarjeta con `Style::anim_rotate_x/y`, `anim_perspective_px`, `anim_scale`, `anim_translate_z` reales en el renderer; glare radial sobre `Gradient`; `Signal` + `bind_style` para actualizar sin rebuild; hover `on_hover_move/leave` | `press → global/click/tap_pop`, `enter → global/enter/pop_in` |
-| `shiny_text` | [ShinyText](https://reactbits.dev/text-animations/shiny-text) | Texto con `Style::text_gradient` (relleno de glifos por gradiente vía storage buffer de gradientes en `text.wgsl`); el clip CSS v2 `shiny_text/loop/shine` anima `background-image` (gradiente lineal) por frame sin rebuild | Clip propio `shiny_text/loop/shine` (schema 2, loop 2.4s) enlazado por rol `loop` |
-| `count_up` | [CountUp](https://reactbits.dev/text-animations/count-up) (formato, compacto, easing, roll) | Contador con formato (prefijo/sufijo/separador/decimales/compacto K/M/B/T), easing desde `anim::TimingFunction` (`out_cubic`, `expo`, `spring`, `linear`, CSS `parse_timing_function`), estado `Signal<double>` + `bind_text` retenido y temporizador `Ui::schedule_after` a 60 Hz | `enter → global/enter/fade_up`; easing data-driven por prop string |
-| `spotlight_card` | [SpotlightCard](https://reactbits.dev/components/spotlight-card) (luz radial que sigue el puntero, borde/glow) | Tarjeta con gradiente radial SDF (`Gradient` radial de 3 paradas) movido por `Signal` + `bind_style`; hover callbacks actualizan posición/presencia; halo/glare y borde del tema | `enter → global/enter/fade_up`, `click → global/css/ripple_expand` |
+| **Aurora** — `Backgrounds/Aurora/Aurora.jsx` | `components/aurora` + preset `aurora` | Preset WGSL exacto y props reales en snake_case | `colorStops → color_stop_1..5 + stop_count`; `height → wave_height`; `width/height` son box BamboUI; alias legacy `color_a/b/c → color_stop_1..3`, `intensity → brightness`; `density/background` eliminados (documentado) |
+| **TiltedCard** — `Components/TiltedCard/TiltedCard.jsx` + `.css` | `components/tilted_card` | Muelles 240 Hz con omega/zeta exactos, `axis`/`reverse`/`floating`, glare multi-parada, sombra proyectada, caption con seguimiento y tip, intro (rx=16°, ty=22, opacity 0 durante delay y fade 0.45 s) | `containerWidth/Height`, `imageWidth/Height` pasan de CSS (`300px/100%`) a px; sin `imageSrc`, `backContent`/flip, giroscopio, `overlayContent`, `trackWindow`; glare 8→4 paradas; edge radial de borde no portado; `parallax` sin capas depth internas |
+| **ShinyText** — `TextAnimations/ShinyText/ShinyText.jsx` + `.css` | `components/shiny_text` (+ `shaders/text.wgsl` multistop) | Barrido, posiciones entry/exit, `ease` linear/smooth/snappy, falloff de 6 pasos, bands≤3, blend lineal 2.2, gradient de 14 paradas por defecto, delay/yoyo/direction/trigger, `followPointer` con resorte + retorno, `pauseOnHover`, `disabled` | Se eliminó el clip CSS anterior; `glow` se acepta pero no se pinta capa blur extra; bands>1 se recorta a 16 paradas; `trigger: view` arranca al montar |
+| **CountUp** — `TextAnimations/CountUp/CountUp.jsx` | `components/count_up` | `from/to/direction/delay/duration/startWhen/separator/prefix/suffix/decimals/format/mode/easing/trigger/replayOnHover`; curvas exactas easeOut/expo/spring; `unitFor/scaleFor` con 0.9995 y decimales automáticos; padding de decimales; `onStart/onEnd` | `compact:true → format:"compact"`; `decimals` default `-1` (auto); `mode:"roll"` cae a `count` (columnas con blur no implementadas); `trigger:"view"` = montaje; `replayOnHover` reinicia el conteo; `onStart/onEnd` sólo API tipada (no JSON) |
+| **SpotlightCard** — `Components/SpotlightCard/SpotlightCard.jsx` + `.css` | `components/spotlight_card` | `falloff()` core/smooth/glow, constantes de follow/presence/flare, proximity fuera de la tarjeta, `shape circle/beam`, `borderGlow`, `ambient` drift, paletas dark/light, intensidad y tamaño | Falloff 15→4 paradas (shader SDF); borde con color modulado (sin máscara radial); `grain` SVG y `focus-visible` no portados; padding/radio CSS 2rem/1.5rem → 32/24 px; timer 60 Hz lee `Ui::pointer_position()` |
 
-### Contrato sin literales duplicados
+## Cambios de motor data-driven
 
-La lógica de los componentes nuevos no repite defaults de color ni rangos de los manifiestos: los manifiestos JSON siguen siendo la fuente de datos para el registro (`ComponentRegistry` fusiona sus defaults antes del builder) y la API tipada usa la convención del repo de string vacío = token del tema o default del preset/schema. En concreto:
+- `include/bamboo/components/shader_surface/ShaderSurfaceTypes.hpp`: `kSurfaceParamSlots` 8→16; manifiesto con `alpha_mode` (`straight|premultiplied`), bloque `pointer { interactive, ease, enter_ease, leave_ease }` (constantes por preset, sin ramas hardcodeadas).
+- `src/render/shader_surface_library.cpp` + `cmake/BambooShaders.cmake`: parseo/validación de los nuevos campos y slots 0..15 (errores con preset y campo).
+- `src/render/gpu_surfaces.cpp` + `shaders/surface.wgsl`: uniform block de 368 bytes con `params[16]` y `pointer_smooth: vec4<f32>`; estado genérico de suavizado de puntero por target (`pointer_x/y/presence/last_time`); bandera `premultiplied` por instancia (`xform.y` → flags bit 2) para componer shaders React Bits sin doble multiplicación de alpha.
+- `src/render/gpu_surfaces.cpp` (`ShaderSurfaceState::uses_pointer`) y snapshot del renderer: repintado local cuando el manifiesto declara interacción de puntero.
+- `include/bamboo/ui/paint.hpp`, `include/bamboo/ui/style.hpp`, `src/render/renderer.cpp`, `shaders/text.wgsl`, `src/core/retained.cpp`: gradientes de texto extendidos (`TextGradientStops`, hasta 16 paradas en un `shared_ptr` fuera del `Style` inline para no inflar `Node`) y sampling multistop en `text.wgsl` (binding 5) con hash/detección de cambio.
+- `components/{dot_grid,particles,waves}`: nuevos componentes descubiertos por carpeta, con manifiestos props reales de React Bits, lógica pura testeable y front-end `Canvas2D` (callbacks hover/click alimentan la simulación; `paint_hz` anima por tick).
 
-- `aurora`: `AuroraProps` deja `color_a/b/c` y `background` vacíos; `components/aurora/logic/logic.cpp` omite esas claves en `ShaderSurfaceProps` cuando están vacías y `shaders/surfaces/aurora.json` aplica sus defaults (el registro pasa los hex del `component.json` como overrides). Las claves de props y el id de preset viven en `bamboo::aurora::contract` (`include/bamboo/components/aurora/AuroraTypes.hpp`) y no como strings sueltos; las cotas numéricas las valida el esquema del preset.
-- `shiny_text`: `color`/`shine_color` vacíos o inválidos se resuelven con `Theme::current()` (`fg_muted` para la base, `fg` para el brillo) mediante `shadersurface::resolve_color`; el registro usa los defaults del manifiesto (`#b5b5b5`/`#ffffff`). Los ids de clip/rol y las paradas del gradiente están en `bamboo::shinytext::contract`.
-- `tilted_card`: `glare_color` vacío cae a `Theme::current().fg`; `spotlight_card` y `count_up` usan el mismo resolvedor compartido de color/tema en vez de conversiones locales duplicadas.
-- `scene3d`: `Scene3D::background` por defecto es `colors::transparent` (las escenas JSON con `"background"` fijan su color; sin él no se pinta fondo opaco). Preset, tamaños y cotas de `resolution_scale` viven como constantes de contrato en `include/bamboo/scene3d/Scene3D.hpp`.
+## Pruebas
 
-### Qué se adaptó (no copia literal)
-
-- **Aurora**: en vez de portar el shader WebGL2 con OKLCH exacto, se creó un preset WGSL propio (`shaders/surfaces/aurora.wgsl`) con la misma idea visual (cortinas de aurora por ruido + 3 colores + blend) y uniforms equivalentes en espíritu (`color_a/b/c`, `speed`, `amplitude`, `density`, `intensity`). Se documenta la inspiración y la licencia.
-- **TiltedCard**: se mantiene el gesto (tilt según puntero, escala/lift en hover, glare que sigue al puntero), usando el sistema 3D del renderer y bindings retenidos; no se portan flips con contenido trasero/giroscopio ni la física de spring por frame (el tilt sigue al puntero directamente y el `click` usa el clip de pulso global).
-- **ShinyText**: en lugar de background-clip:text con CSS en DOM, se añadió relleno de glifos por gradiente en `shaders/text.wgsl` y un `Gradient` animado por el runtime CSS schema 2 (`background-image`). El clip fija la paleta gris/blanco; las props `color`/`shine_color` aplican al modo estático y al gradiente inicial.
-- **CountUp**: se conserva el formato y el easing data-driven, pero el motor de animación es el `TimingFunction` de BamboUI y el valor se actualiza con un `Signal` + `bind_text`; no se implementa el modo "roll" de columnas ni `format: compact` con redondeo automático de decimales más allá de `decimals` explícito.
-- **SpotlightCard**: luz radial 2D con gradiente SDF y bindings retenidos; no se portan el `shape: "beam"` superior ni el grano SVG, pero se conserva la intensidad/presencia y el borde del tema.
-
-## Uso por registro y por API tipada
-
-```cpp
-#include <bamboo/components/aurora/AuroraApi.hpp>
-#include <bamboo/components/tilted_card/TiltedCardApi.hpp>
-#include <bamboo/components/shiny_text/ShinyTextApi.hpp>
-#include <bamboo/components/count_up/CountUpApi.hpp>
-#include <bamboo/components/spotlight_card/SpotlightCardApi.hpp>
-
-// Registro genérico (defaults del manifiesto + wiring de animaciones):
-Element aurora_el = ui.components().create("aurora", ui,
-    Props{}.set("width", 300.0).set("height", 160.0).set("speed", 1.2));
-
-// API tipada (estado/reactividad accesible):
-auto tilted = tiltedcard::build_with_state({.width = 280, .height = 160});
-tilted.state->move(x, y, 280, 160); // o lo hacen los callbacks de hover
-auto spot = spotlightcard::build_with_state({.width = 280, .height = 160});
-Element shiny = shinytext::build({.text = "Shiny", .size = 28}, &ui);
-Element count = countup::build({.name = "kpi", .from = 0, .to = 12345,
-                                .prefix = "$", .easing = "out_cubic"}, ui);
-```
-
-## Pruebas y verificación visual
-
-- `tests/ported_components_test.cpp` (`ctest -R ported_components`) verifica registro/manifiestos, atribución/licencia/source en los JSON, bindings de animación, clip `shiny_text/loop/shine`, estado determinista de Tilted/Spotlight/CountUp, gradiente de texto y builds tipados.
-- `examples/gpu_showcase` muestra los cinco componentes junto a los módulos GPU; capturas en `examples/gpu_showcase/screenshots/`.
-
-## Cómo portar otro componente
-
-1. Identifica la fuente y su licencia; añade `attribution`, `license` y `source` al `component.json` y crea su página con la sección de Fuente y licencia.
-2. Mapea el comportamiento a primitivas reales: `shader_surface` para fondos WGSL, `scene3d` para 3D, `canvas` para vectores, `Effects` para blur/glow/post, `Signal` + `bind_*` para interacción sin rebuild, `anim`/clips JSON para movimiento.
-3. Separa `data/ api/ syntax/ logic/ ui/`; deja la lógica pura en `logic/` (testeable sin GPU) y la UI en `ui/`.
-4. Añade pruebas en `tests/` y una demo en el showcase; evita hardcodear colores (usa `Theme::current()` y tokens) y tamaños (props por manifiesto).
+- `tests/shader_surface_test.cpp`: 5 presets válidos, metadata React Bits/licencia, defaults reales, validación de `alpha_mode`/`pointer`/slot 16, clamp de params, compilación WGSL y **render offscreen headless + readback** de cada preset (píxeles con alpha y variación de color).
+- `tests/ported_components_test.cpp`: manifiestos/licencia de 8 componentes, defaults reales, lógica/estado de Aurora, ShinyText (falloff/blend/ángulo/sweep), TiltedCard (muelles/axis/glare/caption), SpotlightCard (falloff/proximity/beam/flare), CountUp (formato compacto/umbral/easings/dirección/advance), DotGrid (grilla/shock/velocidad), Particles (semilla esfera/burst/proyección), Waves (perlin/ripple/grid/líneas) y nodos Canvas2D.
 
 ## Límites honestos
 
-- Los ports no son 1:1 pixel-perfect de los componentes React/CSS; priorizan comportamiento, integración con el framework y atribución correcta.
-- El clip de ShinyText usa una paleta fija gris/blanco; para otros colores animados se puede añadir otro clip JSON o usar `text_gradient` estático con las props.
-- CountUp en modo live usa `Ui::schedule_after`; en hosts headless sin temporizadores muestra el valor final/fijo y debe testearse/controlarse por `value` o por la lógica `CountUpState`.
+- Las réplicas de shaders son traducciones de la matemática, no copias literales de WebGL2: no existe el estado por-frame de click (pulse/flip/echo/warp), y el puntero de superficies WGSL usa un easing genérico en lugar de los muelles específicos de Plasma/Orb.
+- Los fondos Canvas2D son fieles en simulación, pero su rasterizado no reproduce el MSAA analítico de los shaders instanciados originales (glow/AA por gradientes y primitivas Canvas2D).
+- `shader_surface` sigue usando targets `RGBA8Unorm` (sin HDR); `plasma` evita el pase float intermedio fusionando ambos shaders.
+- El renderer de gradientes SDF soporta 4 paradas (glare de TiltedCard, spotlight y borde); el pipeline de texto soporta 16 (ShinyText usa 14).
+- `examples/gpu_showcase` demuestra los 8 fondos y los 5 componentes; las capturas se tomaron con instancia propia y se revisaron visualmente.

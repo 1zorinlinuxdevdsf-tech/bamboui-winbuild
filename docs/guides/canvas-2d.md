@@ -71,6 +71,10 @@ Preset declarativo (`canvas/<id>.json`, validado y embebido por `cmake/BambooSha
 
 Operaciones soportadas: `fill_rect`, `round_rect`, `stroke_rect`, `fill_circle`, `circle`, `fill_ellipse`, `ellipse`, `line`, `polygon`, `polyline`, `text`; campos opcionales `clip` `[x,y,w,h]`, `alpha`, `fill`/`stroke` (color string o gradiente `{kind, from/to o cx/cy/radius, stops}`), `line_width`, `radius`, `closed`, `size`, `bold`, `align`. Cualquier `op` desconocido falla con error que nombra la operación. `CanvasPresetLibrary` recarga los cambios de disco con `poll_assets()`.
 
+## Fondos React Bits con Canvas2D
+
+Los fondos `dot_grid`, `particles` y `waves` de React Bits se implementan como componentes (`components/<id>/`) que usan `Canvas2D` con callbacks de hover/click: simulan en C++ puro la red de muelles de DotGrid, la nube 3D determinista de Particles y el campo de ondas + Perlin de Waves, y registran primitivas cada tick (`paint_hz` configurable). Ver [Portar React Bits](porting-reactbits.md) y las páginas [Dot Grid](../components/dot_grid.md), [Particles](../components/particles.md) y [Waves](../components/waves.md).
+
 ## Pruebas y ejemplo
 
 - `tests/canvas_test.cpp` (`ctest -R canvas`) cubre primitivas, transformaciones, save/restore, clip, paths/curvas/arcos, gradientes, texto, imagen, callback paint_hz, firma y presets.

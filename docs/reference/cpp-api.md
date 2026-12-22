@@ -182,7 +182,7 @@ visuales compartidos para daño y hit-test). Ver
 | `components/scene3d/Scene3DApi.hpp` | `Scene3DProps`, `Scene3DState`, `make_state`, `scene3d::build()`, `scene3d::attach()`. |
 | `ui/custom_paint.hpp` | `CustomPaintKind`, `CustomPaintSource` (`kind`, `content_signature(now)`, `paint_hz`, `animated`, `uses_pointer`, `prepare(now)`, `failed/error`). |
 
-Los namespaces de los componentes portados son `bamboo::aurora`, `bamboo::tiltedcard`, `bamboo::shinytext`, `bamboo::countup`, `bamboo::spotlightcard`; `canvas` es `bamboo::canvas` y `scene3d` `bamboo::scene3d`.
+Los namespaces de los componentes portados son `bamboo::aurora`, `bamboo::tiltedcard`, `bamboo::shinytext`, `bamboo::countup`, `bamboo::spotlightcard`, `bamboo::dotgrid`, `bamboo::particles` y `bamboo::waves`; `canvas` es `bamboo::canvas` y `scene3d` `bamboo::scene3d`.
 
 ## Siguientes pasos
 
