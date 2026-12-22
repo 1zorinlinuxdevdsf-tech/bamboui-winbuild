@@ -538,32 +538,30 @@ std::string editor_name_for(const anim::Clip& clip) {
     return std::string(kEditorNamePrefix) + clip.id;
 }
 
-int bump_generation(Ui& ui, const std::string& key) {
-    const int gen = ui.state().get_int(key, 0) + 1;
-    ui.state().set_int(key, gen);
-    return gen;
+// Pending replay generations live in the view, not in app state: bumping one
+// must invalidate old callbacks without dirtying the tree (a state write would
+// force a full gallery rebuild for a paint-only replay).
+std::map<std::string, int, std::less<>>& local_generations() {
+    static std::map<std::string, int, std::less<>> gens;
+    return gens;
 }
 
-void schedule_auto_tick(Ui& ui, int gen, int current_tick) {
-    ui.schedule_after(kAutoInterval, [&ui, gen, current_tick]() {
-        if (!ui.state().get_bool(kKeyAuto, false)) return;
-        if (ui.state().get_int(kKeyAutoGen, 0) != gen) return;
-        const int next = current_tick + 1;
-        ui.state().set_int(kKeyTick, next);
-        ui.request_repaint();
-        schedule_auto_tick(ui, gen, next);
-    });
+int generation_value(const std::string& key) {
+    const auto it = local_generations().find(key);
+    return it == local_generations().end() ? 0 : it->second;
+}
+
+int bump_generation(Ui& ui, const std::string& key) {
+    (void)ui;
+    return ++local_generations()[key];
 }
 
 void set_autoplay(Ui& ui, bool on) {
     ui.state().set_bool(kKeyAuto, on);
-    const int gen = ui.state().get_int(kKeyAutoGen, 0) + 1;
-    ui.state().set_int(kKeyAutoGen, gen);
     if (on) {
         g_applied_tick = -1;
         const int tick = ui.state().get_int(kKeyTick, 0) + 1;
         ui.state().set_int(kKeyTick, tick);
-        schedule_auto_tick(ui, gen, tick);
     }
     ui.request_repaint();
 }
@@ -1398,6 +1396,25 @@ struct LoopGateState {
     std::vector<LoopGateEntry> entries;
 };
 
+// Paint-only replay actions registered during a build and cycled by a timer
+// without rebuilding the gallery. The weak owner invalidates old timers when
+// a rebuild replaces the tree.
+struct AutoPlayState {
+    std::vector<std::function<void()>> actions;
+};
+std::weak_ptr<AutoPlayState> g_active_auto;
+
+void schedule_auto_cycle(Ui& ui, const std::shared_ptr<AutoPlayState>& state) {
+    ui.schedule_after(float(kAutoInterval), [&ui, state]() {
+        if (g_active_auto.lock() != state) return;
+        if (!ui.state().get_bool(kKeyAuto, false)) return;
+        for (const auto& action : state->actions) {
+            if (action) action();
+        }
+        schedule_auto_cycle(ui, state);
+    });
+}
+
 // Data-driven classification: filters, backdrop filters and layout channels
 // are the expensive CSS clips (texture captures / per-frame relayout).
 bool clip_is_heavy(const anim::Clip& clip) {
@@ -1413,7 +1430,8 @@ bool clip_is_heavy(const anim::Clip& clip) {
 }
 
 Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire,
-                   const std::shared_ptr<LoopGateState>& gates) {
+                   const std::shared_ptr<LoopGateState>& gates,
+                   const std::shared_ptr<AutoPlayState>& auto_state) {
     const Theme& th = ui.theme();
     const std::string scope = clip.scope;
     const std::string player_component = scope == "global" ? "gallery" : scope;
@@ -1467,7 +1485,7 @@ Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire,
             const int gen = bump_generation(ui, gen_key);
             ui.state().set_bool(select_open_key, true);
             ui.schedule_after(float(hold_delay), [&ui, gen_key, gen, select_open_key]() {
-                if (ui.state().get_int(gen_key, 0) != gen) return;
+                if (generation_value(gen_key) != gen) return;
                 ui.state().set_bool(select_open_key, false);
                 ui.request_repaint();
             });
@@ -1620,7 +1638,7 @@ Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire,
                 ui.anim().set_target(exit_key, 1.0f);
                 ui.request_repaint();
                 ui.schedule_after(float(hold_delay), [&ui, gen_key, gen, exit_key]() {
-                    if (ui.state().get_int(gen_key, 0) != gen) return;
+                    if (generation_value(gen_key) != gen) return;
                     ui.anim().set_target(exit_key, 0.0f);
                     ui.request_repaint();
                 });
@@ -1671,7 +1689,7 @@ Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire,
             const int gen = bump_generation(ui, gen_key);
             ui.schedule_after(float(hold_delay),
                               [&ui, gen_key, gen, keys, style_ids, clip_id]() {
-                if (ui.state().get_int(gen_key, 0) != gen) return;
+                if (generation_value(gen_key) != gen) return;
                 for (const NodeId id : style_ids) {
                     if (!node_alive(id)) continue;
                     Node& n = detail::frame().node(id);
@@ -1798,7 +1816,7 @@ Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire,
                     ui.request_paint();
                     ui.schedule_after(float(hold_delay),
                                       [&ui, gen_key, gen, replay_key]() {
-                        if (ui.state().get_int(gen_key, 0) != gen) return;
+                        if (generation_value(gen_key) != gen) return;
                         ui.anim().set_target(replay_key, 0.0f);
                         ui.request_paint();
                     });
@@ -1848,6 +1866,10 @@ Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire,
 
     if (auto_actions && !auto_consumed && replay_action && trigger != "loop") {
         replay_action();
+    }
+    if (replay_action && trigger != "loop" && !auto_rebuild &&
+        ui.state().get_bool(kKeyAuto, false)) {
+        auto_state->actions.push_back(replay_action);
     }
 
     card.child(stage);
@@ -2151,13 +2173,20 @@ Element build(Ui& ui) {
     root.child(build_real_components(ui));
 
     auto gates = std::make_shared<LoopGateState>();
+    auto auto_state = std::make_shared<AutoPlayState>();
     Element grid = div();
     grid.grid().grid_cols(kGridCols).gap(kGridGap).w(pct(100.0f));
     for (const anim::Clip* clip : clips) {
         if (filter != kAllScopes && clip->scope != filter) continue;
-        grid.child(build_card(ui, *clip, auto_fire, gates));
+        grid.child(build_card(ui, *clip, auto_fire, gates, auto_state));
     }
     root.child(grid);
+    if (autoplay && !auto_state->actions.empty()) {
+        g_active_auto = auto_state;
+        schedule_auto_cycle(ui, auto_state);
+    } else if (!autoplay) {
+        g_active_auto.reset();
+    }
     // Visibility-aware loop activation: cards entering the viewport start
     // their loop; cards leaving it stop and stop waking the host. Light loops
     // use a small pre-roll margin, expensive ones start only when visible.
