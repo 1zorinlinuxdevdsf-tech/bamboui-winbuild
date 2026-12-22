@@ -67,7 +67,10 @@ int main() {
 | [Arrastrar y soltar](guides/drag-and-drop.md) | Items, grupos, targets, `DropEvent` y `dragdrop::apply()`. |
 | [Animaciones](guides/animations.md) | Clips como datos JSON, easings, canales, roles de manifiesto, hover interpolado opt-in, motion helpers y lift. |
 | [Animaciones y transiciones CSS](guides/css-animations.md) | Paridad CSS Animations/Transitions: timing functions, esquema v2, propiedades animables, composición, transiciones opt-in, convertidor CSS→JSON y límites del renderer. |
-| [Catálogo de animaciones](guides/animations-catalog.md) | Los 96 clips (13 históricos + 66 nuevos + 17 CSS v2): id, trigger, qué hace, componente que los reproduce e inspiración con enlaces; galería `examples/anim_gallery/`. |
+| [Animaciones de layout, auto y FLIP](guides/css-layout-animations.md) | Canales de layout animables, `auto` con `interpolate_size`, relayout incremental por subárbol y `Element::layout_transition` paint-only. |
+| [Transiciones generales, eventos y timelines de scroll](guides/css-timelines-events.md) | `CssTransitionRuntime`, callbacks `animationstart/end/iteration/cancel` y `transitionrun/end`, y timelines `scroll()`/`view()` con `animation-range`. |
+| [Efectos de renderer CSS](guides/css-render-effects.md) | Transform 2D/3D proyectado, cadenas `filter`/`backdrop-filter`, `clip-path` SDF y gradientes lineales/radiales animables. |
+| [Catálogo de animaciones](guides/animations-catalog.md) | Los 116 clips (13 históricos + 66 nuevos + 37 CSS v2): id, trigger, qué hace, componente que los reproduce e inspiración con enlaces; galería `examples/anim_gallery/`. |
 | [Imágenes, iconos y formas](guides/images-icons-shapes.md) | `imagecontainer`, `gifviewer`, el pack de iconos SVG, `shapes` y blur de fondo. |
 | [Embebido](guides/embedding.md) | `Embedded::offscreen/overlay/attach`, el ABI C y cuándo no usar `App::run()`. |
 | [Hot-reload](guides/hot-reload.md) | Editar la vista con la ventana abierta: módulo compartido, REPL en proceso y contrato ABI. |
@@ -149,7 +152,7 @@ Están en el código y en el `README.md` del repo; se repiten donde importan:
 - La ventana y el contexto GPU probados en este árbol son **Linux** (GLFW X11/Wayland + Dawn/Vulkan).
 - Sin MSAA: el anti-aliasing es analítico (SDF en los shaders), no multisampling.
 - El porter traduce **UI**, no comportamiento JS, y declara cada gap CSS en voz alta en vez de descartarlo en silencio.
-- Las animaciones CSS cubren keyframes, timing functions, composición, delays, fills, direcciones y transiciones; el renderer es 2D y axis-aligned, así que `rotate`/`skew` quedan como estado muestreado y las propiedades de layout no se animan (ver [Animaciones y transiciones CSS](guides/css-animations.md)).
+- Las animaciones CSS cubren keyframes, timing functions, composición, delays, fills, direcciones, transiciones generales, eventos, timelines de scroll, layout animable con relayout incremental, FLIP, transform 2D/3D proyectado, cadenas de filtros, clip-path y gradientes animables (ver [Animaciones y transiciones CSS](guides/css-animations.md), [Animaciones de layout, auto y FLIP](guides/css-layout-animations.md), [Transiciones generales, eventos y timelines de scroll](guides/css-timelines-events.md) y [Efectos de renderer CSS](guides/css-render-effects.md)).
 
 ## Cómo se mantiene esta documentación
 

@@ -186,9 +186,19 @@ layout. `hover_transition(clip_id)` activa la mezcla opt-in del estilo de
 hover con la curva de un clip. `transition(css)` registra una lista de
 transiciones CSS (`"opacity 200ms ease, transform 300ms cubic-bezier(...) 50ms"`)
 para que el hover de un nodo con `hover_style` interpole cada propiedad con su
-duración, timing y delay; sin llamarlo el hover sigue siendo instantáneo.
-Detalle en [Animaciones](../guides/animations.md) y
-[Animaciones y transiciones CSS](../guides/css-animations.md).
+duración, timing y delay; en nodos sin `hover_style` el mismo motor interpola
+cambios de estilo entre frames (transiciones generales). Sin llamarlo el hover
+sigue siendo instantáneo.
+`layout_transition(key, duration_ms = 300, timing = ease())` marca el nodo para
+FLIP: el host captura su rect antes del rebuild, deja que el layout real
+produzca el rect final y anima la diferencia con translate+scale paint-only sin
+layout por frame. `on_animation_event(fn)` registra un callback que recibe
+`anim::CssEvent` (`animationstart/iteration/end/cancel` y
+`transitionrun/end/cancel`) con timestamps del reloj del runtime.
+Detalle en [Animaciones](../guides/animations.md),
+[Animaciones y transiciones CSS](../guides/css-animations.md),
+[Animaciones de layout, auto y FLIP](../guides/css-layout-animations.md) y
+[Transiciones generales, eventos y timelines de scroll](../guides/css-timelines-events.md).
 
 ## Siguientes pasos
 

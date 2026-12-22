@@ -324,6 +324,11 @@ void test_playback(const std::vector<const anim::Clip*>& clips) {
         anim.begin_build();
         const AnimStep from0 = anim.play(component, "play", clip->id, 0.0f);
         check(!from0.key().empty(), ("play player created " + clip->id).c_str());
+        if (clip->is_css() && clip->css &&
+            clip->css->spec.timeline.type != anim::TimelineType::Time) {
+            // Scroll/view timelines are driven by scroll state, not the clock.
+            continue;
+        }
         anim.begin_build();
         const AnimStep go = anim.play(component, "play", clip->id, 1.0f);
         check(go.key() == from0.key(), ("player key stable across builds " + clip->id).c_str());

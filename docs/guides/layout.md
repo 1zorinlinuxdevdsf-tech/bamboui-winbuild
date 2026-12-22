@@ -192,6 +192,33 @@ grid; tras el warm-up las pasadas no asignan heap en las rutas de
 measure/arrange. Los números de esta máquina están en
 [Benchmarks](benchmarks.md#microbench-de-layout).
 
+## Layout animado desde CSS
+
+El registro de propiedades CSS (`include/bamboo/anim/CssProperties.hpp`) marca
+qué canales son de layout (`width`, `height`, `min/max-*`, `padding-*`,
+`margin-*`, `top/right/bottom/left`, `gap`/`row-gap`/`column-gap`,
+`flex-basis`, `flex-grow`, `flex-shrink`, `font-size`, `border-width`). El
+muestreo de una capa CSS separa pintura de layout (`CssLayout.hpp`):
+
+- Si la capa toca layout, el host escribe los valores en el `Style` del nodo
+  antes del layout, captura la base en `Node::css_layout_base` y marca el
+  subárbol sucio. `layout::relayout_animated_node()` deriva la caja exterior
+  desde el `Style` y el rect base, mide/arregla solo ese subárbol y no re-mide
+  hermanos. `layout::relayout_dirty()` enruta por esta ruta a los nodos con
+  base de layout válida; el resto sigue el camino anterior de subir al ancestro
+  con tamaño definido.
+- `width/height/min/max/flex-basis` aceptan `px` y `%`; `grow/shrink` números;
+  `padding/margin/inset/gap/font-size` resuelven porcentajes contra la caja del
+  contenedor. `auto` en width/height/min/max usa el intrínseco medido
+  (`interpolate_size`) e interpola px→px.
+- `row-gap` y `column-gap` se aplican en layout (wrap, grid y flex) con
+  fallback al `gap` clásico cuando son negativos.
+- Si ninguna capa CSS activa tiene propiedades de layout, el camino no se
+  evalúa (cero costo adicional sobre paint-only).
+
+Guía completa y límites en
+[Animaciones de layout, auto y FLIP](css-layout-animations.md).
+
 ## Límites
 
 - Sigue siendo un subconjunto de CSS: flex con shrink/grow/basis/wrap, block y
@@ -205,9 +232,13 @@ El layout coloca el rect de cada nodo; las animaciones no lo mueven. `Element::t
 desplaza el rect en `arrange` (por eso los porcentajes se resuelven contra la caja propia dentro
 del layout), mientras que las transformaciones paint-only que escribe el runtime de animaciones
 CSS (`Style::anim_offset_x/y`, `anim_translate_pct_x/y`, `anim_scale_x/y`) se aplican en el
-renderer sin reflow ni cambio de hit-testing; `anim_rotate_deg`/`anim_skew_*_deg` quedan como
-estado muestreado porque el renderer es axis-aligned. Detalle en
-[Animaciones y transiciones CSS](css-animations.md).
+renderer sin reflow ni cambio de hit-testing. Desde la fase 2 el renderer pinta
+rotate/skew/matrix, 3D con perspectiva, filtros, clip-path y gradientes
+animados; los canales de layout se aplican antes del layout con relayout
+incremental. Detalle en
+[Animaciones y transiciones CSS](css-animations.md),
+[Animaciones de layout, auto y FLIP](css-layout-animations.md) y
+[Efectos de renderer CSS](css-render-effects.md).
 
 ## Siguientes pasos
 

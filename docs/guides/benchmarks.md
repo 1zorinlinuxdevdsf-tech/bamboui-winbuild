@@ -113,6 +113,28 @@ alto, un tradeoff aceptado a cambio de correctness en wrap/columnas). El coste
 de tiempo se mide de nuevo en cada corrida y no es comparable entre máquinas.
 Ver [Layout](layout.md#medir-el-motor).
 
+### Microbench de animación de layout
+
+`tests/layout_anim_bench.cpp` (target `bamboo_layout_anim_bench`) mide el
+coste de un pase de animación de layout CSS (muestreo del canal `width` con
+`sample_css_layout_layers` + `layout::relayout_dirty`) frente a un
+`layout::compute()` completo y al camino sin nodos sucios, contando allocations
+de heap:
+
+```bash
+cmake --build build --target bamboo_layout_anim_bench
+./build/bamboo_layout_anim_bench 300
+# layout_anim_bench nodes=5 iterations=300 anim_ms_per_pass=0.0035
+#   allocs_per_pass=0.00 bytes_per_pass=0.0 full_layout_ms_per_pass=0.0012
+#   noop_relayout_ms_per_pass=0.00005
+```
+
+En régimen (tras el warm-up) el muestreo de layout y el relayout incremental
+del subárbol no asignan heap: `allocs_per_pass=0.00`. El camino sin capas CSS
+con layout ni siquiera entra en `sample_css_layout_layers` (la comprobación
+`css_layers_have_layout` es un recorrido de keyframes sin allocations). El
+bench no incluye ventana ni GPU.
+
 ## Cómo leer las fases
 
 | fase | qué mide | quién la paga |

@@ -52,7 +52,10 @@ necesitas su API tipada o su lógica, como hace el ejemplo con
 | Cabecera | Contenido |
 | --- | --- |
 | `element.hpp` | `Element` fluido y las primitivas `div/row/col/text/spacer`. La referencia de mutadores está en [Element](element-api.md). |
-| `layout.hpp` | API del motor: `layout::compute`, `resolve_inheritance`, `run_layout_hooks`, `relayout_subtree`, `relayout_dirty`, `set_scroll_offset`, `step_scroll`. Ver [Layout](../guides/layout.md). |
+| `layout.hpp` | API del motor: `layout::compute`, `resolve_inheritance`, `run_layout_hooks`, `relayout_subtree`, `relayout_dirty`, `relayout_animated_node`, `set_scroll_offset`, `step_scroll`. Ver [Layout](../guides/layout.md). |
+| `transform.hpp` | `Mat4`, `Point3`, `transform_list_matrix`, `project_point` y `style_transform_matrix` para transform 2D/3D con proyección CSS. |
+| `filter.hpp` | `FilterList`, `parse_filter_list`, `interpolate_filter_list` y `apply_filter_color`. |
+| `clip_path.hpp` | `ClipPath`, `ResolvedClipPath`, `parse_clip_path`, `interpolate_clip_path` y `clip_path_contains`. |
 | `cursor.hpp` | `Cursor` (formas del puntero, `Auto` y `Hidden`) y `CursorSet` (conjunto de formas para prohibir). Se usan con `Element::cursor` y `Element::disable_cursor(s)`. |
 | `style.hpp` | `Style` (el bloque POD por nodo) y los enums de layout/pintura: FlexDirection, Align, Justify, Display, GridTemplate y tracks, TextWrap, Gradient, Effect. |
 | `theme.hpp` | `Theme` con los presets dark/light y el acceso global current()/set(). |
@@ -84,6 +87,11 @@ necesitas su API tipada o su lógica, como hace el ejemplo con
 | `CssAnimation.hpp` | `Keyframe`, `AnimationSpec`, `CssAnimationData` y parser de shorthand `animation`. |
 | `CssEffect.hpp` | Fase CSS (`compute_css_phase`), muestreo de keyframes y `apply_css_layers` para múltiples animaciones por nodo. |
 | `CssTransitions.hpp` | `TransitionList`, parseo shorthand/longhands y `blend_transition_style`. |
+| `CssLayout.hpp` | Clasificación layout/paint, `capture_css_layout_base`, `sample_css_layout_layers` y `CssLengthContext` para `auto`. |
+| `CssTimeline.hpp` | `TimelineSpec`, parseo `scroll()/view()/animation-range` y `resolve_css_timeline_progress`. |
+| `CssEvents.hpp` | `CssEventType`, `CssEvent`, `CssEventTracker` y callbacks de ciclo de vida. |
+| `CssTransitionRuntime.hpp` | `CssTransitionRuntime` (transiciones generales por clave estable) y eventos de transición. |
+| `Flip.hpp` | `FlipTracker` y `FlipRun` para transiciones FLIP paint-only. |
 | `CssParser.hpp` | Convertidor CSS real → JSON schema 2 (`css_to_clip_json`). |
 
 ## Componentes — `include/bamboo/components/<id>/`
@@ -124,6 +132,7 @@ redondeado de menciones. El índice completo, id a id, está en
 | `anim.hpp` | `Anim` (step/play/hold/motion/mix/snap, poll_assets, active) y `AnimStep`: lo que un componente consume durante el build. |
 | `AnimClip.hpp` | `anim::Clip/Channel` y parse_clip: la forma en runtime de un clip JSON. |
 | `Lift.hpp` | `lift(ui, element, opciones)`, LiftTrigger y LiftHandle. |
+| `anim.hpp` | Además: `play_css` con `paint_only`, `set_event_callback` y reloj falso `set_clock`. |
 
 ## Devtools y JSON
 

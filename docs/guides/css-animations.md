@@ -19,10 +19,15 @@ conviven con ellos en la misma librería y los mismos roles de manifiesto.
 | Propiedades animables | `include/bamboo/anim/CssProperties.hpp`, `src/anim/css_properties.cpp` | Registro nombre → tipo → campo de `Style`; parser de colores, longitudes, `transform`, sombras y blur; interpolación y composición por valor. |
 | Modelo CSS / v2 | `include/bamboo/anim/CssAnimation.hpp`, `src/anim/css_animation.cpp` | `Keyframe`, `AnimationSpec`, `CssAnimationData` y parser del shorthand `animation`. |
 | Efecto y timeline | `include/bamboo/anim/CssEffect.hpp`, `src/anim/css_effect.cpp` | Fase local (delay, duración activa, iteraciones, direction, fill, play-state), muestreo de keyframes y composición de múltiples capas por nodo. |
-| Transiciones | `include/bamboo/anim/CssTransitions.hpp`, `src/anim/css_transitions.cpp` | Parseo de `transition` y longhands con listas separadas por comas; mezcla por propiedad `from` → `to`. |
+| Transiciones | `include/bamboo/anim/CssTransitions.hpp`, `src/anim/css_transitions.cpp`, `include/bamboo/anim/CssTransitionRuntime.hpp`, `src/anim/css_transition_runtime.cpp` | Parseo de `transition` y longhands; mezcla por propiedad `from` → `to` y runtime general por clave de nodo (hover y cambios de estilo entre frames). |
+| Layout animable | `include/bamboo/anim/CssLayout.hpp`, `src/anim/css_layout.cpp` | Canales de layout, captura base `CssBaseLayout`, resolución de `auto` con intrínseco y muestreo separado del paint-only. |
+| FLIP | `include/bamboo/anim/Flip.hpp`, `src/anim/flip.cpp` | Captura de rects, diferencias y transform paint-only sin layout por frame (`Element::layout_transition`). |
+| Timeline de scroll | `include/bamboo/anim/CssTimeline.hpp`, `src/anim/css_timeline.cpp` | Parseo `scroll()`/`view()`/`animation-range` y resolución del progreso desde `Frame`. |
+| Eventos | `include/bamboo/anim/CssEvents.hpp`, `src/anim/css_events.cpp` | `animationstart/iteration/end/cancel` y `transitionrun/end/cancel` con timestamps y reloj falso. |
+| Renderer CSS | `include/bamboo/ui/transform.hpp`, `filter.hpp`, `clip_path.hpp`, `shaders/rect.wgsl`, `shaders/filter.wgsl` | Transform 2D/3D proyectado, cadenas de filtros, clip-path SDF, gradientes animables. |
 | Convertidor CSS | `include/bamboo/anim/CssParser.hpp`, `src/anim/css_parser.cpp`, `tools/anim_css2json.cpp` | Parser de CSS real (`@keyframes` + regla con `animation`) a JSON v2, con avisos de propiedades no soportadas. |
 | Runtime | `include/bamboo/anim/AnimClip.hpp`, `src/anim/clip.cpp`, `include/bamboo/anim/anim.hpp`, `src/anim/anim.cpp` | `schema: 2` en `parse_clip`, `Clip::css`, `Anim::play_css`, players CSS paint-only con reloj/override/wake. |
-| Pintura | `src/core/app.cpp` (`advance_motion`), `include/bamboo/ui/style.hpp`, `src/render/renderer.cpp` | Aplica capas CSS al estilo del nodo sin reflow; translate porcentual y scale por eje se pintan; rotate/skew quedan como estado. |
+| Pintura | `src/core/app.cpp` (`advance_motion`), `include/bamboo/ui/style.hpp`, `src/render/renderer.cpp` | Separa canales paint-only y layout; aplica layout antes del relayout incremental y pinta transform 2D/3D, filtros, clip-path y gradientes. Ver [Efectos de renderer CSS](css-render-effects.md). |
 
 ## Tabla de paridad CSS
 
@@ -40,24 +45,26 @@ conviven con ellos en la misma librería y los mismos roles de manifiesto.
 | `animation-direction` | Soportado completo | `normal`, `reverse`, `alternate`, `alternate-reverse`. |
 | `animation-fill-mode` | Soportado completo | `none`, `forwards`, `backwards`, `both`. |
 | `animation-play-state` | Parcial | `running`/`paused` se parsean; `paused` congela el tiempo local en `start_ms` (0 por defecto). No hay API de pausa/reanudación dinámica separada del timing override. |
+| `animation-timeline: scroll()/view()` y `animation-range` | Soportado (rangos básicos) | Progreso derivado de `scroll_offset/scroll_max` y de la visibilidad del rect en el viewport; rangos porcentuales y nombrados aproximados a fracciones. Ver [Transiciones generales, eventos y timelines de scroll](css-timelines-events.md). |
+| Eventos `animationstart/iteration/end/cancel`, `transitionrun/end/cancel` | Soportado | Callbacks `Anim::set_event_callback` y `Element::on_animation_event` con `timestamp_ms`, `elapsed_ms` e `iteration`; deterministas con reloj falso. |
 | `animation-composition` | Parcial | `replace`, `add` y `accumulate` por propiedad. `accumulate` usa la forma canónica descompuesta del transform (no fusiona funciones homónimas por índice); en escalares/colores/radios/sombras coincide con `add`. |
 | Múltiples animaciones por nodo | Soportado completo | Lista ordenada de capas (`apply_css_layers`); cada capa compone sobre el valor subyacente actualizado por las anteriores. En nodos, los slots `motion_key`, `motion_alt_key`, `motion_press_key`, `motion_click_key` se aplican en ese orden. |
-| `transform`: `translate()`, `translateX/Y()`, `translate3d()` | Soportado completo (2D) | Acepta px y %; la % se resuelve contra la caja propia al pintar. `translate3d` ignora z con aviso en el convertidor. |
+| `transform`: `translate()`, `translateX/Y/Z()`, `translate3d()` | Soportado completo | Acepta px y %, y z en 3D; la % se resuelve contra la caja propia al pintar. La proyección 3D usa matrices 4×4 (`include/bamboo/ui/transform.hpp`). |
 | `transform`: `scale()`, `scaleX/Y()` | Soportado completo | `anim_scale` base por `anim_scale_x`/`anim_scale_y`; escalado alrededor del centro (origen CSS 50% 50%). |
-| `transform`: `rotate()` | Parcial (solo estado) | Se parsea, interpola y exponen `Style::anim_rotate_deg` y `apply_css_layers`, pero el renderer de rects/glifos es axis-aligned y **no pinta rotación arbitraria**. |
-| `transform`: `skew()`, `skewX/Y()` | Parcial (solo estado) | Igual que `rotate`: `anim_skew_x_deg`/`anim_skew_y_deg` son estado muestreado, no se pinta la deformación. |
-| `transform`: `matrix()` | Parcial (solo estado) | Se descompone en translate/scale/rotate/skew; translate y scale se pintan, rotate/skew quedan como estado. |
+| `transform`: `rotate()` | Soportado completo | Se interpola y pinta como quad proyectado en rects, glifos e imágenes (coordenadas locales por fragment shader). Aproximaciones de texto/planos en [Efectos de renderer CSS](css-render-effects.md). |
+| `transform`: `skew()`, `skewX/Y()` | Soportado completo | Se pinta con la misma matriz 2D/3D que `rotate`. |
+| `transform`: `matrix()`, `matrix3d()` | Soportado completo | `matrix()` se descompone y pinta; `matrix3d()` guarda la matriz 4×4 exacta en `Style::transform_matrix` y se proyecta. |
 | `opacity` | Soportado completo | Interpolación lineal; se limita a `[0,1]` al escribir el estilo. |
 | `background-color`, `color`, `border-color` | Soportado completo | Hex 3/4/6/8, `rgb()`/`rgba()` (coma o sintaxis moderna con `/`), nombres básicos (`transparent`, `black`, `white`, `red`, `green`, `blue`, `gray/grey`, `yellow`, `orange`, `purple`, `cyan`, `magenta`). Mezcla lineal por canal RGBA como el mixer existente de `Style`. |
 | `border-radius` | Soportado completo | 1 a 4 esquinas en px; porcentajes se aproximan como px (el convertidor avisa). |
 | `box-shadow` | Soportado completo | Hasta 4 capas (límite `kMaxShadowLayers`), offset/blur/spread/color; `inset` no se soporta (capa descartada con aviso). |
 | `backdrop-filter: blur()` | Soportado completo | Se mapea a `Style::effect` (`EffectKind::Blur` + `blur`), el pase de backdrop real del renderer. |
-| `filter: blur()` | Parcial | Solo se acepta `blur(Npx)` y se pinta por la misma ruta de backdrop: desenfoca lo que hay detrás del nodo, no el contenido propio del nodo. Otros filtros (`brightness`, `drop-shadow`, `grayscale`, cadenas de filtros) no se soportan. |
-| `width`, `height`, `inset`, `top/left/right/bottom`, `margin`, `padding`, `gap`, grid/flex | No soportado | Animar layout obligaría a reflow por frame; las animaciones CSS son paint-only. El convertidor avisa y omite estas propiedades. |
-| `clip-path`, `mask`, `background-image`, gradientes animados | No soportado | El renderer no tiene SDF de clip arbitrario ni gradientes por keyframe; `Style::gradient` es estático. |
+| `filter`, `backdrop-filter` (cadenas) | Soportado completo (pintura aproximada en blur/drop-shadow) | `blur`, `brightness`, `contrast`, `saturate`, `grayscale`, `sepia`, `hue-rotate`, `invert`, `opacity`, `drop-shadow`; hasta 7 funciones, interpolables. `filter` actúa sobre el contenido del nodo y `backdrop-filter` sobre lo pintado detrás mediante un pase de captura modular. Límites de aproximación en [Efectos de renderer CSS](css-render-effects.md). |
+| `width`, `height`, `min/max-*`, `inset`/`top/right/bottom/left`, `margin`, `padding`, `gap`/`row-gap`/`column-gap`, `flex-basis/grow/shrink`, `font-size`, `border-width` | Soportado | Canales de layout con relayout incremental por subárbol al inicio del frame; `auto` en width/height/min/max vía `interpolate_size`. Ver [Animaciones de layout, auto y FLIP](css-layout-animations.md). |
+| `clip-path`, `background-image` (gradientes) | Soportado (parcial honesto) | `inset`, `circle`, `ellipse`, `polygon` (hasta 6 puntos en shader) y `path` aplanado; `linear-gradient` y `radial-gradient` básicos con paradas/ángulo/colores animables. `mask` no se soporta. Límites en [Efectos de renderer CSS](css-render-effects.md). |
 | Propiedades individuales `translate`, `rotate`, `scale` | No soportado | Usar la función dentro de `transform`; el canal legacy `scale` numérico sigue existiendo para clips v1/v2. |
-| 3D (`perspective`, `rotateX/Y`, `translateZ`) | No soportado | Lienzo 2D; el convertidor avisa de funciones de transform desconocidas. |
-| Transiciones CSS (shorthand, longhands, listas) | Soportado completo (módulo) / Parcial (runtime) | `parse_transition_css` y `blend_transition_style` cubren propiedad, duración, timing, delay, `all` y listas con ciclado. En runtime se activa con `Element::transition(css)` sobre nodos con `hover_style`; no hay eventos `transitionrun/end` ni transiciones automáticas para cambios de props fuera de hover. |
+| 3D (`perspective`, `rotateX/Y/Z`, `translateZ`, `scale3d`, `matrix3d`) y `perspective` del padre | Soportado (proyección 2D) | Matriz 4×4 por nodo, origen central 50 % 50 %, proyección de esquinas con `w` homogénea; sin intersección real de planos ni `preserve-3d`. |
+| Transiciones CSS (shorthand, longhands, listas) | Soportado completo | `parse_transition_css`, `blend_transition_style` y `CssTransitionRuntime`: cambios de cualquier propiedad animable entre frames (hover mantiene su camino), por-property delay/timing, interrupción desde el valor actual y eventos `transitionrun/end/cancel`. |
 
 ## Esquema v2 (JSON tipo CSS)
 
@@ -240,18 +247,20 @@ local en `start_ms` (0 si no se pasa seek).
 
 ## Límites honestos
 
-- El renderer es 2D y axis-aligned: `rotate`, `skew` y `matrix` se muestrean
-  como estado (`Style::anim_rotate_deg`, `anim_skew_*_deg`) pero no se pintan.
-  No hay transform-origin configurable ni 3D.
-- `filter` solo soporta `blur()` y se pinta como blur de backdrop; no es un
-  blur del contenido propio. Las cadenas de filtros y `backdrop-filter`
-  con `brightness()`/`saturate()`/`contrast()` no se soportan.
-- Layout (`width`, `height`, `inset`, etc.), `clip-path`, `mask`, gradientes
-  animados y `background-image` no son animables: el convertidor avisa y el
-  parser v2 los rechaza si aparecen escritos a mano en un JSON.
-- Las transiciones en runtime se integran por ahora en el cambio de hover
-  (`Element::transition` + `hover_style`); el motor de mezcla es público y
-  testeable para otros estados.
+- El renderer pinta transform 2D/3D como quads proyectados, pero no hay
+  `transform-origin` configurable (siempre 50 % 50 %), intersección real de
+  planos, `preserve-3d` ni hit-testing transformado. El texto se pinta como
+  quads proyectados (aproximación en [Efectos de renderer CSS](css-render-effects.md)).
+- `filter` y `backdrop-filter` soportan cadenas de hasta 7 funciones; el blur
+  de contenido y `drop-shadow` son aproximaciones acotadas y `clip-path` solo
+  recorta la geometría de rects del propio nodo (no glifos/imágenes/hijos).
+- `mask`, `conic-gradient`, `repeating-*` y `background-size/position` no se
+  soportan.
+- El layout animado usa relayout incremental del subárbol; los cambios de flujo
+  que deberían mover hermanos fuera de ese subárbol no los reflotan.
+- Los timelines de scroll resuelven el progreso desde el estado del `Frame` y
+  los rangos nombrados se aproximan a fracciones; no hay CSS scroll-timeline
+  ligado a animaciones de layout de ancestros sin relayout.
 - `steps()` sigue la definición de CSS Easing Functions Level 1, pero no distingue el
   *before-flag* en el borde exacto `t = 0` de una fase *before* con dirección
   inversa; en ese punto puede haber un salto de un escalón respecto al navegador.

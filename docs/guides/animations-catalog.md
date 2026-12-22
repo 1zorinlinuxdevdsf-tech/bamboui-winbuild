@@ -2,7 +2,7 @@
 title: "Catálogo de animaciones"
 group: guides
 order: 105
-summary: "Catálogo completo de los 96 clips de BamboUI (13 históricos, 66 nuevos y 17 clips CSS schema 2): id, ámbito, disparador, propiedades, qué hace, cómo se reproduce e inspiración con enlaces."
+summary: "Catálogo completo de los 116 clips de BamboUI (13 históricos, 66 nuevos y 37 clips CSS schema 2): id, ámbito, disparador, propiedades, qué hace, cómo se reproduce e inspiración con enlaces."
 ---
 
 # Catálogo de animaciones
@@ -33,7 +33,7 @@ cmake --build build -j2 --target bamboo_anim_gallery_example bamboo_anim_tests
 ctest --test-dir build --output-on-failure -R anim
 ```
 
-- **Total:** 96 clips (13 históricos + 66 nuevos + 17 clips CSS schema 2 bajo `global/css/`).
+- **Total:** 116 clips (13 históricos + 66 nuevos + 37 clips CSS schema 2 bajo `global/css/`).
 - **Disparadores:** hover, press, click, toggle, loop, entrada, salida, estado y manual.
 - **Modos de reproducción v1:** *progress* (por defecto: `t` es la curva y
   `offset_x/offset_y/scale` son valores finales multiplicados por el progreso) y
@@ -330,7 +330,7 @@ ctest --test-dir build --output-on-failure -R anim
 
 ## Clips CSS v2 (schema 2)
 
-Los 17 clips nuevos de `animations/global/css/` usan el esquema CSS v2
+Los 37 clips de `animations/global/css/` usan el esquema CSS v2
 (`"schema": 2`, `keyframes` + `animation`) y se muestran en la galería sobre
 componentes reales; demuestran `cubic-bezier()` personalizada, `steps()`,
 `linear()`, delay, `fill both/backwards/forwards`, `direction`
@@ -366,9 +366,39 @@ fases opuestas: fondo oscuro con radio pequeño y fondo claro con radio grande).
 | `global/css/blur_focus` | CSS v2 / normal | hover | 320 | opacity, backdrop-filter, transform | Enfoque con backdrop-filter blur(), escala y opacidad; el desenfoque usa el pase de backdrop del renderer. | Clip global schema 2: se reproduce con `play_css`, `Motion.hpp` o desde la galería; enlazable por manifiesto como cualquier clip. | [MDN backdrop-filter](https://developer.mozilla.org/docs/Web/CSS/backdrop-filter) |
 | `global/css/skew_slide` | CSS v2 / normal | loop | 1600 | transform | Deslizamiento oscilante con translateX, skewX y scale; skew queda como estado y translate/scale se pintan. | Clip global schema 2: se reproduce con `play_css`, `Motion.hpp` o desde la galería; enlazable por manifiesto como cualquier clip. | [MDN CSS transforms](https://developer.mozilla.org/docs/Web/CSS/transform) |
 
+Evidencia visual de la fase 2 en `examples/anim_gallery/screenshots/`:
+`23_css_phase2_filters_gradients_layout.png` (gradientes radial/lineal, filtros y layout flex/font/gap), `24_css_phase2_layout_auto_clip.png` (auto height/width, backdrop-filter, clip-path inset/polygon), `25_css_phase2_3d_views.png` (scroll/view timelines, skew, 3D flip/tilt) y `26_css_phase2_layout_width.png` (width animado con relayout incremental).
+
 ## Ver también
 
 - [Animaciones](animations.md) — formato, runtime, easings, canales y hot reload.
 - [Animaciones y transiciones CSS](css-animations.md) — paridad CSS, timing functions, esquema v2, composición, transiciones y convertidor.
 - [Referencia de manifiestos](../reference/manifests.md) — cada campo del clip y del componente.
 - [Componentes](../components/README.md) — páginas por componente con sus roles enlazados.
+
+### Fase 2: layout, timelines, 3D, filtros, clip-path y gradientes
+
+Los 20 clips nuevos de fase 2 demuestran los canales de layout con relayout incremental, height/width auto con interpolate_size, timelines de scroll/view, transform 3D con perspectiva, cadenas de filtros, backdrop-filter, clip-path y gradientes animados.
+
+| Id | Tipo | Trigger | ms | Propiedades CSS | Qué hace | Cómo se reproduce | Inspiración |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `global/css/layout_width_expand` | CSS v2 / alternate | loop | 1600 | width | Ancho animado de 64px a 148px con easing suave: demuestra el canal de layout width con relayout incremental. | Clip global schema 2: se reproduce con play_css, Motion.hpp o desde la galería; enlazable por manifiesto como cualquier clip. | [MDN width](https://developer.mozilla.org/docs/Web/CSS/width) |
+| `global/css/layout_height_tall` | CSS v2 / alternate | loop | 1400 | height | Altura animada de 24px a 76px: el nodo crece y sus hijos se recolocan sin re-medir hermanos. | Clip global schema 2: se reproduce con play_css, Motion.hpp o desde la galería; enlazable por manifiesto como cualquier clip. | [MDN height](https://developer.mozilla.org/docs/Web/CSS/height) |
+| `global/css/layout_pad_grow` | CSS v2 / alternate | loop | 1500 | padding | Padding animado de 4px a 18px: el contenido se desplaza dentro de la caja sin cambiar el tamaño exterior. | Clip global schema 2: se reproduce con play_css, Motion.hpp o desde la galería; enlazable por manifiesto como cualquier clip. | [MDN padding](https://developer.mozilla.org/docs/Web/CSS/padding) |
+| `global/css/layout_gap_spread` | CSS v2 / alternate | loop | 1500 | gap | Gap animado de 2px a 20px entre elementos flex: la separación se recalcula por frame. | Clip global schema 2: se reproduce con play_css, Motion.hpp o desde la galería; enlazable por manifiesto como cualquier clip. | [MDN gap](https://developer.mozilla.org/docs/Web/CSS/gap) |
+| `global/css/layout_inset_slide` | CSS v2 / alternate | loop | 1300 | left | Inset left de 0px a 26px sobre posición relativa: desplazamiento de layout real, no transform. | Clip global schema 2: se reproduce con play_css, Motion.hpp o desde la galería; enlazable por manifiesto como cualquier clip. | [MDN inset](https://developer.mozilla.org/docs/Web/CSS/inset) |
+| `global/css/layout_flex_basis` | CSS v2 / alternate | loop | 1600 | flex-basis | Flex-basis animado de 24px a 100px en una fila fija: el reparto flex se recalcula en el padre. | Clip global schema 2: se reproduce con play_css, Motion.hpp o desde la galería; enlazable por manifiesto como cualquier clip. | [MDN flex-basis](https://developer.mozilla.org/docs/Web/CSS/flex-basis) |
+| `global/css/layout_font_bump` | CSS v2 / alternate | loop | 1400 | font-size | Font-size animado de 10px a 20px: el texto se re-mide y la altura intrínseca cambia. | Clip global schema 2: se reproduce con play_css, Motion.hpp o desde la galería; enlazable por manifiesto como cualquier clip. | [MDN font-size](https://developer.mozilla.org/docs/Web/CSS/font-size) |
+| `global/css/auto_height_card` | CSS v2 / alternate | loop | 1500 | height | Altura auto a 132px con interpolate-size allow-keywords: mide el intrínseco y interpola px a px. | Clip global schema 2: se reproduce con play_css, Motion.hpp o desde la galería; enlazable por manifiesto como cualquier clip. | [CSS interpolate-size](https://developer.mozilla.org/docs/Web/CSS/interpolate-size) |
+| `global/css/auto_width_chip` | CSS v2 / alternate | loop | 1500 | width | Ancho auto a 164px con interpolate-size: el chip crece desde su tamaño intrínseco. | Clip global schema 2: se reproduce con play_css, Motion.hpp o desde la galería; enlazable por manifiesto como cualquier clip. | [CSS interpolate-size](https://developer.mozilla.org/docs/Web/CSS/interpolate-size) |
+| `global/css/scroll_progress_fade` | CSS v2 / normal | manual | 1000 | opacity, transform | Timeline scroll(nearest block): la opacidad y el desplazamiento siguen el offset de scroll con animation-range entry/exit. | Clip global schema 2: se reproduce con play_css, Motion.hpp o desde la galería; enlazable por manifiesto como cualquier clip. | [CSS scroll-driven animations](https://developer.mozilla.org/docs/Web/CSS/CSS_scroll-driven_animations) |
+| `global/css/view_reveal_rise` | CSS v2 / normal | manual | 1000 | opacity, transform | Timeline view(block): el elemento aparece al entrar en el viewport de scroll y se desvanece al salir. | Clip global schema 2: se reproduce con play_css, Motion.hpp o desde la galería; enlazable por manifiesto como cualquier clip. | [CSS view timeline](https://developer.mozilla.org/docs/Web/CSS/animation-timeline/view) |
+| `global/css/transform_3d_flip` | CSS v2 / normal | loop | 2400 | transform | Giro 3D con perspective(700px) y rotateY: el renderer proyecta las esquinas del quad en perspectiva. | Clip global schema 2: se reproduce con play_css, Motion.hpp o desde la galería; enlazable por manifiesto como cualquier clip. | [MDN transform perspective](https://developer.mozilla.org/docs/Web/CSS/transform-function/perspective) |
+| `global/css/transform_3d_tilt` | CSS v2 / alternate | loop | 2000 | transform | Inclinación 3D con rotateX, rotateY, translateZ y scale3d; el padre aplica perspective. | Clip global schema 2: se reproduce con play_css, Motion.hpp o desde la galería; enlazable por manifiesto como cualquier clip. | [MDN rotateY](https://developer.mozilla.org/docs/Web/CSS/transform-function/rotateY) |
+| `global/css/filter_grade_cycle` | CSS v2 / alternate | loop | 2200 | filter | Cadena de filtros de color animada: brightness, contrast, saturate y hue-rotate sobre el contenido. | Clip global schema 2: se reproduce con play_css, Motion.hpp o desde la galería; enlazable por manifiesto como cualquier clip. | [MDN filter](https://developer.mozilla.org/docs/Web/CSS/filter) |
+| `global/css/filter_content_blur` | CSS v2 / alternate | loop | 1800 | filter, opacity | Blur de contenido y grayscale animables: blur(0px) a blur(4px) con grayscale(0.8). | Clip global schema 2: se reproduce con play_css, Motion.hpp o desde la galería; enlazable por manifiesto como cualquier clip. | [MDN filter blur](https://developer.mozilla.org/docs/Web/CSS/filter-function/blur) |
+| `global/css/backdrop_filter_panel` | CSS v2 / alternate | loop | 1800 | backdrop-filter, transform | Backdrop-filter animable con cadena blur, brightness y saturate sobre un panel translúcido. | Clip global schema 2: se reproduce con play_css, Motion.hpp o desde la galería; enlazable por manifiesto como cualquier clip. | [MDN backdrop-filter](https://developer.mozilla.org/docs/Web/CSS/backdrop-filter) |
+| `global/css/clip_circle_reveal` | CSS v2 / alternate | loop | 1600 | clip-path | Clip-path inset interpolable: revela la tarjeta desde un inset hasta el rectángulo redondeado. | Clip global schema 2: se reproduce con play_css, Motion.hpp o desde la galería; enlazable por manifiesto como cualquier clip. | [MDN clip-path](https://developer.mozilla.org/docs/Web/CSS/clip-path) |
+| `global/css/clip_polygon_morph` | CSS v2 / alternate | loop | 1800 | clip-path | Clip-path polygon animable entre dos triángulos: máscara SDF evaluada en el shader de rects. | Clip global schema 2: se reproduce con play_css, Motion.hpp o desde la galería; enlazable por manifiesto como cualquier clip. | [MDN clip-path polygon](https://developer.mozilla.org/docs/Web/CSS/basic-shape/polygon) |
+| `global/css/gradient_rotate_flow` | CSS v2 / alternate | loop | 2000 | background-image | Gradiente lineal animado: ángulo y colores de paradas interpolan por frame en el shader de rects. | Clip global schema 2: se reproduce con play_css, Motion.hpp o desde la galería; enlazable por manifiesto como cualquier clip. | [MDN linear-gradient](https://developer.mozilla.org/docs/Web/CSS/gradient/linear-gradient) |
+| `global/css/gradient_radial_pulse` | CSS v2 / alternate | loop | 2000 | background-image | Gradiente radial básico con paradas de color animadas. | Clip global schema 2: se reproduce con play_css, Motion.hpp o desde la galería; enlazable por manifiesto como cualquier clip. | [MDN radial-gradient](https://developer.mozilla.org/docs/Web/CSS/gradient/radial-gradient) |

@@ -48,7 +48,12 @@ iteraciones, dirección, fill, play-state y composición. Los dos formatos
 conviven en la misma librería, el mismo runtime y los mismos roles de
 manifiesto. El detalle completo (tabla de paridad, timing functions,
 propiedades, composición, transiciones, convertidor CSS → JSON y límites del
-renderer) está en [Animaciones y transiciones CSS](css-animations.md).
+renderer) está en [Animaciones y transiciones CSS](css-animations.md). La fase 2
+añade layout animable, `auto`/`interpolate-size`, FLIP, transiciones generales,
+eventos, timelines de scroll, transform 3D, cadenas de filtros, clip-path y
+gradientes animables: ver [Animaciones de layout, auto y FLIP](css-layout-animations.md),
+[Transiciones generales, eventos y timelines de scroll](css-timelines-events.md)
+y [Efectos de renderer CSS](css-render-effects.md).
 
 ## Qué reproduce qué: dos formas, un runtime
 
@@ -132,7 +137,7 @@ sus botones de ventana. Los clips globales sin rol en manifiesto
 (`global/enter/fade_up`, `global/feedback/shake`, `global/loop/breathe`…)
 se reproducen desde código o desde la galería.
 
-El catálogo completo de los 96 clips (13 históricos + 66 nuevos + 17 clips CSS
+El catálogo completo de los 116 clips (13 históricos + 66 nuevos + 37 clips CSS
 v2), con disparador, canales o propiedades CSS, componente que los reproduce e
 inspiración enlazada, está en [Catálogo de animaciones](animations-catalog.md).
 
@@ -228,7 +233,7 @@ Reglas para quien edita clips: un clip de scope switch/target switch solo puede 
 
 ## Siguientes pasos
 
-- [Catálogo de animaciones](animations-catalog.md) — los 96 clips con trigger, canales o propiedades CSS, componente e inspiración.
+- [Catálogo de animaciones](animations-catalog.md) — los 116 clips con trigger, canales o propiedades CSS, componente e inspiración.
 - [Animaciones y transiciones CSS](css-animations.md) — schema 2, timing functions, composición, transiciones, convertidor y paridad honesta.
 - [Referencia de manifiestos](../reference/manifests.md) — cada campo del clip.
 - [Estado](state.md) — el viaje de ida y vuelta que un clip de estado necesita.
