@@ -1,0 +1,21 @@
+{
+  "id": "aurora",
+  "schema": 1,
+  "name": "Aurora",
+  "description": "Cortinas de aurora animadas con tres paradas de color, ruido suave y mezcla aditiva sobre el tema.",
+  "attribution": "Inspired by React Bits Aurora (https://reactbits.dev/backgrounds/aurora), MIT License, David Haz",
+  "license": "MIT",
+  "resolution_scale": 0.5,
+  "paint_hz": 30,
+  "entry": { "vertex": "vs_main", "fragment": "fs_main" },
+  "uniforms": {
+    "speed": { "type": "number", "default": 0.45, "min": 0.0, "max": 4.0, "slot": 0, "component": 0 },
+    "amplitude": { "type": "number", "default": 0.34, "min": 0.0, "max": 1.0, "slot": 0, "component": 1 },
+    "density": { "type": "number", "default": 2.3, "min": 0.2, "max": 8.0, "slot": 0, "component": 2 },
+    "intensity": { "type": "number", "default": 1.0, "min": 0.0, "max": 2.0, "slot": 0, "component": 3 },
+    "color_a": { "type": "color", "default": "#7c5cff", "slot": 1, "component": 0 },
+    "color_b": { "type": "color", "default": "#2ee6d6", "slot": 2, "component": 0 },
+    "color_c": { "type": "color", "default": "#ff5fa2", "slot": 3, "component": 0 },
+    "background": { "type": "color", "default": "#06070d", "slot": 4, "component": 0 }
+  }
+}

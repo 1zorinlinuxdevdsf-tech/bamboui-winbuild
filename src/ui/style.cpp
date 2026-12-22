@@ -99,6 +99,12 @@ Effect mix(const Effect& a, const Effect& b, float t) {
         out.grain = mix(a.grain, b.grain, t);
         out.border_beam = mix(a.border_beam, b.border_beam, t);
         out.vibrancy = mix(a.vibrancy, b.vibrancy, t);
+        if (a.kind == b.kind && a.kind == EffectKind::CustomPost) {
+            out.post_effect_id = b.post_effect_id;
+            for (int i = 0; i < 32; ++i) {
+                out.post_params[i] = a.post_params[i] + (b.post_params[i] - a.post_params[i]) * t;
+            }
+        }
         return out;
     }
     // None <-> an effect: ramp the effect's strength from nothing.
@@ -116,7 +122,8 @@ Effect mix(const Effect& a, const Effect& b, float t) {
         out.border_beam.glow *= k;
         out.border_beam.glow_strength *= k;
         if ((out.kind == EffectKind::LiquidGlass || out.kind == EffectKind::Grain ||
-             out.kind == EffectKind::BorderBeam || out.kind == EffectKind::Vibrancy) &&
+             out.kind == EffectKind::BorderBeam || out.kind == EffectKind::Vibrancy ||
+             out.kind == EffectKind::CustomPost) &&
             k <= 0.0f) {
             out.kind = EffectKind::None;
         }

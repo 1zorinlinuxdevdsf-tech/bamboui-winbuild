@@ -18,6 +18,7 @@ include(cmake/Dependencies.cmake)
 include(cmake/BambooComponents.cmake)
 include(cmake/BambooIcons.cmake)
 include(cmake/BambooAnims.cmake)
+include(cmake/BambooShaders.cmake)
 
 # ── Shaders → header ────────────────────────────────────────────────────────
 set(BAMBOO_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
@@ -257,6 +258,14 @@ set(BAMBOO_CORE_SOURCES
     src/gpu/dawn/context.cpp
     src/gpu/dawn/vulkan_icd.cpp
     src/gpu/dawn/offscreen.cpp
+    src/gpu/limits.cpp
+    src/gpu/device.cpp
+    src/gpu/resources.cpp
+    src/gpu/shader.cpp
+    src/gpu/bindgroups.cpp
+    src/gpu/pipeline_cache.cpp
+    src/gpu/command.cpp
+    src/gpu/bridge.cpp
     src/render/renderer.cpp
     src/render/effects/effect_backend.cpp
     src/render/effects/blur/blur_effect.cpp
@@ -268,6 +277,19 @@ set(BAMBOO_CORE_SOURCES
     src/render/glyph_atlas.cpp
     src/render/icon_atlas.cpp
     src/render/image_cache.cpp
+    src/render/shader_surface_library.cpp
+    src/render/gpu_surfaces.cpp
+    src/render/canvas_batches.cpp
+    src/render/effects/custom_effect.cpp
+    src/effects/post_effect_library.cpp
+    src/effects/post_effect_chain.cpp
+    src/canvas/canvas2d.cpp
+    src/canvas/canvas_preset.cpp
+    src/scene3d/math.cpp
+    src/scene3d/mesh.cpp
+    src/scene3d/scene.cpp
+    src/scene3d/scene_library.cpp
+    src/scene3d/renderer.cpp
     src/layout/layout.cpp
     src/text/font_db.cpp
     src/text/font_fetcher.cpp
@@ -309,6 +331,10 @@ bamboo_scan_components(BAMBOO_COMPONENT_SOURCES BAMBOO_COMPONENT_TABLE)
 
 # ── Animations (clips embedded from assets/anim and components/*/anim) ──────
 bamboo_scan_anims(BAMBOO_ANIM_TABLE)
+
+# ── Shader surfaces, post effects, scenes and built-in GPU WGSL ────────────
+bamboo_scan_shader_assets(BAMBOO_GENERATED_ASSET_SOURCE)
+list(APPEND BAMBOO_CORE_SOURCES "${BAMBOO_GENERATED_ASSET_SOURCE}")
 
 # ── Library ─────────────────────────────────────────────────────────────────
 # Hot reload needs the core to outlive app code. A shared core is what lets the
@@ -639,6 +665,19 @@ add_custom_command(TARGET bamboo_anim_gallery_example POST_BUILD
         "$<TARGET_FILE_DIR:bamboo_anim_gallery_example>/assets"
     COMMENT "Copying BamboUI assets")
 
+# ── GPU / Canvas2D / Scene3D / effects / ported components showcase ────────
+add_executable(bamboo_gpu_showcase_example
+    examples/gpu_showcase/main.cpp
+    examples/gpu_showcase/view.cpp)
+target_link_libraries(bamboo_gpu_showcase_example PRIVATE bamboo)
+target_include_directories(bamboo_gpu_showcase_example PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/examples/gpu_showcase")
+add_custom_command(TARGET bamboo_gpu_showcase_example POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets"
+        "$<TARGET_FILE_DIR:bamboo_gpu_showcase_example>/assets"
+    COMMENT "Copying BamboUI assets")
+
 # CSS -> schema v2 clip JSON converter (small CLI around the public API).
 add_executable(bamboo_anim_css2json tools/anim_css2json.cpp)
 target_link_libraries(bamboo_anim_css2json PRIVATE bamboo)
@@ -908,6 +947,39 @@ if(BAMBOO_HOT AND BAMBOO_HOT_REPL_FOUND)
     add_test(NAME repl_reload COMMAND bamboo_repl_tests)
 endif()
 add_test(NAME hot_reload COMMAND bamboo_hot_tests)
+
+# GPU public layer: limits, WGSL diagnostics, pipeline cache, offscreen pass.
+add_executable(bamboo_gpu_layer_tests tests/gpu_layer_test.cpp)
+target_link_libraries(bamboo_gpu_layer_tests PRIVATE bamboo)
+add_test(NAME gpu_layer COMMAND bamboo_gpu_layer_tests)
+
+# Shader surface presets: schemas, uniforms, signatures, GPU WGSL compile.
+add_executable(bamboo_shader_surface_tests tests/shader_surface_test.cpp)
+target_link_libraries(bamboo_shader_surface_tests PRIVATE bamboo)
+add_test(NAME shader_surface COMMAND bamboo_shader_surface_tests)
+
+# Canvas2D: state/transforms/paths/gradients/text/images/presets/component.
+add_executable(bamboo_canvas_tests tests/canvas_test.cpp)
+target_link_libraries(bamboo_canvas_tests PRIVATE bamboo)
+add_test(NAME canvas COMMAND bamboo_canvas_tests)
+
+# Scene3D: math/meshes/OBJ/scene manifests/component/GPU render+instancing.
+add_executable(bamboo_scene3d_tests tests/scene3d_test.cpp)
+target_link_libraries(bamboo_scene3d_tests PRIVATE bamboo)
+add_test(NAME scene3d COMMAND bamboo_scene3d_tests)
+
+# Data-driven post-process effects: manifests, chain plan, Element API, GPU.
+add_executable(bamboo_gpu_effects_tests tests/gpu_effects_test.cpp)
+target_link_libraries(bamboo_gpu_effects_tests PRIVATE bamboo)
+add_test(NAME gpu_effects COMMAND bamboo_gpu_effects_tests)
+
+# Five ported React Bits components: manifests, licensing, state and wiring.
+add_executable(bamboo_ported_components_tests tests/ported_components_test.cpp)
+target_link_libraries(bamboo_ported_components_tests PRIVATE bamboo)
+target_include_directories(bamboo_ported_components_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_definitions(bamboo_ported_components_tests PRIVATE
+    BAMBOO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME ported_components COMMAND bamboo_ported_components_tests)
 
 # ── Install ─────────────────────────────────────────────────────────────────
 # `cmake --install build --prefix <dir>` produces one folder with exactly what

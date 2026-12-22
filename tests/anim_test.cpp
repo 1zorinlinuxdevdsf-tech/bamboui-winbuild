@@ -251,7 +251,7 @@ void test_manifests(const std::vector<const anim::Clip*>& clips) {
     ComponentRegistry registry;
     load_components(registry);
     const std::vector<std::string> component_ids = registry.ids();
-    check(component_ids.size() == 27, "all 27 components discovered");
+    check(component_ids.size() == 35, "all 35 components discovered");
     std::set<std::string, std::less<>> referenced;
     for (const std::string& id : component_ids) {
         const Manifest* manifest = registry.manifest(id);

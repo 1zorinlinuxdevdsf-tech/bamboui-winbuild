@@ -203,6 +203,8 @@ void BindingEngine::apply_entry(Frame& frame, const Entry& e, bool record_damage
             const int old_lines = node.text_lines;
             const float old_w = node.measured_text_w;
             node.text = std::move(value);
+            node.measure_valid = false;
+            node.text_layout_valid = false;
             bool layout_changed = false;
             bool has_links = false;
             for (const TextRun& run : node.runs) {
@@ -212,10 +214,6 @@ void BindingEngine::apply_entry(Frame& frame, const Entry& e, bool record_damage
                 txt::TextProps props = txt::props_from_style(
                     node.style, node.resolved_font_size, node.text);
                 props.runs = node.runs;
-                const txt::Metrics m =
-                    txt::measure(node.font, props, node.text, text_inner_w(node));
-                const bool same_height =
-                    std::fabs(m.height - old_h) <= 0.02f && m.lines == old_lines;
                 bool constrained = node.style.width.is_definite();
                 if (!constrained) {
                     for (NodeId cur = node.parent; cur != kInvalidNode;
@@ -239,6 +237,12 @@ void BindingEngine::apply_entry(Frame& frame, const Entry& e, bool record_damage
                         if (column_stretch || block) constrained = true;
                     }
                 }
+                const float measure_width =
+                    constrained ? text_inner_w(node) : 100000000.0f;
+                const txt::Metrics m =
+                    txt::measure(node.font, props, node.text, measure_width);
+                const bool same_height =
+                    std::fabs(m.height - old_h) <= 0.02f && m.lines == old_lines;
                 const bool width_changed = std::fabs(m.width - old_w) > 0.02f;
                 if (!same_height || (width_changed && !constrained)) {
                     layout_changed = true;

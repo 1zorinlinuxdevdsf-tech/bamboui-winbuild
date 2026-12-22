@@ -1,0 +1,29 @@
+#pragma once
+// Public API of the canvas component: wrap a Canvas2D (or a declarative
+// canvas/<id>.json preset) in a sized node integrated with Style/layout.
+
+#include <bamboo/canvas/Canvas2D.hpp>
+#include <bamboo/canvas/CanvasPreset.hpp>
+#include <bamboo/ui/element.hpp>
+
+#include <memory>
+#include <string>
+
+namespace bamboo::canvas {
+
+struct CanvasProps {
+    std::string preset = "rings";
+    float width = 0.0f;   // <= 0 uses preset width (or 320)
+    float height = 0.0f;  // <= 0 uses preset height (or 180)
+    float radius = -1.0f; // < 0 uses preset radius
+    float opacity = 1.0f;
+    float paint_hz = -1.0f; // < 0 keeps the canvas/preset cadence
+    bool paused = false;
+    // Optional app-owned canvas; when set the preset is ignored.
+    std::shared_ptr<Canvas2D> canvas{};
+};
+
+Element build(const CanvasProps& props);
+Element& attach(Element& element, std::shared_ptr<Canvas2D> canvas);
+
+} // namespace bamboo::canvas

@@ -1,0 +1,21 @@
+{
+  "id": "waves",
+  "schema": 1,
+  "name": "Waves",
+  "description": "Ondas sinusoidales apiladas con crestas luminosas y fondo sólido.",
+  "attribution": "Inspired by layered sine-wave background shaders (React Bits / Shadertoy community), MIT",
+  "license": "MIT",
+  "resolution_scale": 0.5,
+  "paint_hz": 30,
+  "entry": { "vertex": "vs_main", "fragment": "fs_main" },
+  "uniforms": {
+    "speed": { "type": "number", "default": 0.7, "min": 0.0, "max": 5.0, "slot": 0, "component": 0 },
+    "frequency": { "type": "number", "default": 3.2, "min": 0.2, "max": 12.0, "slot": 0, "component": 1 },
+    "amplitude": { "type": "number", "default": 0.18, "min": 0.0, "max": 0.5, "slot": 0, "component": 2 },
+    "line_width": { "type": "number", "default": 2.2, "min": 0.4, "max": 12.0, "slot": 0, "component": 3 },
+    "color_a": { "type": "color", "default": "#23d5ab", "slot": 1, "component": 0 },
+    "color_b": { "type": "color", "default": "#6a5cff", "slot": 2, "component": 0 },
+    "color_c": { "type": "color", "default": "#ffb86b", "slot": 3, "component": 0 },
+    "background": { "type": "color", "default": "#050914", "slot": 4, "component": 0 }
+  }
+}

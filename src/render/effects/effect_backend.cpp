@@ -30,6 +30,12 @@ void Renderer::execute_effect_op(const BlurOp& op, wgpu::CommandEncoder& encoder
         case EffectKind::BackdropFilter:
             execute_filter_op(op, encoder, globals_bg, scale);
             break;
+        case EffectKind::CustomSurface:
+            execute_custom_surface_op(op, encoder, globals_bg, scale);
+            break;
+        case EffectKind::CustomPost:
+            execute_custom_post_op(op, encoder, globals_bg, scale);
+            break;
         case EffectKind::None:
         default:
             break;

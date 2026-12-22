@@ -1,5 +1,7 @@
 #include <bamboo/components/effects/EffectsApi.hpp>
 
+#include <bamboo/effects/PostEffectChain.hpp>
+
 namespace bamboo::effects {
 
 Element& blur(Element& element, float sigma, float mask_top, float mask_bottom) {
@@ -47,6 +49,12 @@ Element& vibrancy(Element& element, float sigma, const Vibrancy& params) {
     effect.vibrancy = params;
     element.effect(effect);
     return element;
+}
+
+Element& post_process(Element& element, std::string_view effect_id,
+                      const std::vector<std::pair<std::string, double>>& numbers,
+                      const std::vector<std::pair<std::string, std::string>>& colors) {
+    return element.effect(effects::make_post_effect(effect_id, numbers, colors));
 }
 
 } // namespace bamboo::effects

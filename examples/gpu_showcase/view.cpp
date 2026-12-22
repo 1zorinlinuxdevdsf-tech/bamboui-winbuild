@@ -1,0 +1,332 @@
+#include "view.hpp"
+
+#include <bamboo/canvas/Canvas2D.hpp>
+#include <bamboo/canvas/CanvasPreset.hpp>
+#include <bamboo/components/aurora/AuroraApi.hpp>
+#include <bamboo/components/canvas/CanvasApi.hpp>
+#include <bamboo/components/count_up/CountUpApi.hpp>
+#include <bamboo/components/effects/EffectsApi.hpp>
+#include <bamboo/components/scene3d/Scene3DApi.hpp>
+#include <bamboo/components/shader_surface/ShaderSurfaceApi.hpp>
+#include <bamboo/components/shiny_text/ShinyTextApi.hpp>
+#include <bamboo/components/spotlight_card/SpotlightCardApi.hpp>
+#include <bamboo/components/tilted_card/TiltedCardApi.hpp>
+#include <bamboo/effects/PostEffectChain.hpp>
+#include <bamboo/scene3d/SceneLibrary.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <set>
+#include <vector>
+
+using namespace bamboo;
+
+namespace gpu_showcase {
+
+namespace {
+
+constexpr float kPagePad = 20.0f;
+constexpr float kCardWidth = 360.0f;
+constexpr float kMediaHeight = 168.0f;
+constexpr float kSceneHeight = 172.0f;
+
+Element label(std::string_view value, float size, Color color, FontWeight weight = FontWeight::Regular) {
+    Element el = text(std::string(value));
+    el.text_size(size).text_color(color).font_weight(weight).text_selectable(false)
+        .leading(1.25f).text_wrap(TextWrap::Wrap);
+    return el;
+}
+
+Element section_title(std::string_view title, std::string_view subtitle, const Theme& th) {
+    Element col = div();
+    col.flex_col().gap(2.0f).w(pct(100.0f)).shrink(0.0f);
+    col.child(label(title, 14.0f, th.fg, FontWeight::SemiBold));
+    col.child(label(subtitle, 10.5f, th.fg_muted));
+    return col;
+}
+
+Element card(std::string_view title, std::string_view note, Element content, const Theme& th,
+             std::string_view badge = {}) {
+    Element c = div();
+    c.flex_col().gap(8.0f).p(12.0f).rounded(th.radius_lg).bg(th.surface)
+        .border(1.0f, th.border).w(px(kCardWidth + 24.0f)).shrink(0.0f);
+    Element head = div();
+    head.flex().items_center().justify_between().gap(8.0f).w(pct(100.0f));
+    head.child(label(title, 11.5f, th.fg, FontWeight::Medium));
+    if (!badge.empty()) {
+        Element tag = div();
+        tag.flex().items_center().px(6.0f).py(2.0f).rounded(th.radius_xs)
+            .bg(th.surface_alt).border(1.0f, th.border);
+        tag.child(label(badge, 9.0f, th.fg_muted));
+        head.child(tag);
+    }
+    c.child(head);
+    c.child(content);
+    if (!note.empty()) c.child(label(note, 9.5f, th.fg_muted));
+    return c;
+}
+
+std::shared_ptr<canvas::Canvas2D> make_showcase_canvas() {
+    auto c = std::make_shared<canvas::Canvas2D>();
+    c->set_paint_hz(30.0f);
+    c->set_animation_callback([](canvas::Canvas2D& g, double time) {
+        const float t = float(time);
+        g.clear();
+        g.save();
+        g.set_fill_linear(0.0f, 0.0f, kCardWidth, kMediaHeight,
+                          {{0.0f, rgb(0x0b1020)}, {1.0f, rgb(0x17103a)}});
+        g.fill_round_rect(0.0f, 0.0f, kCardWidth, kMediaHeight, 10.0f);
+
+        // Radial halo behind the rings.
+        g.set_fill(canvas::Paint::radial(kCardWidth * 0.5f, kMediaHeight * 0.5f, 86.0f,
+                                 {{0.0f, with_alpha(rgb(0x7c5cff), 0.32f)},
+                                  {1.0f, with_alpha(rgb(0x7c5cff), 0.0f)}}));
+        g.fill_circle(kCardWidth * 0.5f, kMediaHeight * 0.5f, 86.0f);
+
+        // Rotating arc + pulsing rings.
+        g.set_fill(canvas::Paint::none());
+        g.set_stroke(rgb(0x7c5cff));
+        g.set_line_width(3.0f);
+        g.begin_path();
+        g.arc(kCardWidth * 0.5f, kMediaHeight * 0.5f, 48.0f + 5.0f * std::sin(t * 2.0f), 0.0f,
+              6.2831853f, false);
+        g.stroke();
+        g.set_stroke(rgb(0x2ee6d6));
+        g.set_line_width(2.0f);
+        g.begin_path();
+        g.arc(kCardWidth * 0.5f, kMediaHeight * 0.5f, 32.0f, t, t + 4.4f, false);
+        g.stroke();
+        g.set_stroke(rgb(0xffb86b));
+        g.begin_path();
+        g.arc(kCardWidth * 0.5f, kMediaHeight * 0.5f, 18.0f, -t * 1.4f, -t * 1.4f + 3.0f, false);
+        g.stroke();
+
+        // Rotating 5-point star path.
+        std::vector<canvas::CanvasPoint> star;
+        star.reserve(10);
+        for (int i = 0; i < 10; ++i) {
+            const float r = (i % 2 == 0) ? 13.0f : 6.0f;
+            const float a = t * 0.8f + float(i) * 3.14159265f / 5.0f;
+            star.push_back({kCardWidth * 0.5f + std::cos(a) * r,
+                            kMediaHeight * 0.5f + std::sin(a) * r});
+        }
+        g.set_fill(rgb(0xffd166));
+        g.fill_polygon(star);
+
+        // Gradient chip + text via the existing text stack.
+        g.set_fill(canvas::Paint::linear(14.0f, 0.0f, 104.0f, 0.0f,
+                                 {{0.0f, rgb(0x7c5cff)}, {1.0f, rgb(0x2ee6d6)}}));
+        g.fill_round_rect(14.0f, 14.0f, 92.0f, 18.0f, 6.0f);
+        g.set_font(11.0f, true);
+        g.set_text_align(canvas::CanvasTextAlign::Left);
+        g.set_fill(rgb(0xf2f2f2));
+        g.fill_text("Canvas2D · SDF batch", 14.0f, kMediaHeight - 14.0f);
+        g.restore();
+    });
+    return c;
+}
+
+} // namespace
+
+Theme theme() {
+    Theme t = Theme::dark();
+    t.bg = rgb(0x05060a);
+    t.surface = rgb(0x0b0d14);
+    t.surface_alt = rgb(0x111522);
+    t.fg = rgb(0xf2f4f8);
+    t.fg_muted = rgb(0x9aa3b5);
+    t.border = rgb(0x1d2333);
+    t.primary = rgb(0x7c5cff);
+    t.primary_fg = colors::white;
+    t.danger = rgb(0xff6b8a);
+    t.success = rgb(0x2ee6d6);
+    t.shadow_color = rgba(0x000000, 170);
+    t.radius_lg = 12.0f;
+    return t;
+}
+
+Element build(Ui& ui) {
+    const Theme& th = ui.theme();
+    Element root = ui.components().create(
+        "base", ui,
+        Props{}.set("padding", double(kPagePad)).set("gap", 14.0).set("scrollbar_width", 4.0)
+            .set("scrollbar_hover_width", 6.0).set("scrollbar_color", "#6e768a"));
+
+    Element title = text("GPU · Canvas2D · Scene3D");
+    title.text_size(19.0f).font_weight(FontWeight::SemiBold).text_color(th.fg)
+        .text_selectable(false).line_clamp(1).text_wrap(TextWrap::NoWrap);
+    root.child(title);
+    root.child(label("Módulos GPU públicos, shader surfaces data-driven, canvas vectorial, escena 3D con profundidad, post-proceso WGSL y 5 componentes portados.",
+                     10.5f, th.fg_muted));
+
+    // ── 1. Shader surface presets (data-driven) ────────────────────────────
+    root.child(section_title("1 · Shader Surface presets",
+                             "shaders/surfaces/<id>.json + .wgsl embebidos; render offscreen tamaño nodo×escala, daño local y paint_hz.",
+                             th));
+    shadersurface::library().load();
+    std::vector<const shadersurface::ShaderSurfaceManifest*> presets =
+        shadersurface::library().presets();
+    std::sort(presets.begin(), presets.end(),
+              [](const auto* a, const auto* b) { return a->id < b->id; });
+    Element shader_grid = div();
+    shader_grid.grid().grid_cols(3).gap(12.0f).w(pct(100.0f));
+    for (const shadersurface::ShaderSurfaceManifest* preset : presets) {
+        shadersurface::ShaderSurfaceProps sp;
+        sp.preset = preset->id;
+        sp.width = kCardWidth;
+        sp.height = 138.0f;
+        sp.radius = 10.0f;
+        Element surface = shadersurface::build(sp);
+        shader_grid.child(card(preset->name,
+                               preset->attribution.empty() ? preset->description
+                                                           : preset->attribution,
+                               surface, th, preset->id));
+    }
+    root.child(shader_grid);
+
+    // ── 2. Canvas2D + Scene3D ──────────────────────────────────────────────
+    root.child(section_title("2 · Canvas2D nativo y Scene3D",
+                             "Canvas2D compila primitivas al batch SDF/triángulos/glifos; Scene3D renderiza offscreen con depth buffer y materiales custom.",
+                             th));
+    Element media_grid = div();
+    media_grid.grid().grid_cols(3).gap(12.0f).w(pct(100.0f));
+    {
+        canvas::CanvasProps cp;
+        cp.width = kCardWidth;
+        cp.height = kMediaHeight;
+        cp.radius = 10.0f;
+        cp.canvas = make_showcase_canvas();
+        Element canvas_el = canvas::build(cp);
+        media_grid.child(card("Canvas2D animado (30 Hz)", "request_redraw / callback paint_hz / gradientes / texto / paths", canvas_el, th, "canvas"));
+    }
+    {
+        scene3d::Scene3DProps sp;
+        sp.preset = "demo_cube";
+        sp.width = kCardWidth;
+        sp.height = kSceneHeight;
+        sp.radius = 10.0f;
+        media_grid.child(card("Scene3D · demo_cube", "depth buffer · luz direccional + puntual · cubo/esfera/plano", scene3d::build(sp), th, "scene3d"));
+    }
+    {
+        scene3d::Scene3DProps sp;
+        sp.preset = "demo_custom";
+        sp.width = kCardWidth;
+        sp.height = kSceneHeight;
+        sp.radius = 10.0f;
+        media_grid.child(card("Scene3D · demo_custom", "material custom con fragment WGSL (fresnel iridiscente)", scene3d::build(sp), th, "scene3d"));
+    }
+    root.child(media_grid);
+
+    // ── 3. Post-process effects ────────────────────────────────────────────
+    root.child(section_title("3 · Post-proceso WGSL data-driven",
+                             "shaders/effects/<id>/effect.json con pases ping-pong; integrado con Element::effect y post_process().",
+                             th));
+    Element fx_grid = div();
+    fx_grid.grid().grid_cols(3).gap(12.0f).w(pct(100.0f));
+    auto effect_panel = [&](std::string_view title, std::string_view subtitle) {
+        Element panel = div();
+        panel.flex_col().items_center().justify_center().gap(4.0f)
+            .w(px(kCardWidth)).h(px(116.0f)).rounded(10.0f)
+            .bg_gradient(rgb(0x2a1f6e), rgb(0x0f7c8a), 35.0f)
+            .border(1.5f, with_alpha(rgb(0xffffff), 0.28f)).clip();
+        panel.child(label(title, 20.0f, colors::white, FontWeight::Bold));
+        panel.child(label(subtitle, 10.0f, with_alpha(colors::white, 0.8f)));
+        return panel;
+    };
+    {
+        Element panel = effect_panel("CRT", "scanlines + curvatura + aberración");
+        effects::post_process(panel, "crt", {{"scanline_intensity", 0.28}, {"curvature", 0.16}, {"scanline_count", 32.0}});
+        fx_grid.child(card("Post effect · crt", "1 pase · curvatura, scanlines, aberración, viñeta", panel, th, "shaders/effects/crt"));
+    }
+    {
+        Element panel = effect_panel("DITHER", "posterize + Bayer 4×4");
+        effects::post_process(panel, "dither",
+                              {{"levels", 5.0}, {"pixel_size", 1.5}, {"dither_amount", 0.65},
+                               {"tint", 0.7}},
+                              {{"color_a", "#0b0d12"}, {"color_b", "#f2f2f2"}});
+        fx_grid.child(card("Post effect · dither", "1 pase · duotono y dithering ordenado", panel, th, "shaders/effects/dither"));
+    }
+    {
+        Element panel = effect_panel("BLOOM", "3 pases ping-pong + viñeta");
+        effects::post_process(panel, "bloom",
+                              {{"threshold", 0.45}, {"intensity", 1.4}, {"radius", 2.2}});
+        fx_grid.child(card("Post effect · bloom", "3 pases: bright → blur → composite", panel, th, "shaders/effects/bloom"));
+    }
+    root.child(fx_grid);
+
+    // ── 4. Five ported components ──────────────────────────────────────────
+    root.child(section_title("4 · Componentes portados de React Bits (MIT + Commons Clause v1.0)",
+                             "Aurora · TiltedCard · ShinyText · CountUp · SpotlightCard — props data-driven, animaciones y atribución en sus manifiestos.",
+                             th));
+    Element ported_grid = div();
+    ported_grid.grid().grid_cols(3).gap(12.0f).w(pct(100.0f));
+    {
+        Props p;
+        p.set("width", double(kCardWidth)).set("height", 145.0).set("radius", 10.0);
+        ported_grid.child(card("aurora", "shader surface preset 'aurora' + colores/amplitud data-driven",
+                               ui.components().create("aurora", ui, p), th, "React Bits"));
+    }
+    {
+        Element host = div();
+        host.flex().items_center().justify_center().w(px(kCardWidth)).h(px(145.0f))
+            .rounded(10.0f).bg(rgb(0x0b0d14)).border(1.0f, th.border);
+        shinytext::ShinyTextProps sp;
+        sp.text = "SHINY TEXT";
+        sp.size = 30.0f;
+        sp.color = "#8b93a7";
+        sp.shine_color = "#ffffff";
+        Element shiny = shinytext::build(sp, &ui);
+        host.child(shiny);
+        ported_grid.child(card("shiny_text", "gradiente animado CSS clip shiny_text/loop/shine sobre glifos",
+                               host, th, "React Bits"));
+    }
+    {
+        Element host = div();
+        host.flex_col().items_center().justify_center().gap(4.0f).w(px(kCardWidth)).h(px(145.0f))
+            .rounded(10.0f).bg(rgb(0x0b0d14)).border(1.0f, th.border);
+        countup::CountUpProps cp;
+        cp.name = "showcase_count";
+        cp.from = 0.0;
+        cp.to = 12345.0;
+        cp.duration = 2.2f;
+        cp.delay = 0.1f;
+        cp.easing = "out_cubic";
+        cp.prefix = "$";
+        cp.suffix = " USD";
+        cp.size = 28.0f;
+        cp.color = "#f2f4f8";
+        cp.auto_play = true;
+        host.child(countup::build(cp, ui));
+        host.child(label("Signal + bind_text retenido · easing del runtime", 9.5f, th.fg_muted));
+        ported_grid.child(card("count_up", "contador con formato + easing data-driven",
+                               host, th, "React Bits"));
+    }
+    {
+        Element host = div();
+        host.w(px(kCardWidth)).h(px(166.0f));
+        auto built = tiltedcard::build_with_state(tiltedcard::TiltedCardProps{
+            .width = kCardWidth, .height = 166.0f, .radius = 10.0f,
+            .title = "TiltedCard", .subtitle = "Hover me · transform 3D real"});
+        host.child(built.element);
+        ported_grid.child(card("tilted_card", "rotateX/rotateY + perspectiva + glare radial con Signals",
+                               host, th, "React Bits"));
+    }
+    {
+        Element host = div();
+        host.w(px(kCardWidth)).h(px(166.0f));
+        auto built = spotlightcard::build_with_state(spotlightcard::SpotlightCardProps{
+            .width = kCardWidth, .height = 156.0f, .radius = 10.0f,
+            .title = "SpotlightCard", .subtitle = "Move the pointer · radial SDF light"});
+        host.child(built.element);
+        ported_grid.child(card("spotlight_card", "gradiente radial + bindings retenidos + ripple CSS al click",
+                               host, th, "React Bits"));
+    }
+    root.child(ported_grid);
+
+    root.child(label("Fuentes: React Bits (David Haz) — MIT + Commons Clause License Condition v1.0 · https://reactbits.dev · ver docs/guides/porting-reactbits.md",
+                     9.5f, th.fg_muted));
+    return root;
+}
+
+} // namespace gpu_showcase

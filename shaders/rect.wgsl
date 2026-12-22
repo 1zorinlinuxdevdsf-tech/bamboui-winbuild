@@ -480,11 +480,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         if (interior) {
             var fill_color = in.color;
             if (in.params.z > 0.0) {
-                let axis = in.grad_axis.xy;
-                let local = (in.world - vec2<f32>(in.rect.x, in.rect.y)) /
-                            max(size, vec2<f32>(0.0001, 0.0001));
-                let t = clamp(dot(local - vec2<f32>(0.5), axis) + 0.5, 0.0, 1.0);
-                fill_color = mix(in.grad_from, in.grad_to, t);
+                fill_color = gradient_color_v(in, lw);
             }
             return fill_color;
         }

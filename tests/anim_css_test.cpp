@@ -1194,8 +1194,13 @@ void test_embedded_and_runtime() {
         check(!clip->trigger.empty(), ("trigger " + clip->id).c_str());
         if (clip->is_css()) {
             ++css_count;
-            check(clip->scope == "global" && clip->target == "*",
-                  ("css example scope/target " + clip->id).c_str());
+            if (clip->scope == "global") {
+                check(clip->target == "*",
+                      ("global css example target " + clip->id).c_str());
+            } else {
+                check(clip->allows(clip->scope),
+                      ("component css clip allows its scope " + clip->id).c_str());
+            }
             check(clip->css->valid(), ("css data valid " + clip->id).c_str());
             check(!clip->css->properties().empty(), ("css properties " + clip->id).c_str());
             check(clip->paints_motion(), ("css clip paints " + clip->id).c_str());

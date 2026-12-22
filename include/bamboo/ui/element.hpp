@@ -163,6 +163,33 @@ public:
     }
     Element& opacity(float v) { st().opacity = v; return *this; }
 
+    // CSS background-clip:text: fills glyphs with the style gradient instead
+    // of text_color. Accepts a ready Gradient (up to 4 stops, linear/radial)
+    // so animated gradients from CSS clips drive text directly.
+    Element& text_gradient(const Gradient& gradient) {
+        st().text_gradient = true;
+        st().gradient = gradient;
+        return *this;
+    }
+    Element& text_gradient(Color from, Color to, float angle = 0.0f) {
+        Gradient g;
+        g.from = from; g.to = to; g.angle = angle; g.enabled = true;
+        return text_gradient(g);
+    }
+    Element& disable_text_gradient() {
+        st().text_gradient = false;
+        return *this;
+    }
+
+    // Attaches a GPU custom paint source (shader surface, Canvas2D, Scene3D)
+    // that paints this node's box. The renderer composes it with the node's
+    // Style (opacity, transform, clip-path, radius, filters) and tracks local
+    // damage from the source signature.
+    Element& custom_paint(std::shared_ptr<const CustomPaintSource> source) {
+        detail::frame().node(m_id).custom_paint = std::move(source);
+        return *this;
+    }
+
     // Backdrop effect (see components/effects). `blur` is the gaussian sigma.
     Element& effect(Effect value) { st().effect = value; return *this; }
     Element& blur(float sigma) {

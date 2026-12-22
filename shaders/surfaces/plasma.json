@@ -1,0 +1,21 @@
+{
+  "id": "plasma",
+  "schema": 1,
+  "name": "Plasma",
+  "description": "Plasma clásico de campos senoidales cruzados con warp de color y contraste configurable.",
+  "attribution": "Inspired by classic ShaderToy plasma shaders (https://www.shadertoy.com/), MIT-style educational shaders",
+  "license": "MIT",
+  "resolution_scale": 0.5,
+  "paint_hz": 30,
+  "entry": { "vertex": "vs_main", "fragment": "fs_main" },
+  "uniforms": {
+    "speed": { "type": "number", "default": 0.8, "min": 0.0, "max": 6.0, "slot": 0, "component": 0 },
+    "scale": { "type": "number", "default": 2.4, "min": 0.2, "max": 10.0, "slot": 0, "component": 1 },
+    "warp": { "type": "number", "default": 1.0, "min": 0.0, "max": 4.0, "slot": 0, "component": 2 },
+    "contrast": { "type": "number", "default": 1.0, "min": 0.2, "max": 3.0, "slot": 0, "component": 3 },
+    "color_a": { "type": "color", "default": "#ff2f7d", "slot": 1, "component": 0 },
+    "color_b": { "type": "color", "default": "#2f6bff", "slot": 2, "component": 0 },
+    "color_c": { "type": "color", "default": "#1de9b6", "slot": 3, "component": 0 },
+    "background": { "type": "color", "default": "#04050a", "slot": 4, "component": 0 }
+  }
+}

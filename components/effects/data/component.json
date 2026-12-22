@@ -3,7 +3,7 @@
   "name": "Effects",
   "version": "0.1.0",
   "entry": "effects",
-  "description": "Backdrop and surface effects. blur blurs what is painted behind the node (CSS backdrop-filter) with an optional vertical mask gradient; liquid_glass bends, magnifies, splits and tints the backdrop with real refraction; grain textures the node's own painted content with film noise and ordered dithering; border_beam draws an animated gradient border with an optional travelling arc and glow; vibrancy turns the backdrop blur into a material with saturation, brightness, contrast and a tint. All respect the node's rounded corners and clip.",
+  "description": "Backdrop and surface effects. blur blurs what is painted behind the node (CSS backdrop-filter) with an optional vertical mask gradient; liquid_glass bends, magnifies, splits and tints the backdrop with real refraction; grain textures the node's own painted content with film noise and ordered dithering; border_beam draws an animated gradient border with an optional travelling arc and glow; vibrancy turns the backdrop blur into a material with saturation, brightness, contrast and a tint. All respect the node's rounded corners and clip. When kind is custom/post_process, custom_effect names an effect under shaders/effects/ and custom_params is an optional JSON object of uniform overrides.",
   "props": {
     "kind": {
       "type": "string",
@@ -156,6 +156,14 @@
     "vibrancy_tint_opacity": {
       "type": "number",
       "default": 0.0
+    },
+    "custom_effect": {
+      "type": "string",
+      "default": ""
+    },
+    "custom_params": {
+      "type": "string",
+      "default": ""
     }
   },
   "animations": {

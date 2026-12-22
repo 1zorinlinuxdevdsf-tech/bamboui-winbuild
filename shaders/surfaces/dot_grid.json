@@ -1,0 +1,20 @@
+{
+  "id": "dot_grid",
+  "schema": 1,
+  "name": "Dot Grid",
+  "description": "Rejilla de puntos con pulso senoidal y resplandor alrededor del puntero local.",
+  "attribution": "Inspired by React Bits DotGrid / Magic UI grid backgrounds (MIT)",
+  "license": "MIT",
+  "resolution_scale": 0.5,
+  "paint_hz": 30,
+  "entry": { "vertex": "vs_main", "fragment": "fs_main" },
+  "uniforms": {
+    "cell_size": { "type": "number", "default": 22.0, "min": 6.0, "max": 96.0, "slot": 0, "component": 0 },
+    "dot_radius": { "type": "number", "default": 1.7, "min": 0.4, "max": 8.0, "slot": 0, "component": 1 },
+    "speed": { "type": "number", "default": 1.0, "min": 0.0, "max": 5.0, "slot": 0, "component": 2 },
+    "pointer_radius": { "type": "number", "default": 90.0, "min": 0.0, "max": 400.0, "slot": 0, "component": 3 },
+    "color_dot": { "type": "color", "default": "#8b93a7", "slot": 1, "component": 0 },
+    "color_glow": { "type": "color", "default": "#7c5cff", "slot": 2, "component": 0 },
+    "background": { "type": "color", "default": "#080a10", "slot": 3, "component": 0 }
+  }
+}

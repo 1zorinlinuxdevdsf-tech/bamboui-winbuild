@@ -2,6 +2,8 @@
 #include "paint_bounds.hpp"
 
 #include "bamboo_shaders.hpp"
+#include "gpu/bridge.hpp"
+#include <bamboo/canvas/Canvas2D.hpp>
 #include "bamboo_shaders_spirv.hpp"
 
 #include <bamboo/core/bench.hpp>
@@ -155,10 +157,8 @@ void write_gradient_fields(float from[4], float to[4], float axis[4],
     const bool radial = g.kind == GradientKind::Radial;
     Color q0 = stops[0], q1 = stops[count - 1], m0 = stops[count > 2 ? 1 : 0],
           m1 = stops[count > 3 ? 2 : count - 1];
-    float p0 = positions[0], p1 = positions[1];
     if (count == 3) {
         q1 = stops[2];
-        p1 = positions[2];
         m0 = stops[1];
         pos[0] = positions[0]; pos[1] = positions[1]; pos[2] = positions[2]; pos[3] = positions[2];
         // shader 3-stop path: p.x start, p.y mid, p.z end
@@ -508,6 +508,13 @@ namespace {
 // snapshot walk lets us skip the entire damage-tracking pass (DFS paths,
 // per-node paint hashes, unordered_map churn) instead of paying for it and
 // throwing the result away.
+bool frame_has_custom_paint(const Frame& frame) {
+    for (NodeId id = 0; id < frame.node_count(); ++id) {
+        if (frame.node(id).custom_paint) return true;
+    }
+    return false;
+}
+
 bool frame_has_any_effect(const Frame& frame) {
     for (NodeId id = 0; id < frame.node_count(); ++id) {
         const Node& n = frame.node(id);
@@ -589,6 +596,8 @@ bool Renderer::init(wgpu::Device device, wgpu::Queue queue, wgpu::TextureFormat 
     m_format = format;
     m_allow_undefined_load =
         bool(device.HasFeature(wgpu::FeatureName::DawnAllowUndefinedLoadStoreOp));
+    m_gpu = std::make_shared<bamboo::gpu::Device>(bamboo::gpu::bridge::wrap_wgpu_device(m_instance, device, queue, format));
+    m_gpu_pipelines = m_gpu ? m_gpu->create_pipeline_cache() : nullptr;
 
     const bool use_spirv = std::getenv("BAMBOO_SPIRV") != nullptr;
     wgpu::ShaderModule rect_vs, rect_fs, text_vs, text_fs;
@@ -639,7 +648,7 @@ bool Renderer::init(wgpu::Device device, wgpu::Queue queue, wgpu::TextureFormat 
     m_rect_layout = device.CreateBindGroupLayout(&rect_layout_desc);
 
     // ── text bind group layout ──────────────────────────────────────────────
-    wgpu::BindGroupLayoutEntry text_entries[4]{};
+    wgpu::BindGroupLayoutEntry text_entries[5]{};
     text_entries[0].binding = 0;
     text_entries[0].visibility = stages(wgpu::ShaderStage::Vertex, wgpu::ShaderStage::Fragment);
     text_entries[0].buffer.type = wgpu::BufferBindingType::Uniform;
@@ -654,9 +663,12 @@ bool Renderer::init(wgpu::Device device, wgpu::Queue queue, wgpu::TextureFormat 
     text_entries[3].binding = 3;
     text_entries[3].visibility = wgpu::ShaderStage::Fragment;
     text_entries[3].sampler.type = wgpu::SamplerBindingType::Filtering;
+    text_entries[4].binding = 4;
+    text_entries[4].visibility = wgpu::ShaderStage::Fragment;
+    text_entries[4].buffer.type = wgpu::BufferBindingType::ReadOnlyStorage;
 
     wgpu::BindGroupLayoutDescriptor text_layout_desc{};
-    text_layout_desc.entryCount = 4;
+    text_layout_desc.entryCount = 5;
     text_layout_desc.entries = text_entries;
     m_text_layout = device.CreateBindGroupLayout(&text_layout_desc);
 
@@ -789,6 +801,15 @@ bool Renderer::init(wgpu::Device device, wgpu::Queue queue, wgpu::TextureFormat 
     m_glyph_buffer = device.CreateBuffer(&dummy);
     m_glyph_capacity = dummy.size;
 
+    // Text gradients live in a small storage buffer indexed by glyph.
+    wgpu::BufferDescriptor grad_desc{};
+    grad_desc.label = "bamboo text gradients";
+    grad_desc.size = 8192;
+    grad_desc.usage = buffer_usage(wgpu::BufferUsage::Storage, wgpu::BufferUsage::CopyDst);
+    m_text_gradient_buffer = device.CreateBuffer(&grad_desc);
+    m_text_gradient_capacity = grad_desc.size;
+    m_text_gradients.reserve(64u * 32u);
+
     dummy.size = kImageStride;
     m_image_buffer = device.CreateBuffer(&dummy);
     m_image_capacity = dummy.size;
@@ -880,7 +901,7 @@ void Renderer::ensure_buffers(size_t rect_count, size_t glyph_count, size_t imag
         m_image_bg_ready = false;
     }
 
-    const uint64_t tri_bytes = std::max<uint64_t>(24, tri_vertex_count * 24);
+    const uint64_t tri_bytes = std::max<uint64_t>(36, tri_vertex_count * 36);
     if (tri_bytes > m_tri_capacity) {
         uint64_t size = m_tri_capacity ? m_tri_capacity : 24 * 1024;
         while (size < tri_bytes) size *= 2;
@@ -1311,7 +1332,7 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
             split.glyphs = glyphs.size();
             split.images = images.size();
             split.rasters = rasters.size();
-            split.tris = tris.size();
+            split.tris = tris.size() / 9;
             blurs.push_back(split);
             pending = false;
             area = Rect{};
@@ -1336,7 +1357,8 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
     // open a backdrop barrier here.
     const bool effective_legacy =
         paint_style.effect.enabled() && paint_style.filter.empty() &&
-        paint_style.backdrop_filter.empty();
+        paint_style.backdrop_filter.empty() &&
+        paint_style.effect.kind != EffectKind::CustomPost;
     const bool grain_post =
         paint_style.effect.enabled() && paint_style.effect.kind == EffectKind::Grain;
     const bool beam_post =
@@ -1377,7 +1399,7 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
             op.glyphs = glyphs.size();
             op.images = images.size();
             op.rasters = rasters.size();
-            op.tris = tris.size();
+            op.tris = tris.size() / 9;
             op.node_id = id;
             bench::counters().blur_ops += 1;
             blurs.push_back(op);
@@ -1415,7 +1437,7 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
             op.glyphs = glyphs.size();
             op.images = images.size();
             op.rasters = rasters.size();
-            op.tris = tris.size();
+            op.tris = tris.size() / 9;
             op.node_id = id;
             bench::counters().blur_ops += 1;
             blurs.push_back(op);
@@ -1426,7 +1448,8 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
         auto over = [](Color under, Color c) {
             return mix(under, Color{c.r, c.g, c.b, 255}, float(c.a) / 255.0f);
         };
-        if (paint_style.gradient.enabled) {
+        const bool gradient_as_text = paint_style.text_gradient && paint_style.gradient.enabled;
+        if (paint_style.gradient.enabled && !gradient_as_text) {
             m_paint_surface = over(m_paint_surface,
                                    mix(paint_style.gradient.from, paint_style.gradient.to, 0.5f));
         } else if (paint_style.bg.visible()) {
@@ -1437,7 +1460,8 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
     if (on_screen(box)) {
         // Text nodes may have a surface too (inputs rely on this). A gradient
         // counts as a background even when the flat colour is transparent.
-        const bool has_bg = paint_style.bg.visible() || paint_style.gradient.enabled;
+        const bool gradient_painted = paint_style.gradient.enabled && !paint_style.text_gradient;
+        const bool has_bg = paint_style.bg.visible() || gradient_painted;
         const bool has_border =
             paint_style.border_width > 0.0f &&
             (paint_style.border_color.visible() ||
@@ -1450,7 +1474,7 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
         // every visible pixel exactly as before).
         const bool opaque_fill =
             (!m_partial || damage_intersects(box)) && op >= 0.999999f &&
-            (paint_style.gradient.enabled
+            (gradient_painted
                  ? (paint_style.gradient.from.a == 255 && paint_style.gradient.to.a == 255)
                  : paint_style.bg.a == 255);
         const float max_fill_radius =
@@ -1612,7 +1636,7 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
                 instance.shape[3] = 1.0f + p2;
             }
             const Gradient& grad = paint_style.gradient;
-            if (grad.enabled) {
+            if (grad.enabled && !paint_style.text_gradient) {
                 write_gradient_fields(instance.grad_from, instance.grad_to,
                                       instance.grad_axis, instance.grad_mid0,
                                       instance.grad_mid1, instance.grad_pos,
@@ -1999,6 +2023,19 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
                                 sc.b / 255.0f, sc.a / 255.0f, clip, has_clip, tris);
         }
         const txt::CaretPosition caret_position = txt::caret_position(layout, node.caret);
+        uint32_t text_grad_id = 0;
+        if (paint_style.text_gradient && paint_style.gradient.enabled && !node.text.empty()) {
+            const size_t base = m_text_gradients.size();
+            m_text_gradients.resize(base + 32u, 0.0f);
+            float* out = m_text_gradients.data() + base;
+            out[0] = node.rect.x;
+            out[1] = node.rect.y;
+            out[2] = node.rect.w;
+            out[3] = node.rect.h;
+            write_gradient_fields(out + 4, out + 8, out + 28, out + 12, out + 16,
+                                  out + 20, out + 24, paint_style.gradient, op);
+            text_grad_id = uint32_t(base / 32u) + 1u;
+        }
         for (size_t i = 0; i < layout.lines.size(); ++i) {
             const txt::Line& line = layout.lines[i];
             float x = base_x;
@@ -2081,6 +2118,7 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
                 write_color(instance.color, color_for(run), op);
                 write_clip(instance.clip, clip, has_clip);
                 instance.params[0] = entry->color ? 1.0f : 0.0f;
+                if (text_grad_id != 0u) instance.params[2] = float(text_grad_id);
                 apply_glyph_xform(instance);
                 glyphs.push_back(instance);
             }
@@ -2102,6 +2140,75 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
             const float caret_x = snap_pixel(base_x, scale);
             const float caret_y = snap_pixel(base_y + 2.0f, scale);
             fill_rect(caret_x, caret_y, caret_w, caret_h, Radius4{}, text_color);
+        }
+    }
+
+    // Custom GPU surface (shader surface, Canvas2D, Scene3D): emit a barrier
+    // right before children so content paints above it in exact tree order.
+    if (node.custom_paint) {
+        node.custom_paint->prepare(now_seconds);
+        const Rect visible = has_clip ? intersect_rect(box, clip) : box;
+        if (on_screen(box) && visible.w > 0.0f && visible.h > 0.0f &&
+            (!m_partial || damage_intersects(box))) {
+            if (node.custom_paint->kind() == CustomPaintKind::Canvas2D) {
+                paint_canvas_batches(
+                    static_cast<const canvas::Canvas2D&>(*node.custom_paint), box, node.rect,
+                    paint_style, opacity * paint_style.opacity, any_xform, node_xform, clip,
+                    has_clip, scale, now_seconds, rects, glyphs, images, rasters,
+                    raster_images, tris);
+            } else if (node.custom_paint->failed()) {
+                Color fill_c = theme.danger;
+                fill_c.a = 80;
+                fill(box, paint_style.radius, fill_c, theme.danger, 1.0f);
+            } else {
+                BlurOp op{};
+                op.kind = EffectKind::CustomSurface;
+                op.rect[0] = visible.x;
+                op.rect[1] = visible.y;
+                op.rect[2] = visible.w;
+                op.rect[3] = visible.h;
+                op.node[0] = box.x;
+                op.node[1] = box.y;
+                op.node[2] = box.w;
+                op.node[3] = box.h;
+                op.radius[0] = paint_style.radius.tl;
+                op.radius[1] = paint_style.radius.tr;
+                op.radius[2] = paint_style.radius.br;
+                op.radius[3] = paint_style.radius.bl;
+                if (has_clip) {
+                    op.clip[0] = clip.x;
+                    op.clip[1] = clip.y;
+                    op.clip[2] = clip.w;
+                    op.clip[3] = clip.h;
+                }
+                op.custom_source = node.custom_paint.get();
+                op.custom_opacity = opacity * paint_style.opacity;
+                op.custom_xform = node_xform;
+                op.custom_has_xform = any_xform;
+                op.custom_clip_path = paint_style.clip_path;
+                op.custom_layout_rect = node.rect;
+                op.custom_pointer = frame.pointer();
+                op.custom_time = now_seconds;
+                op.custom_theme[0] = theme.bg;
+                op.custom_theme[1] = theme.surface;
+                op.custom_theme[2] = theme.fg;
+                op.custom_theme[3] = theme.primary;
+                op.custom_error_color = theme.danger;
+                if (node.custom_paint->uses_pointer()) m_pointer_effects = true;
+                const float hz = node.custom_paint->paint_hz();
+                if (node.custom_paint->animated() && hz > 0.0f) {
+                    m_next_animation_time =
+                        std::min(m_next_animation_time, now_seconds + 1.0 / double(hz));
+                }
+                op.rects = rects.size();
+                op.glyphs = glyphs.size();
+                op.images = images.size();
+                op.rasters = rasters.size();
+                op.tris = tris.size() / 9;
+                op.node_id = id;
+                bench::counters().blur_ops += 1;
+                blurs.push_back(op);
+            }
         }
     }
 
@@ -2198,7 +2305,7 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
             op.glyphs = glyphs.size();
             op.images = images.size();
             op.rasters = rasters.size();
-            op.tris = tris.size();
+            op.tris = tris.size() / 9;
             op.node_id = id;
             bench::counters().blur_ops += 1;
             blurs.push_back(op);
@@ -2248,7 +2355,7 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
             op.glyphs = glyphs.size();
             op.images = images.size();
             op.rasters = rasters.size();
-            op.tris = tris.size();
+            op.tris = tris.size() / 9;
             op.node_id = id;
             bench::counters().blur_ops += 1;
             blurs.push_back(op);
@@ -2303,7 +2410,51 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
             op.glyphs = glyphs.size();
             op.images = images.size();
             op.rasters = rasters.size();
-            op.tris = tris.size();
+            op.tris = tris.size() / 9;
+            op.node_id = id;
+            bench::counters().blur_ops += 1;
+            blurs.push_back(op);
+        }
+    }
+
+    // Data-driven post-process chain barrier (shaders/effects/<id>): post
+    // content like grain, runs arbitrary ping-pong WGSL passes over the node.
+    if (paint_style.effect.enabled() && paint_style.effect.kind == EffectKind::CustomPost &&
+        on_screen(box)) {
+        const Rect visible = has_clip ? intersect_rect(box, clip) : box;
+        if (visible.w > 0.0f && visible.h > 0.0f) {
+            BlurOp op{};
+            op.rect[0] = visible.x;
+            op.rect[1] = visible.y;
+            op.rect[2] = visible.w;
+            op.rect[3] = visible.h;
+            op.node[0] = box.x;
+            op.node[1] = box.y;
+            op.node[2] = box.w;
+            op.node[3] = box.h;
+            op.kind = EffectKind::CustomPost;
+            op.radius[0] = paint_style.radius.tl;
+            op.radius[1] = paint_style.radius.tr;
+            op.radius[2] = paint_style.radius.br;
+            op.radius[3] = paint_style.radius.bl;
+            op.mask_top = paint_style.effect.mask_top;
+            op.mask_bottom = paint_style.effect.mask_bottom;
+            op.surface = m_paint_surface;
+            if (has_clip) {
+                op.clip[0] = clip.x;
+                op.clip[1] = clip.y;
+                op.clip[2] = clip.w;
+                op.clip[3] = clip.h;
+            }
+            std::snprintf(op.post_effect_id, sizeof(op.post_effect_id), "%s",
+                          paint_style.effect.post_effect_id.c_str());
+            for (int i = 0; i < 32; ++i) op.post_params[i] = paint_style.effect.post_params[i];
+            op.custom_time = now_seconds;
+            op.rects = rects.size();
+            op.glyphs = glyphs.size();
+            op.images = images.size();
+            op.rasters = rasters.size();
+            op.tris = tris.size() / 9;
             op.node_id = id;
             bench::counters().blur_ops += 1;
             blurs.push_back(op);
@@ -2406,7 +2557,7 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
                     glass_op.glyphs = glyphs.size();
                     glass_op.images = images.size();
                     glass_op.rasters = rasters.size();
-                    glass_op.tris = tris.size();
+                    glass_op.tris = tris.size() / 9;
                     glass_op.node_id = id;
                     if (glass_op.glass.cursor_light) m_pointer_effects = true;
                     bench::counters().blur_ops += 1;
@@ -2521,6 +2672,7 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
 
 void Renderer::trim_memory() {
     invalidate_frame_bind_groups();
+    m_custom_targets.clear();
     m_retained = wgpu::Texture();
     m_retained_view = wgpu::TextureView();
     m_retained_w = m_retained_h = 0;
@@ -2716,6 +2868,7 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
     m_image_cache.collect_garbage(64ull * 1024 * 1024);
     m_next_animation_time = std::numeric_limits<double>::infinity();
     if (!view) return;
+    begin_custom_surface_frame();
     m_atlas.begin_frame();
     prefetch_images(frame);
 
@@ -2797,7 +2950,9 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
             return !e || std::atoi(e) != 0;
         }();
         const bool partial_enabled = partial_env && allow_partial && !frame_has_dynamic;
-        const bool explicit_hint = hint != nullptr && partial_enabled && !frame_effects;
+        const bool explicit_hint =
+            hint != nullptr && partial_enabled && !frame_effects &&
+            !frame_has_custom_paint(frame);
         bool blur_scan = frame_effects;
         const uint32_t phys_w =
             uint32_t(std::lround(frame.viewport().w * scale));
@@ -2933,6 +3088,7 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                 combinef(n.rect.w);
                 combinef(n.rect.h);
                 combinec(n.style.bg);
+                combine(n.style.text_gradient ? 1 : 0);
                 combine_gradient(n.style.gradient);
                 combinec(n.style.border_color);
                 combinef(n.style.border_width);
@@ -3239,6 +3395,16 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                         mix_dyn(n.image_generation * 0x2545F4914F6CDD1Dull +
                                 uint64_t(uint32_t(n.image_rgba_width)) * 1099511628211ull +
                                 uint64_t(uint32_t(n.image_rgba_height)));
+                    }
+                    if (n.custom_paint) {
+                        n.custom_paint->prepare(now_seconds);
+                        mix_dyn(n.custom_paint->content_signature(now_seconds));
+                        if (n.custom_paint->uses_pointer()) {
+                            const Frame::Pointer& cp = frame.pointer();
+                            mix_dyn(cp.inside ? 0x51ull : 0x50ull);
+                            mix_dyn(uint64_t(int64_t(std::llround(cp.x * 2.0f))));
+                            mix_dyn(uint64_t(int64_t(std::llround(cp.y * 2.0f))));
+                        }
                     }
                     if (!n.image_path.empty()) {
                         if (const ImageCache::Entry* img = m_image_cache.ensure(n.image_path);
@@ -3621,6 +3787,11 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                     bool ok = (cdx != 0.0f || cdy != 0.0f) &&
                               std::abs(sdx - double(pdx)) < 1e-3 &&
                               std::abs(sdy - double(pdy)) < 1e-3;
+                    // Effect nodes paint their processed result into the frame;
+                    // a shifted copy would re-apply the effect over already
+                    // processed pixels when the node intersects an exposed strip.
+                    // Fall back to the normal damage path while effects exist.
+                    if (frame_effects) ok = false;
                     const Rect region =
                         cand->has_child_clip ? cand->child_clip : cand->rect;
                     // The scroll container's own offset delta is the exact
@@ -4100,6 +4271,7 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
     rlog_mark("snap");
     m_rects.clear();
     m_glyphs.clear();
+    m_text_gradients.clear();
     m_tris.clear();
     m_images.clear();
     m_rasters.clear();
@@ -4131,17 +4303,17 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
     size_t total_rects = m_rects.size();
     size_t total_glyphs = m_glyphs.size();
     size_t total_images = m_images.size() + m_rasters.size();
-    size_t total_tris = m_tris.size() / 6;
+    size_t total_tri_vertices = m_tris.size() / 9;
     for (const Layer& layer : m_layers) {
         total_rects += layer.rects.size();
         total_glyphs += layer.glyphs.size();
         total_images += layer.images.size() + layer.rasters.size();
-        total_tris += layer.tris.size() / 6;
+        total_tri_vertices += layer.tris.size() / 9;
     }
     bench::counters().rects = total_rects;
     bench::counters().glyphs = total_glyphs;
     bench::counters().images = total_images;
-    ensure_buffers(total_rects, total_glyphs, total_images, total_tris * 6);
+    ensure_buffers(total_rects, total_glyphs, total_images, total_tri_vertices);
 
     const float globals[4] = {frame.viewport().w, frame.viewport().h, 0.0f, 0.0f};
     m_queue.WriteBuffer(m_uniform, 0, globals, sizeof(globals));
@@ -4166,7 +4338,7 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
         std::vector<RectRun> runs;
         [[nodiscard]] bool empty() const {
             return rect_count == 0 && glyph_count == 0 && icon_count == 0 &&
-                   raster_count == 0;
+                   raster_count == 0 && tri_count == 0;
         }
     };
     std::vector<Group> groups;
@@ -4277,8 +4449,25 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
         m_rect_bg_capacity = m_rect_capacity;
     }
 
-    if (!m_text_bind_group || m_text_bg_capacity != m_glyph_capacity) {
-        wgpu::BindGroupEntry text_entries[4]{};
+    const uint64_t grad_bytes = std::max<uint64_t>(8192, m_text_gradients.size() * sizeof(float));
+    bool grad_grew = false;
+    if (grad_bytes > m_text_gradient_capacity) {
+        uint64_t size = m_text_gradient_capacity;
+        while (size < grad_bytes) size *= 2;
+        wgpu::BufferDescriptor gd{};
+        gd.label = "bamboo text gradients";
+        gd.size = size;
+        gd.usage = buffer_usage(wgpu::BufferUsage::Storage, wgpu::BufferUsage::CopyDst);
+        m_text_gradient_buffer = m_device.CreateBuffer(&gd);
+        m_text_gradient_capacity = size;
+        grad_grew = true;
+    }
+    if (!m_text_gradients.empty()) {
+        m_queue.WriteBuffer(m_text_gradient_buffer, 0, m_text_gradients.data(),
+                            m_text_gradients.size() * sizeof(float));
+    }
+    if (!m_text_bind_group || m_text_bg_capacity != m_glyph_capacity || grad_grew) {
+        wgpu::BindGroupEntry text_entries[5]{};
         text_entries[0].binding = 0;
         text_entries[0].buffer = m_uniform;
         text_entries[0].size = 16;
@@ -4289,9 +4478,12 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
         text_entries[2].textureView = m_atlas.view();
         text_entries[3].binding = 3;
         text_entries[3].sampler = m_atlas.sampler();
+        text_entries[4].binding = 4;
+        text_entries[4].buffer = m_text_gradient_buffer;
+        text_entries[4].size = m_text_gradient_capacity;
         wgpu::BindGroupDescriptor desc{};
         desc.layout = m_text_layout;
-        desc.entryCount = 4;
+        desc.entryCount = 5;
         desc.entries = text_entries;
         m_text_bind_group = m_device.CreateBindGroup(&desc);
         m_text_bg_capacity = m_glyph_capacity;
@@ -4398,6 +4590,8 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
             case EffectKind::BackdropFilter:
                 return true;
             case EffectKind::BorderBeam:
+            case EffectKind::CustomSurface:
+            case EffectKind::CustomPost:
             case EffectKind::None:
             default:
                 return false;
@@ -4812,6 +5006,7 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
     m_snapshot_active = false;
     m_current_entries_dfs.clear();
     m_current_entry_by_node.clear();
+    end_custom_surface_frame();
     if (rlog) {
         const auto submit_t1 = std::chrono::steady_clock::now();
         std::fprintf(stderr, "submit=%.2f total=%.2f\n",

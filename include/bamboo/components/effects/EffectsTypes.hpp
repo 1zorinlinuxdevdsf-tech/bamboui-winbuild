@@ -51,6 +51,11 @@ struct EffectProps {
     float vibrancy_contrast = 1.0f;
     std::string vibrancy_tint = ""; // hex; empty = no tint
     float vibrancy_tint_opacity = 0.0f;
+    // Data-driven post-process chain (shaders/effects/<id>/effect.json).
+    std::string custom_effect{};
+    // Optional JSON object overriding manifest uniforms: {"threshold": 0.4,
+    // "tint": "#ff8844"}.
+    std::string custom_params{};
 };
 
 } // namespace bamboo::effects
