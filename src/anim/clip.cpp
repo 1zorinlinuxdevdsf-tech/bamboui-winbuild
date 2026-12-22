@@ -1,9 +1,14 @@
 #include <bamboo/anim/AnimClip.hpp>
 
+#include <bamboo/anim/CssAnimation.hpp>
+#include <bamboo/anim/CssProperties.hpp>
+#include <bamboo/anim/Timing.hpp>
+
 #include "../json/json.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <map>
 #include <string>
 #include <utility>
@@ -15,165 +20,13 @@ namespace {
 
 using json::Value;
 
-constexpr float kPi = 3.14159265358979323846f;
-
 float clamp01(float u) { return u < 0.0f ? 0.0f : (u > 1.0f ? 1.0f : u); }
 
-// A normalized damped spring response, 0 at u=0 and exactly 1 at u=1 so it can
-// be baked into frames like any other easing. Overshoot is the visible part.
-float spring_value(float u, float damping, float frequency) {
-    const auto raw = [&](float x) {
-        return 1.0f - std::exp(-damping * x) * std::cos(frequency * x);
-    };
-    const float residual = 1.0f - raw(1.0f);
-    return raw(u) + residual * u;
-}
-
-float out_bounce(float u) {
-    constexpr float n1 = 7.5625f;
-    constexpr float d1 = 2.75f;
-    if (u < 1.0f / d1) return n1 * u * u;
-    if (u < 2.0f / d1) {
-        const float x = u - 1.5f / d1;
-        return n1 * x * x + 0.75f;
-    }
-    if (u < 2.5f / d1) {
-        const float x = u - 2.25f / d1;
-        return n1 * x * x + 0.9375f;
-    }
-    const float x = u - 2.625f / d1;
-    return n1 * x * x + 0.984375f;
-}
-
-// The easing vocabulary is closed on purpose: a clip names one of these, so a
-// new animation never needs new C++. Any unknown name falls back to identity.
+// Legacy v1 easings share the evaluator with CSS timing functions. Any unknown
+// name falls back to identity, as the historical clip baker always did.
 float ease_value(std::string_view name, float u) {
-    u = clamp01(u);
-    if (name == "linear") return u;
-
-    // Quad
-    if (name == "in_quad") return u * u;
-    if (name == "out_quad") {
-        const float x = 1.0f - u;
-        return 1.0f - x * x;
-    }
-    if (name == "in_out_quad") {
-        return u < 0.5f ? 2.0f * u * u : 1.0f - std::pow(-2.0f * u + 2.0f, 2.0f) * 0.5f;
-    }
-    // Cubic
-    if (name == "in_cubic") return u * u * u;
-    if (name == "out_cubic") {
-        const float inverse = 1.0f - u;
-        return 1.0f - inverse * inverse * inverse;
-    }
-    if (name == "in_out_cubic") {
-        return u < 0.5f ? 4.0f * u * u * u : 1.0f - std::pow(-2.0f * u + 2.0f, 3.0f) * 0.5f;
-    }
-    // Quart
-    if (name == "in_quart") return u * u * u * u;
-    if (name == "out_quart") {
-        const float x = 1.0f - u;
-        return 1.0f - x * x * x * x;
-    }
-    if (name == "in_out_quart") {
-        return u < 0.5f ? 8.0f * u * u * u * u
-                        : 1.0f - std::pow(-2.0f * u + 2.0f, 4.0f) * 0.5f;
-    }
-    // Quint
-    if (name == "in_quint") return std::pow(u, 5.0f);
-    if (name == "out_quint") {
-        const float inverse = 1.0f - u;
-        return 1.0f - std::pow(inverse, 5.0f);
-    }
-    if (name == "in_out_quint") {
-        return u < 0.5f ? 16.0f * std::pow(u, 5.0f)
-                        : 1.0f - std::pow(-2.0f * u + 2.0f, 5.0f) * 0.5f;
-    }
-    // Sine
-    if (name == "in_sine") return 1.0f - std::cos(u * kPi * 0.5f);
-    if (name == "out_sine") return std::sin(u * kPi * 0.5f);
-    if (name == "in_out_sine") return 0.5f - 0.5f * std::cos(u * kPi);
-    // Expo
-    if (name == "in_expo") {
-        return u <= 0.0f ? 0.0f : std::pow(2.0f, 10.0f * u - 10.0f);
-    }
-    if (name == "out_expo") {
-        return u >= 1.0f ? 1.0f : 1.0f - std::pow(2.0f, -10.0f * u);
-    }
-    if (name == "in_out_expo") {
-        if (u <= 0.0f) return 0.0f;
-        if (u >= 1.0f) return 1.0f;
-        return u < 0.5f ? std::pow(2.0f, 20.0f * u - 10.0f) * 0.5f
-                        : (2.0f - std::pow(2.0f, -20.0f * u + 10.0f)) * 0.5f;
-    }
-    // Circ
-    if (name == "in_circ") return 1.0f - std::sqrt(std::max(0.0f, 1.0f - u * u));
-    if (name == "out_circ") {
-        const float x = u - 1.0f;
-        return std::sqrt(std::max(0.0f, 1.0f - x * x));
-    }
-    if (name == "in_out_circ") {
-        return u < 0.5f
-                   ? (1.0f - std::sqrt(std::max(0.0f, 1.0f - 4.0f * u * u))) * 0.5f
-                   : (std::sqrt(std::max(0.0f, 1.0f - std::pow(-2.0f * u + 2.0f, 2.0f))) + 1.0f) * 0.5f;
-    }
-    // Back (overshoot)
-    if (name == "in_back") {
-        constexpr float c1 = 1.70158f;
-        constexpr float c3 = c1 + 1.0f;
-        return c3 * u * u * u - c1 * u * u;
-    }
-    if (name == "out_back") {
-        constexpr float c1 = 1.70158f;
-        constexpr float c3 = c1 + 1.0f;
-        const float x = u - 1.0f;
-        return 1.0f + c3 * x * x * x + c1 * x * x;
-    }
-    if (name == "in_out_back") {
-        constexpr float c1 = 1.70158f;
-        constexpr float c2 = c1 * 1.525f;
-        if (u < 0.5f) {
-            const float x = 2.0f * u;
-            return (x * x * ((c2 + 1.0f) * x - c2)) * 0.5f;
-        }
-        const float x = 2.0f * u - 2.0f;
-        return (x * x * ((c2 + 1.0f) * x + c2) + 2.0f) * 0.5f;
-    }
-    // Elastic / bounce
-    if (name == "out_elastic") {
-        if (u <= 0.0f) return 0.0f;
-        if (u >= 1.0f) return 1.0f;
-        constexpr float c4 = (2.0f * kPi) / 3.0f;
-        return std::pow(2.0f, -10.0f * u) * std::sin((u * 10.0f - 0.75f) * c4) + 1.0f;
-    }
-    if (name == "in_elastic") {
-        if (u <= 0.0f) return 0.0f;
-        if (u >= 1.0f) return 1.0f;
-        constexpr float c4 = (2.0f * kPi) / 3.0f;
-        return -std::pow(2.0f, 10.0f * u - 10.0f) *
-               std::sin((u * 10.0f - 10.75f) * c4);
-    }
-    if (name == "in_out_elastic") {
-        if (u <= 0.0f) return 0.0f;
-        if (u >= 1.0f) return 1.0f;
-        constexpr float c5 = (2.0f * kPi) / 4.5f;
-        if (u < 0.5f) {
-            return -(std::pow(2.0f, 20.0f * u - 10.0f) *
-                     std::sin((20.0f * u - 11.125f) * c5)) * 0.5f;
-        }
-        return (std::pow(2.0f, -20.0f * u + 10.0f) *
-                std::sin((20.0f * u - 11.125f) * c5)) * 0.5f + 1.0f;
-    }
-    if (name == "out_bounce") return out_bounce(u);
-    if (name == "in_bounce") return 1.0f - out_bounce(1.0f - u);
-    if (name == "in_out_bounce") {
-        return u < 0.5f ? (1.0f - out_bounce(1.0f - 2.0f * u)) * 0.5f
-                        : (1.0f + out_bounce(2.0f * u - 1.0f)) * 0.5f;
-    }
-    // Springs (damped oscillator baked into the frame table)
-    if (name == "spring_soft") return spring_value(u, 5.5f, 9.5f);
-    if (name == "spring_snappy") return spring_value(u, 9.0f, 14.0f);
-    return u;
+    if (const auto easing = parse_easing_name(name)) return evaluate_easing(*easing, u);
+    return clamp01(u);
 }
 
 bool known_trigger(std::string_view trigger) {
@@ -206,6 +59,12 @@ std::optional<Clip> failure(std::string* error, std::string message) {
     return std::nullopt;
 }
 
+std::string format_number(double value) {
+    char buffer[64];
+    std::snprintf(buffer, sizeof(buffer), "%.9g", value);
+    return std::string(buffer);
+}
+
 struct Key {
     double at = 0.0; // milliseconds
     std::string ease{};
@@ -213,7 +72,7 @@ struct Key {
 };
 
 // Sparse keys become the same dense table a dense clip ships with: same
-// sampling path, same determinism, one runtime. `duration_override_ms` stretches
+// sampling path, same determinism, one runtime. duration_override_ms stretches
 // the authored key timeline without changing its shape.
 bool bake_keys(Clip& clip, const Value& keys, double duration_override_ms,
                std::string* error) {
@@ -248,8 +107,6 @@ bool bake_keys(Clip& clip, const Value& keys, double duration_override_ms,
         return false;
     }
 
-    // An explicit duration is authoritative. Scale the key timeline into it so
-    // a retuned clip keeps the authored shape instead of clipping the tail.
     const double duration_ms =
         duration_override_ms > 0.0 ? duration_override_ms : key_span;
     const double key_scale = duration_ms / key_span;
@@ -257,8 +114,6 @@ bool bake_keys(Clip& clip, const Value& keys, double duration_override_ms,
         for (Key& key : parsed) key.at *= key_scale;
     }
 
-    // One uniform table for every channel the keys mention, sized by the tick
-    // rate so a 120 Hz clip and a 60 Hz screen both sample the same numbers.
     const double seconds = duration_ms / 1000.0;
     const int count = std::max(2, int(std::lround(seconds * double(clip.tick_rate))) + 1);
 
@@ -272,8 +127,6 @@ bool bake_keys(Clip& clip, const Value& keys, double duration_override_ms,
         for (int i = 0; i < count; ++i) {
             const double at = duration_ms * double(i) / double(count - 1);
 
-            // The segment is the pair of keys surrounding this instant; the
-            // easing belongs to the key the segment lands on.
             size_t next = 1;
             while (next < parsed.size() && parsed[next].at < at) ++next;
             if (next >= parsed.size()) {
@@ -298,6 +151,288 @@ bool bake_keys(Clip& clip, const Value& keys, double duration_override_ms,
     }
     clip.duration = float(count - 1) / float(clip.tick_rate);
     return true;
+}
+
+bool parse_time_field(const Value& value, double* out_ms, std::string* error,
+                      std::string_view field) {
+    if (value.kind == Value::Kind::Number) {
+        if (!std::isfinite(value.number)) {
+            if (error) *error = std::string(field) + " must be finite";
+            return false;
+        }
+        *out_ms = value.number;
+        return true;
+    }
+    if (value.kind == Value::Kind::String) {
+        const auto time = parse_css_time_ms(value.string);
+        if (!time) {
+            if (error) *error = std::string(field) + ": invalid CSS time '" + value.string + "'";
+            return false;
+        }
+        *out_ms = *time;
+        return true;
+    }
+    if (error) *error = std::string(field) + " must be a number of milliseconds or a CSS time";
+    return false;
+}
+
+bool parse_animation_spec(const Value& animation, AnimationSpec* out, std::string* error) {
+    if (animation.kind == Value::Kind::String) {
+        std::string shorthand_error;
+        const auto spec = parse_animation_shorthand(animation.string, nullptr, &shorthand_error);
+        if (!spec) {
+            if (error) *error = "animation shorthand: " + shorthand_error;
+            return false;
+        }
+        *out = *spec;
+        return true;
+    }
+    if (animation.kind != Value::Kind::Object) {
+        if (error) *error = "\"animation\" must be an object or a shorthand string";
+        return false;
+    }
+    for (const auto& [key, value] : animation.object) {
+        (void)value;
+        if (key != "duration_ms" && key != "duration" && key != "delay_ms" &&
+            key != "delay" && key != "timing_function" && key != "easing" &&
+            key != "iteration_count" && key != "direction" && key != "fill_mode" &&
+            key != "fill" && key != "play_state" && key != "composition") {
+            if (error) *error = "unknown animation field \"" + key + "\"";
+            return false;
+        }
+    }
+    if (const Value* value = animation.get("duration_ms")) {
+        if (!parse_time_field(*value, &out->duration_ms, error, "animation.duration_ms")) return false;
+    } else if (const Value* value2 = animation.get("duration")) {
+        if (!parse_time_field(*value2, &out->duration_ms, error, "animation.duration")) return false;
+    }
+    if (out->duration_ms < 0.0) {
+        if (error) *error = "animation duration must be zero or positive";
+        return false;
+    }
+    if (const Value* value = animation.get("delay_ms")) {
+        if (!parse_time_field(*value, &out->delay_ms, error, "animation.delay_ms")) return false;
+    } else if (const Value* value2 = animation.get("delay")) {
+        if (!parse_time_field(*value2, &out->delay_ms, error, "animation.delay")) return false;
+    }
+    if (const Value* value = animation.get("timing_function")) {
+        if (value->kind != Value::Kind::String) {
+            if (error) *error = "animation.timing_function must be a string";
+            return false;
+        }
+        std::string timing_error;
+        const auto timing = parse_timing_function(value->string, &timing_error);
+        if (!timing) {
+            if (error) *error = "animation.timing_function: " + timing_error;
+            return false;
+        }
+        out->timing = *timing;
+    } else if (const Value* value2 = animation.get("easing")) {
+        if (value2->kind != Value::Kind::String) {
+            if (error) *error = "animation.easing must be a string";
+            return false;
+        }
+        std::string timing_error;
+        const auto timing = parse_timing_function(value2->string, &timing_error);
+        if (!timing) {
+            if (error) *error = "animation.easing: " + timing_error;
+            return false;
+        }
+        out->timing = *timing;
+    }
+    if (const Value* value = animation.get("iteration_count")) {
+        if (value->kind == Value::Kind::Number) {
+            if (!std::isfinite(value->number) || value->number < 0.0) {
+                if (error) *error = "animation.iteration_count must be non-negative";
+                return false;
+            }
+            out->iterations = value->number;
+            out->infinite = false;
+        } else if (value->kind == Value::Kind::String && value->string == "infinite") {
+            out->infinite = true;
+        } else {
+            if (error) *error = "animation.iteration_count must be a number or \"infinite\"";
+            return false;
+        }
+    }
+    const auto parse_enum_string = [&](std::string_view field, const Value* value,
+                                       auto parser, auto& target) -> bool {
+        if (!value) return true;
+        if (value->kind != Value::Kind::String) {
+            if (error) *error = "animation." + std::string(field) + " must be a string";
+            return false;
+        }
+        const auto parsed = parser(value->string);
+        if (!parsed) {
+            if (error) *error = "animation." + std::string(field) + ": unknown value '" +
+                                value->string + "'";
+            return false;
+        }
+        target = *parsed;
+        return true;
+    };
+    if (!parse_enum_string("direction", animation.get("direction"),
+                           parse_animation_direction, out->direction)) return false;
+    if (const Value* fill = animation.get("fill_mode")) {
+        if (!parse_enum_string("fill_mode", fill, parse_fill_mode, out->fill)) return false;
+    } else if (const Value* fill2 = animation.get("fill")) {
+        if (!parse_enum_string("fill", fill2, parse_fill_mode, out->fill)) return false;
+    }
+    if (!parse_enum_string("play_state", animation.get("play_state"),
+                           parse_play_state, out->play_state)) return false;
+    if (!parse_enum_string("composition", animation.get("composition"),
+                           parse_composition, out->composition)) return false;
+    return true;
+}
+
+bool parse_keyframes_json(const Value& keyframes, std::vector<Keyframe>* out,
+                          std::string* error) {
+    if (keyframes.kind != Value::Kind::Object) {
+        if (error) *error = "\"keyframes\" must be an object of selector -> declarations";
+        return false;
+    }
+    if (keyframes.object.empty()) {
+        if (error) *error = "\"keyframes\" is empty";
+        return false;
+    }
+    std::vector<Keyframe> parsed;
+    for (const auto& [selector_text, declarations] : keyframes.object) {
+        if (declarations.kind != Value::Kind::Object) {
+            if (error) *error = "keyframe \"" + selector_text + "\" must be an object";
+            return false;
+        }
+        std::vector<float> offsets;
+        size_t start = 0;
+        const std::string selectors = selector_text;
+        for (size_t i = 0; i <= selectors.size(); ++i) {
+            if (i != selectors.size() && selectors[i] != ',') continue;
+            std::string token = selectors.substr(start, i - start);
+            start = i + 1;
+            const size_t b = token.find_first_not_of(" \t\r\n");
+            const size_t e = token.find_last_not_of(" \t\r\n");
+            if (b == std::string::npos) {
+                if (error) *error = "keyframes: empty selector in \"" + selector_text + "\"";
+                return false;
+            }
+            token = token.substr(b, e - b + 1);
+            std::string low = token;
+            std::transform(low.begin(), low.end(), low.begin(),
+                           [](unsigned char c) { return char(std::tolower(c)); });
+            float offset = 0.0f;
+            if (low == "from") {
+                offset = 0.0f;
+            } else if (low == "to") {
+                offset = 1.0f;
+            } else if (low.back() == '%') {
+                char* end = nullptr;
+                const double percent = std::strtod(low.substr(0, low.size() - 1).c_str(), &end);
+                if (!end || *end != 0 || !std::isfinite(percent) || percent < 0.0 ||
+                    percent > 100.0) {
+                    if (error) *error = "keyframes: invalid selector '" + token + "'";
+                    return false;
+                }
+                offset = float(percent / 100.0);
+            } else {
+                if (error) *error = "keyframes: selector must be from, to or a percentage: '" +
+                                    token + "'";
+                return false;
+            }
+            offsets.push_back(offset);
+        }
+        Keyframe block;
+        for (const auto& [property_name, value] : declarations.object) {
+            if (property_name == "animation-timing-function") {
+                if (value.kind != Value::Kind::String) {
+                    if (error) *error = "keyframe animation-timing-function must be a string";
+                    return false;
+                }
+                std::string timing_error;
+                const auto timing = parse_timing_function(value.string, &timing_error);
+                if (!timing) {
+                    if (error) *error = "keyframe " + selector_text + ": " + timing_error;
+                    return false;
+                }
+                block.timing = *timing;
+                continue;
+            }
+            const auto property = parse_css_property(property_name);
+            if (!property) {
+                if (error) *error = "keyframes \"" + selector_text +
+                                    "\": unsupported CSS property '" + property_name + "'";
+                return false;
+            }
+            std::string text;
+            if (value.kind == Value::Kind::String) {
+                text = value.string;
+            } else if (value.kind == Value::Kind::Number) {
+                text = format_number(value.number);
+            } else {
+                if (error) *error = "keyframes \"" + selector_text + "\": property '" +
+                                    property_name + "' must be a string or number";
+                return false;
+            }
+            std::string value_error;
+            const auto parsed_value = parse_css_value(*property, text, &value_error, nullptr);
+            if (!parsed_value) {
+                if (error) *error = "keyframes \"" + selector_text + "\": property '" +
+                                    property_name + "': " + value_error;
+                return false;
+            }
+            block.values[*property] = *parsed_value;
+        }
+        if (block.values.empty()) {
+            // A block with only a timing function or nothing animatable has no
+            // effect; skip it instead of failing a structurally valid clip.
+            continue;
+        }
+        for (const float offset : offsets) {
+            Keyframe frame = block;
+            frame.offset = offset;
+            parsed.push_back(std::move(frame));
+        }
+    }
+    if (parsed.empty()) {
+        if (error) *error = "keyframes has no animatable declarations";
+        return false;
+    }
+    std::stable_sort(parsed.begin(), parsed.end(),
+                     [](const Keyframe& a, const Keyframe& b) { return a.offset < b.offset; });
+    std::vector<Keyframe> merged;
+    for (Keyframe& frame : parsed) {
+        if (!merged.empty() && std::fabs(merged.back().offset - frame.offset) < 1e-6f) {
+            for (auto& [property, value] : frame.values) {
+                merged.back().values[property] = value;
+            }
+            if (frame.timing) merged.back().timing = frame.timing;
+        } else {
+            merged.push_back(std::move(frame));
+        }
+    }
+    *out = std::move(merged);
+    return true;
+}
+
+std::shared_ptr<const CssAnimationData> parse_css_animation(const Value& root,
+                                                             std::string* error) {
+    const Value* keyframes = root.get("keyframes");
+    if (!keyframes) {
+        if (error) *error = "schema 2 clip needs \"keyframes\"";
+        return nullptr;
+    }
+    const Value* animation = root.get("animation");
+    if (!animation) {
+        if (error) *error = "schema 2 clip needs \"animation\" (object or shorthand string)";
+        return nullptr;
+    }
+    auto data = std::make_shared<CssAnimationData>();
+    if (!parse_keyframes_json(*keyframes, &data->keyframes, error)) return nullptr;
+    if (!parse_animation_spec(*animation, &data->spec, error)) return nullptr;
+    std::string valid_error;
+    if (!data->valid(&valid_error)) {
+        if (error) *error = valid_error;
+        return nullptr;
+    }
+    return data;
 }
 
 } // namespace
@@ -331,12 +466,17 @@ std::optional<Clip> parse_clip(std::string_view text, std::string* error) {
     clip.source = string_field(root, "source");
     clip.tick_rate = int(number_field(root, "tick_rate", 60.0));
     clip.paint_hz = float(number_field(root, "paint_hz", 0.0));
-    clip.loop = bool_field(root, "loop", false);
     clip.direct = bool_field(root, "direct", false);
+
+    const int schema = int(std::lround(number_field(root, "schema", 1.0)));
+    if (schema != 1 && schema != 2) {
+        return failure(error, "unsupported \"schema\": " + std::to_string(schema));
+    }
+    const bool css_form = schema == 2 || root.get("keyframes") != nullptr;
 
     const bool has_duration = root.get("duration_ms") != nullptr;
     const double duration_ms = number_field(root, "duration_ms", 0.0);
-    if (has_duration && !(duration_ms > 0.0)) {
+    if (!css_form && has_duration && !(duration_ms > 0.0)) {
         return failure(error, "\"duration_ms\" must be a positive number of milliseconds");
     }
 
@@ -365,6 +505,19 @@ std::optional<Clip> parse_clip(std::string_view text, std::string* error) {
     if (!clip.trigger.empty() && !known_trigger(clip.trigger)) {
         return failure(error, "unknown \"trigger\": " + clip.trigger);
     }
+
+    if (css_form) {
+        if (schema != 2) {
+            return failure(error, "\"keyframes\" requires \"schema\": 2");
+        }
+        clip.css = parse_css_animation(root, error);
+        if (!clip.css) return std::nullopt;
+        clip.duration = float(clip.css->spec.duration_ms / 1000.0);
+        clip.loop = bool_field(root, "loop", clip.css->spec.infinite || clip.trigger == "loop");
+        return clip;
+    }
+
+    clip.loop = bool_field(root, "loop", false);
 
     // Dense tables first, so a clip can ship its channels and still add keys.
     if (const Value* channels = root.get("channels")) {
@@ -397,8 +550,6 @@ std::optional<Clip> parse_clip(std::string_view text, std::string* error) {
     if (clip.channels.empty()) return failure(error, "clip \"" + clip.id + "\" has no channels");
 
     if (has_duration) {
-        // Explicit duration wins over both dense frames and the key span; the
-        // tables are normalized, so stretching is just a playback length.
         clip.duration = float(duration_ms / 1000.0);
     }
     if (clip.duration <= 0.0f) {

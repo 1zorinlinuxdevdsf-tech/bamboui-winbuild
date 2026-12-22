@@ -199,6 +199,16 @@ measure/arrange. Los números de esta máquina están en
   `position: fixed` ni alineaciones exóticas del spec.
 - Los porcentajes se resuelven contra el espacio definido del padre; un porcentaje dentro de un contenedor sin alto definido cae a comportamiento auto.
 
+## Transformaciones de pintura
+
+El layout coloca el rect de cada nodo; las animaciones no lo mueven. `Element::translate_pct()` sí
+desplaza el rect en `arrange` (por eso los porcentajes se resuelven contra la caja propia dentro
+del layout), mientras que las transformaciones paint-only que escribe el runtime de animaciones
+CSS (`Style::anim_offset_x/y`, `anim_translate_pct_x/y`, `anim_scale_x/y`) se aplican en el
+renderer sin reflow ni cambio de hit-testing; `anim_rotate_deg`/`anim_skew_*_deg` quedan como
+estado muestreado porque el renderer es axis-aligned. Detalle en
+[Animaciones y transiciones CSS](css-animations.md).
+
 ## Siguientes pasos
 
 - [Estilo y tema](styling-and-theme.md) — pintar lo que el layout coloca.

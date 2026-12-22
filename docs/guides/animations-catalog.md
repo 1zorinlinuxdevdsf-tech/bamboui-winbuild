@@ -2,7 +2,7 @@
 title: "Catálogo de animaciones"
 group: guides
 order: 105
-summary: "Catálogo completo de los 79 clips de BamboUI (13 históricos y 66 nuevos): id, ámbito, disparador, qué hace, cómo se reproduce e inspiración con enlaces."
+summary: "Catálogo completo de los 96 clips de BamboUI (13 históricos, 66 nuevos y 17 clips CSS schema 2): id, ámbito, disparador, propiedades, qué hace, cómo se reproduce e inspiración con enlaces."
 ---
 
 # Catálogo de animaciones
@@ -33,16 +33,24 @@ cmake --build build -j2 --target bamboo_anim_gallery_example bamboo_anim_tests
 ctest --test-dir build --output-on-failure -R anim
 ```
 
-- **Total:** 79 clips (13 históricos + 66 nuevos).
+- **Total:** 96 clips (13 históricos + 66 nuevos + 17 clips CSS schema 2 bajo `global/css/`).
 - **Disparadores:** hover, press, click, toggle, loop, entrada, salida, estado y manual.
-- **Modos de reproducción:** *progress* (por defecto: `t` es la curva y
+- **Modos de reproducción v1:** *progress* (por defecto: `t` es la curva y
   `offset_x/offset_y/scale` son valores finales multiplicados por el progreso) y
   *direct* (`"direct": true`: los canales se publican absolutos sobre la fase,
   para entradas, salidas, loops y pulsos de click).
-- **Vocabulario de easings:** `linear`, `in/out/in_out_quad`, `in/out/in_out_cubic`,
+- **Clips CSS v2 (`"schema": 2`):** keyframes con selectores CSS (`from`, `to`,
+  porcentajes y listas múltiples), `animation` objeto o shorthand, timing
+  functions CSS (`cubic-bezier()`, `steps()`, `linear()`, keywords), delay,
+  fill, direction, iteraciones infinitas, pause, composición y propiedades
+  `transform`/`opacity`/color/radio/sombra/blur. Ver
+  [Animaciones y transiciones CSS](css-animations.md) y la sección
+  [Clips CSS v2](#clips-css-v2-schema-2) al final.
+- **Vocabulario de easings v1:** `linear`, `in/out/in_out_quad`, `in/out/in_out_cubic`,
   `in/out/in_out_quart`, `in/out/in_out_quint`, `in/out/in_out_sine`,
   `in/out/in_out_expo`, `in/out/in_out_circ`, `in/out/in_out_back`,
   `in/out/in_out_elastic`, `in/out/in_out_bounce`, `spring_soft`, `spring_snappy`.
+  Los clips CSS v2 aceptan además las funciones de CSS Easing Functions Level 1.
 
 ## Fuentes de inspiración
 
@@ -70,7 +78,7 @@ ctest --test-dir build --output-on-failure -R anim
 
 | Ámbito | Clips | Nuevos | Disparadores |
 | --- | --- | --- | --- |
-| `global` | 13 | 7 | click, entrada, hover, loop |
+| `global` | 30 | 24 | click, entrada, hover, loop |
 | `base` | 1 | 1 | entrada |
 | `button` | 3 | 3 | click, hover, press |
 | `checkbox` | 3 | 2 | estado, hover, press |
@@ -320,8 +328,47 @@ ctest --test-dir build --output-on-failure -R anim
 | `tooltip/enter/rise_fade` | nuevo / direct | entrada | 170 | t, opacity, offset_y, scale | Aparición del tooltip: asciende 6 px desde el ancla con fundido y escala 97% -> 100%. | `tooltip` rol `enter` (auto, cableado por el registro) | [Raycast technical deep dive](https://www.raycast.com/blog/a-technical-deep-dive-into-the-new-raycast) |
 | `tooltip/exit/fade_down` | nuevo / direct | salida | 140 | t, opacity, offset_y | Salida del tooltip: se desvanece bajando 4 px hacia su ancla. | `tooltip` rol `exit` (consumido por el componente/host vía `components().animation`) | [ui-animation-polish component recipes](https://github.com/hasanify/ui-animation-polish/blob/main/references/component-recipes.md) |
 
+## Clips CSS v2 (schema 2)
+
+Los 17 clips nuevos de `animations/global/css/` usan el esquema CSS v2
+(`"schema": 2`, `keyframes` + `animation`) y se muestran en la galería sobre
+componentes reales; demuestran `cubic-bezier()` personalizada, `steps()`,
+`linear()`, delay, `fill both/backwards/forwards`, `direction`
+reverse/alternate, `iteration_count: infinite`, `play_state: paused`,
+composición `add`/`accumulate`, listas de transform (`translate`, `scale`,
+`rotate`, `skew`), colores, `border-radius`, `box-shadow`, `backdrop-filter`
+y keyframes con múltiples selectores. `rotate`/`skew` quedan como estado
+muestreado (`Style::anim_rotate_deg`, `anim_skew_*_deg`) porque el renderer es
+axis-aligned; translate/scale/opacidad/color/radio/sombra/blur se pintan.
+
+Evidencia visual en `examples/anim_gallery/screenshots/`: `19_css_global_top.png`
+(global con las tarjetas CSS), `20_css_global_phases.png` y
+`21_css_global_alt_phase.png` (el mismo clip `global/css/color_sweep` en dos
+fases opuestas: fondo oscuro con radio pequeño y fondo claro con radio grande).
+
+| Id | Tipo | Trigger | ms | Propiedades CSS | Qué hace | Cómo se reproduce | Inspiración |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `global/css/fade_in_up` | CSS v2 / normal | entrada | 560 | opacity, transform | Entrada CSS con cubic-bezier personalizada, retardo y fill both: fundido con translateY y scale. | Clip global schema 2: se reproduce con `play_css`, `Motion.hpp` o desde la galería; enlazable por manifiesto como cualquier clip. | [MDN CSS animations](https://developer.mozilla.org/docs/Web/CSS/CSS_animations) |
+| `global/css/bounce_in` | CSS v2 / normal | entrada | 720 | opacity, transform | Entrada con rebote elástico en seis keyframes porcentuales que escalan y aterrizan. | Clip global schema 2: se reproduce con `play_css`, `Motion.hpp` o desde la galería; enlazable por manifiesto como cualquier clip. | [Animate.css](https://animate.style/) |
+| `global/css/shake_x` | CSS v2 / normal | click | 520 | transform | Sacudida horizontal de error con selectores múltiples (10%/30%/50%/70%/90% y 20%/40%/60%/80%). | Clip global schema 2: se reproduce con `play_css`, `Motion.hpp` o desde la galería; enlazable por manifiesto como cualquier clip. | [CSS Easing Functions Level 1](https://drafts.csswg.org/css-easing-1/) |
+| `global/css/pulse_soft` | CSS v2 / alternate | loop | 1400 | transform | Pulso continuo de escala con ease-in-out, iteraciones infinitas y dirección alternate. | Clip global schema 2: se reproduce con `play_css`, `Motion.hpp` o desde la galería; enlazable por manifiesto como cualquier clip. | [MDN CSS animations](https://developer.mozilla.org/docs/Web/CSS/CSS_animations) |
+| `global/css/spin_scale` | CSS v2 / normal | loop | 2400 | opacity, transform | Giro infinito lineal con rotate() en estado y scale/opacity pintados; la rotación es canal de estado en BamboUI. | Clip global schema 2: se reproduce con `play_css`, `Motion.hpp` o desde la galería; enlazable por manifiesto como cualquier clip. | [MDN CSS transforms](https://developer.mozilla.org/docs/Web/CSS/transform) |
+| `global/css/skeleton_steps` | CSS v2 / normal | loop | 1200 | background-color | Barrido de grises por escalones con steps(4, jump-none) para esqueletos de carga. | Clip global schema 2: se reproduce con `play_css`, `Motion.hpp` o desde la galería; enlazable por manifiesto como cualquier clip. | [Motion: Skeleton shimmer](https://motion.dev/examples/react-skeleton-shimmer) |
+| `global/css/ripple_expand` | CSS v2 / normal | click | 620 | opacity, border-radius, box-shadow, transform | Onda de click que expande radio, sombra y escala desvaneciéndose con cubic-bezier. | Clip global schema 2: se reproduce con `play_css`, `Motion.hpp` o desde la galería; enlazable por manifiesto como cualquier clip. | [Material 3 motion overview](https://m3.material.io/styles/motion/overview/how-it-works) |
+| `global/css/linear_swing` | CSS v2 / normal | entrada | 640 | opacity, transform | Entrada con timing linear() de cuatro paradas y retardo corto; interpola translate y scale. | Clip global schema 2: se reproduce con `play_css`, `Motion.hpp` o desde la galería; enlazable por manifiesto como cualquier clip. | [CSS Easing Functions Level 1](https://drafts.csswg.org/css-easing-1/) |
+| `global/css/paused_badge` | CSS v2 / normal | hover | 800 | opacity, background-color, border-radius | Muestra el primer keyframe congelado: play_state paused con fill both, color y radio. | Clip global schema 2: se reproduce con `play_css`, `Motion.hpp` o desde la galería; enlazable por manifiesto como cualquier clip. | [Web Animations](https://www.w3.org/TR/web-animations-1/) |
+| `global/css/alternate_breathe` | CSS v2 / alternate | loop | 1100 | opacity, border-radius, box-shadow | Respiración infinita en dirección alternate que anima opacidad, radio y sombra. | Clip global schema 2: se reproduce con `play_css`, `Motion.hpp` o desde la galería; enlazable por manifiesto como cualquier clip. | [MDN CSS animations](https://developer.mozilla.org/docs/Web/CSS/CSS_animations) |
+| `global/css/additive_lift` | CSS v2 / normal | hover | 240 | transform | Levantamiento aditivo (composition add): suma translate y multiplica scale sobre el estilo base. | Clip global schema 2: se reproduce con `play_css`, `Motion.hpp` o desde la galería; enlazable por manifiesto como cualquier clip. | [Web Animations](https://www.w3.org/TR/web-animations-1/) |
+| `global/css/accumulate_ring` | CSS v2 / normal | click | 420 | transform | Pulso acumulativo (composition accumulate) que compone scale y rotate sobre el estado subyacente. | Clip global schema 2: se reproduce con `play_css`, `Motion.hpp` o desde la galería; enlazable por manifiesto como cualquier clip. | [Web Animations](https://www.w3.org/TR/web-animations-1/) |
+| `global/css/reverse_outro` | CSS v2 / reverse | click | 520 | opacity, transform | Salida invertida con direction reverse y fill forwards: empieza visible y se desvanece al pulsar. | Clip global schema 2: se reproduce con `play_css`, `Motion.hpp` o desde la galería; enlazable por manifiesto como cualquier clip. | [MDN CSS animations](https://developer.mozilla.org/docs/Web/CSS/CSS_animations) |
+| `global/css/delay_backwards_pop` | CSS v2 / normal | click | 360 | opacity, transform | Retardo con fill backwards que retiene el keyframe inicial y luego estalla con cubic-bezier con overshoot. | Clip global schema 2: se reproduce con `play_css`, `Motion.hpp` o desde la galería; enlazable por manifiesto como cualquier clip. | [CSS Easing Functions Level 1](https://drafts.csswg.org/css-easing-1/) |
+| `global/css/color_sweep` | CSS v2 / alternate | loop | 1800 | background-color, border-color, border-radius, color | Barrido de color de fondo, borde y texto con radio por esquinas y dirección alternate. | Clip global schema 2: se reproduce con `play_css`, `Motion.hpp` o desde la galería; enlazable por manifiesto como cualquier clip. | [MDN CSS transitions](https://developer.mozilla.org/docs/Web/CSS/CSS_transitions) |
+| `global/css/blur_focus` | CSS v2 / normal | hover | 320 | opacity, backdrop-filter, transform | Enfoque con backdrop-filter blur(), escala y opacidad; el desenfoque usa el pase de backdrop del renderer. | Clip global schema 2: se reproduce con `play_css`, `Motion.hpp` o desde la galería; enlazable por manifiesto como cualquier clip. | [MDN backdrop-filter](https://developer.mozilla.org/docs/Web/CSS/backdrop-filter) |
+| `global/css/skew_slide` | CSS v2 / normal | loop | 1600 | transform | Deslizamiento oscilante con translateX, skewX y scale; skew queda como estado y translate/scale se pintan. | Clip global schema 2: se reproduce con `play_css`, `Motion.hpp` o desde la galería; enlazable por manifiesto como cualquier clip. | [MDN CSS transforms](https://developer.mozilla.org/docs/Web/CSS/transform) |
+
 ## Ver también
 
 - [Animaciones](animations.md) — formato, runtime, easings, canales y hot reload.
+- [Animaciones y transiciones CSS](css-animations.md) — paridad CSS, timing functions, esquema v2, composición, transiciones y convertidor.
 - [Referencia de manifiestos](../reference/manifests.md) — cada campo del clip y del componente.
 - [Componentes](../components/README.md) — páginas por componente con sus roles enlazados.

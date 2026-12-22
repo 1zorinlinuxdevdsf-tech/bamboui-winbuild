@@ -178,6 +178,18 @@ Detalle en [Crear un componente](../components/creating-a-component.md).
 `shortcut_enabled(Shortcut, bool)`, `disable_shortcut(Shortcut)`,
 `shortcuts_enabled(bool)` (los cuatro de edición a la vez).
 
+## Animación y transiciones
+
+`motion(step)` adjunta un player paint-only (v1 o CSS schema 2) devuelto por
+`ui.anim().motion/play/.../play_css`; el core lo muestrea cada frame sin
+layout. `hover_transition(clip_id)` activa la mezcla opt-in del estilo de
+hover con la curva de un clip. `transition(css)` registra una lista de
+transiciones CSS (`"opacity 200ms ease, transform 300ms cubic-bezier(...) 50ms"`)
+para que el hover de un nodo con `hover_style` interpole cada propiedad con su
+duración, timing y delay; sin llamarlo el hover sigue siendo instantáneo.
+Detalle en [Animaciones](../guides/animations.md) y
+[Animaciones y transiciones CSS](../guides/css-animations.md).
+
 ## Siguientes pasos
 
 - [Guía de Layout](../guides/layout.md) — cómo se combinan.

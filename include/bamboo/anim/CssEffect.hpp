@@ -1,0 +1,71 @@
+#pragma once
+#include <bamboo/anim/CssAnimation.hpp>
+
+#include <map>
+#include <span>
+#include <vector>
+
+namespace bamboo::anim {
+
+// Phase of one CSS animation at a local time (milliseconds since the
+// animation started, before delay). Follows the CSS / Web Animations model:
+// delay, active duration, iteration progress, direction, fill and
+// play-state. A paused animation must be sampled at a frozen local time.
+struct CssPhase {
+    bool applies = false;   // fill/active produce values at this instant
+    bool active = false;    // inside the active interval (still running)
+    bool finished = false;  // after the active interval
+    float progress = 0.0f;  // directed progress 0..1 fed to the keyframes
+    double active_time_ms = 0.0;
+};
+
+[[nodiscard]] CssPhase compute_css_phase(const AnimationSpec& spec,
+                                         double local_time_ms,
+                                         bool loop_override = false);
+[[nodiscard]] CssPhase compute_css_phase(const CssAnimationData& data,
+                                         double local_time_ms,
+                                         bool loop_override = false);
+
+// Interpolates the keyframes for one animation at a directed progress. The
+// underlying map supplies implicit 0%/100% keyframe values for properties not
+// declared at the endpoints. Per-keyframe timing functions apply from that
+// keyframe to the next; the animation timing function is the default.
+[[nodiscard]] std::map<CssProperty, CssValue> sample_css_keyframes(
+    const CssAnimationData& data, float directed_progress,
+    const std::map<CssProperty, CssValue>& underlying);
+[[nodiscard]] std::map<CssProperty, CssValue> sample_css_keyframes(
+    const CssAnimationData& data, const AnimationSpec& spec,
+    float directed_progress, const std::map<CssProperty, CssValue>& underlying);
+
+// One animation layer active on a node. Multiple layers compose in order.
+struct CssLayer {
+    const CssAnimationData* animation = nullptr;
+    double local_time_ms = 0.0;
+    bool loop_override = false;
+    // Optional timing override (API play_css with custom timing). When null
+    // the animation's own spec is used.
+    const AnimationSpec* spec_override = nullptr;
+};
+
+struct CssLayerSample {
+    CssPhase phase;
+    bool applies = false;
+    std::map<CssProperty, CssValue> values; // raw replace-level keyframe values
+};
+
+[[nodiscard]] CssLayerSample sample_css_layer(
+    const CssLayer& layer, const std::map<CssProperty, CssValue>& underlying);
+
+struct CssTimelineResult {
+    Style style{};
+    std::map<CssProperty, CssValue> values;
+    bool any_active = false;
+    bool any_applied = false;
+};
+
+// Applies a list of CSS animation layers to a base style, in order, honoring
+// each animation's composition mode against the evolving underlying value.
+[[nodiscard]] CssTimelineResult apply_css_layers(std::span<const CssLayer> layers,
+                                                 const Style& base_style);
+
+} // namespace bamboo::anim

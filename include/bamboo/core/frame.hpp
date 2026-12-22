@@ -1,4 +1,5 @@
 #pragma once
+#include <bamboo/anim/CssTransitions.hpp>
 #include <bamboo/ui/cursor.hpp>
 #include <bamboo/ui/style.hpp>
 #include <bamboo/ui/text_run.hpp>
@@ -135,6 +136,42 @@ struct BindingSpec {
 struct PendingBinding {
     NodeId node = kInvalidNode;
     BindingSpec spec{};
+};
+
+// Paint fields a CSS schema v2 layer can overwrite. Captured once when a
+// node first takes CSS motion and restored before every sample so replace,
+// add/accumulate and fill-none see the built style as their underlying value.
+struct CssBasePaint {
+    bool valid = false;
+    float opacity = 1.0f;
+    Color bg{};
+    Color text_color{};
+    Color border_color{};
+    Radius4 radius{};
+    ShadowStack shadows{};
+    EffectKind effect_kind = EffectKind::None;
+    float effect_blur = 0.0f;
+    float anim_offset_x = 0.0f;
+    float anim_offset_y = 0.0f;
+    float anim_scale = 1.0f;
+    float anim_scale_x = 1.0f;
+    float anim_scale_y = 1.0f;
+    float anim_translate_pct_x = 0.0f;
+    float anim_translate_pct_y = 0.0f;
+    float anim_rotate_deg = 0.0f;
+    float anim_skew_x_deg = 0.0f;
+    float anim_skew_y_deg = 0.0f;
+};
+
+// Opt-in CSS transition state for a node with Element::transition(css) and a
+// hover style. Owned by the host and advanced per frame without a rebuild.
+struct CssHoverTransition {
+    Style from{};
+    Style to{};
+    Style current{};
+    double start = 0.0;
+    double duration_ms = 0.0;
+    bool active = false;
 };
 
 struct Node {
@@ -340,6 +377,13 @@ struct Node {
     float hover_from = 0.0f;
     float hover_to = 0.0f;
     double hover_start = 0.0;
+    // Opt-in CSS transitions: declaration text + parsed list, and the running
+    // per-property hover blend (null unless the node opted in).
+    std::string transition_css{};
+    std::shared_ptr<const anim::TransitionList> transitions{};
+    std::shared_ptr<CssHoverTransition> hover_transition{};
+    // Base paint capture for schema v2 CSS keyframe layers.
+    CssBasePaint css_base{};
 
     // Paint-only action motion (the lift): the helper stores the runtime key
     // and the core samples it every frame, so the node never rebuilds to move.

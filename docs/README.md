@@ -66,7 +66,8 @@ int main() {
 | [Overlays, menús y tooltips](guides/overlays-menus-tooltips.md) | `overlay`, `contextmenu`, `select`, `tooltip` y `Ui::show_overlay()`. |
 | [Arrastrar y soltar](guides/drag-and-drop.md) | Items, grupos, targets, `DropEvent` y `dragdrop::apply()`. |
 | [Animaciones](guides/animations.md) | Clips como datos JSON, easings, canales, roles de manifiesto, hover interpolado opt-in, motion helpers y lift. |
-| [Catálogo de animaciones](guides/animations-catalog.md) | Los 79 clips (13 históricos + 66 nuevos): id, trigger, qué hace, componente que los reproduce e inspiración con enlaces; galería `examples/anim_gallery/`. |
+| [Animaciones y transiciones CSS](guides/css-animations.md) | Paridad CSS Animations/Transitions: timing functions, esquema v2, propiedades animables, composición, transiciones opt-in, convertidor CSS→JSON y límites del renderer. |
+| [Catálogo de animaciones](guides/animations-catalog.md) | Los 96 clips (13 históricos + 66 nuevos + 17 CSS v2): id, trigger, qué hace, componente que los reproduce e inspiración con enlaces; galería `examples/anim_gallery/`. |
 | [Imágenes, iconos y formas](guides/images-icons-shapes.md) | `imagecontainer`, `gifviewer`, el pack de iconos SVG, `shapes` y blur de fondo. |
 | [Embebido](guides/embedding.md) | `Embedded::offscreen/overlay/attach`, el ABI C y cuándo no usar `App::run()`. |
 | [Hot-reload](guides/hot-reload.md) | Editar la vista con la ventana abierta: módulo compartido, REPL en proceso y contrato ABI. |
@@ -148,6 +149,7 @@ Están en el código y en el `README.md` del repo; se repiten donde importan:
 - La ventana y el contexto GPU probados en este árbol son **Linux** (GLFW X11/Wayland + Dawn/Vulkan).
 - Sin MSAA: el anti-aliasing es analítico (SDF en los shaders), no multisampling.
 - El porter traduce **UI**, no comportamiento JS, y declara cada gap CSS en voz alta en vez de descartarlo en silencio.
+- Las animaciones CSS cubren keyframes, timing functions, composición, delays, fills, direcciones y transiciones; el renderer es 2D y axis-aligned, así que `rotate`/`skew` quedan como estado muestreado y las propiedades de layout no se animan (ver [Animaciones y transiciones CSS](guides/css-animations.md)).
 
 ## Cómo se mantiene esta documentación
 

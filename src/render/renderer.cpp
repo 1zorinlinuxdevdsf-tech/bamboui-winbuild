@@ -847,6 +847,15 @@ Style blend_style(const Style& from, const Style& to, float t) {
     out.anim_offset_x = from.anim_offset_x + (to.anim_offset_x - from.anim_offset_x) * t;
     out.anim_offset_y = from.anim_offset_y + (to.anim_offset_y - from.anim_offset_y) * t;
     out.anim_scale = from.anim_scale + (to.anim_scale - from.anim_scale) * t;
+    out.anim_scale_x = from.anim_scale_x + (to.anim_scale_x - from.anim_scale_x) * t;
+    out.anim_scale_y = from.anim_scale_y + (to.anim_scale_y - from.anim_scale_y) * t;
+    out.anim_translate_pct_x =
+        from.anim_translate_pct_x + (to.anim_translate_pct_x - from.anim_translate_pct_x) * t;
+    out.anim_translate_pct_y =
+        from.anim_translate_pct_y + (to.anim_translate_pct_y - from.anim_translate_pct_y) * t;
+    out.anim_rotate_deg = from.anim_rotate_deg + (to.anim_rotate_deg - from.anim_rotate_deg) * t;
+    out.anim_skew_x_deg = from.anim_skew_x_deg + (to.anim_skew_x_deg - from.anim_skew_x_deg) * t;
+    out.anim_skew_y_deg = from.anim_skew_y_deg + (to.anim_skew_y_deg - from.anim_skew_y_deg) * t;
     // Backdrop effects transition too (a glass that swells under the pointer).
     out.effect = mix(from.effect, to.effect, t);
     return out;
@@ -864,26 +873,37 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
     const float hover_mix =
         node.has_hover_style ? std::clamp(node.hover_mix, 0.0f, 1.0f) : 0.0f;
     Style blended;
-    const Style& paint_style =
-        hover_mix >= 1.0f ? node.hover_style
-                          : (hover_mix <= 0.0f ? style
-                                               : (blended = blend_style(style, node.hover_style,
-                                                                        hover_mix),
-                                                  blended));
+    const Style* hover_painted = nullptr;
+    if (node.hover_transition && node.hover_transition->active) {
+        hover_painted = &node.hover_transition->current;
+    } else if (hover_mix >= 1.0f) {
+        hover_painted = &node.hover_style;
+    } else if (hover_mix > 0.0f) {
+        blended = blend_style(style, node.hover_style, hover_mix);
+        hover_painted = &blended;
+    }
+    const Style& paint_style = hover_painted ? *hover_painted : style;
 
     // Paint-only animation transform: this node's own box scales about its
-    // centre and the accumulated offset shifts it, and with it the subtree.
+    // centre (uniform anim_scale times the CSS scale axes) and the accumulated
+    // offset plus CSS percentage translation shifts it and its subtree.
     Rect box = node.rect;
-    if (style.anim_scale > 0.0f && style.anim_scale != 1.0f) {
+    const float scale_x = paint_style.anim_scale * paint_style.anim_scale_x;
+    const float scale_y = paint_style.anim_scale * paint_style.anim_scale_y;
+    if (scale_x > 0.0f && scale_y > 0.0f && (scale_x != 1.0f || scale_y != 1.0f)) {
         const float cx = box.x + box.w * 0.5f;
         const float cy = box.y + box.h * 0.5f;
-        box.w *= style.anim_scale;
-        box.h *= style.anim_scale;
+        box.w *= scale_x;
+        box.h *= scale_y;
         box.x = cx - box.w * 0.5f;
         box.y = cy - box.h * 0.5f;
     }
-    box.x += anim_dx + style.anim_offset_x;
-    box.y += anim_dy + style.anim_offset_y;
+    const float css_dx = paint_style.anim_offset_x +
+                         node.rect.w * paint_style.anim_translate_pct_x * 0.01f;
+    const float css_dy = paint_style.anim_offset_y +
+                         node.rect.h * paint_style.anim_translate_pct_y * 0.01f;
+    box.x += anim_dx + css_dx;
+    box.y += anim_dy + css_dy;
     // Visual bounds including shadow/beam overflow. Kept in sync with the
     // snapshot walk (renderer.hpp PrevEntry::sub_rect).
     const Rect paint_bounds = style_visual_bounds(box, paint_style);
@@ -1799,8 +1819,8 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
                     }
                 }
                 paint(frame, child, op, scale, now_seconds, theme, slot, effective,
-                      child_clip, child_has_clip, anim_dx + style.anim_offset_x,
-                      anim_dy + style.anim_offset_y);
+                      child_clip, child_has_clip, anim_dx + css_dx,
+                      anim_dy + css_dy);
             }
         } else {
             // Siblings paint in ascending index order; equal indexes keep the
@@ -1820,8 +1840,8 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
                     }
                 }
                 paint(frame, child, op, scale, now_seconds, theme, slot, effective,
-                      child_clip, child_has_clip, anim_dx + style.anim_offset_x,
-                      anim_dy + style.anim_offset_y);
+                      child_clip, child_has_clip, anim_dx + css_dx,
+                      anim_dy + css_dy);
             }
         }
     }
@@ -2538,6 +2558,13 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                 combinef(n.style.anim_offset_x);
                 combinef(n.style.anim_offset_y);
                 combinef(n.style.anim_scale);
+                combinef(n.style.anim_scale_x);
+                combinef(n.style.anim_scale_y);
+                combinef(n.style.anim_translate_pct_x);
+                combinef(n.style.anim_translate_pct_y);
+                combinef(n.style.anim_rotate_deg);
+                combinef(n.style.anim_skew_x_deg);
+                combinef(n.style.anim_skew_y_deg);
                 combines(n.style.font_family);
                 combine(uint32_t(n.style.font_weight));
                 combinef(n.style.font_weight_num);
@@ -2573,6 +2600,25 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                     combinef(n.hover_style.opacity);
                     combine_border_gradient(n.hover_style.border_gradient);
                     combine_shadows(n.hover_style.shadows);
+                }
+                if (n.hover_transition && n.hover_transition->active) {
+                    const Style& ts = n.hover_transition->current;
+                    combinec(ts.bg);
+                    combinec(ts.border_color);
+                    combinec(ts.text_color);
+                    combinef(ts.opacity);
+                    combinef(ts.radius.tl);
+                    combinef(ts.radius.tr);
+                    combinef(ts.radius.br);
+                    combinef(ts.radius.bl);
+                    combine_shadows(ts.shadows);
+                    combinef(ts.anim_offset_x);
+                    combinef(ts.anim_offset_y);
+                    combinef(ts.anim_scale);
+                    combinef(ts.anim_scale_x);
+                    combinef(ts.anim_scale_y);
+                    combinef(ts.anim_translate_pct_x);
+                    combinef(ts.anim_translate_pct_y);
                 }
                 combine(n.editable ? 1 : 0);
                 combine(n.focused ? 1 : 0);
@@ -2691,21 +2737,31 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                           n.style.scroll.track.liquid_glass))) {
                         blur_scan = true;
                     }
+                    const Style& snapshot_style =
+                        (n.hover_transition && n.hover_transition->active)
+                            ? n.hover_transition->current
+                            : n.style;
                     Rect prect = n.rect;
-                    if (n.style.anim_scale > 0.0f && n.style.anim_scale != 1.0f) {
+                    const float snap_sx = snapshot_style.anim_scale * snapshot_style.anim_scale_x;
+                    const float snap_sy = snapshot_style.anim_scale * snapshot_style.anim_scale_y;
+                    if (snap_sx > 0.0f && snap_sy > 0.0f && (snap_sx != 1.0f || snap_sy != 1.0f)) {
                         const float cx = prect.x + prect.w * 0.5f;
                         const float cy = prect.y + prect.h * 0.5f;
-                        prect.w *= n.style.anim_scale;
-                        prect.h *= n.style.anim_scale;
+                        prect.w *= snap_sx;
+                        prect.h *= snap_sy;
                         prect.x = cx - prect.w * 0.5f;
                         prect.y = cy - prect.h * 0.5f;
                     }
-                    prect.x += acc_dx + n.style.anim_offset_x;
-                    prect.y += acc_dy + n.style.anim_offset_y;
+                    const float snap_pct_dx =
+                        n.rect.w * snapshot_style.anim_translate_pct_x * 0.01f;
+                    const float snap_pct_dy =
+                        n.rect.h * snapshot_style.anim_translate_pct_y * 0.01f;
+                    prect.x += acc_dx + snapshot_style.anim_offset_x + snap_pct_dx;
+                    prect.y += acc_dy + snapshot_style.anim_offset_y + snap_pct_dy;
                     // Painted bounds include shadow/beam overflow of this node
                     // and (below) its descendants, so partial damage and the
                     // skip-subtree test never clip glow halos at the layout box.
-                    Rect visual = style_visual_bounds(prect, n.style);
+                    Rect visual = style_visual_bounds(prect, snapshot_style);
                     if (n.has_hover_style) {
                         visual = union_rect(visual,
                                             style_visual_bounds(prect, n.hover_style));
@@ -2806,8 +2862,8 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                         }
                         Rect child_bounds;
                         const uint64_t child_sub = self(self, n.children[i],
-                             acc_dx + n.style.anim_offset_x,
-                             acc_dy + n.style.anim_offset_y,
+                             acc_dx + snapshot_style.anim_offset_x + snap_pct_dx,
+                             acc_dy + snapshot_style.anim_offset_y + snap_pct_dy,
                              child_clip, child_has_clip, child_bounds);
                         if (!has_children_visual) {
                             children_visual = child_bounds;
@@ -3984,6 +4040,10 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                 fold(&n.style.anim_offset_x, sizeof(n.style.anim_offset_x));
                 fold(&n.style.anim_offset_y, sizeof(n.style.anim_offset_y));
                 fold(&n.style.anim_scale, sizeof(n.style.anim_scale));
+                fold(&n.style.anim_scale_x, sizeof(n.style.anim_scale_x));
+                fold(&n.style.anim_scale_y, sizeof(n.style.anim_scale_y));
+                fold(&n.style.anim_translate_pct_x, sizeof(n.style.anim_translate_pct_x));
+                fold(&n.style.anim_translate_pct_y, sizeof(n.style.anim_translate_pct_y));
                 if (!n.text.empty()) fold(n.text.data(), n.text.size());
                 for (const TextRun& run : n.runs)
                     if (!run.text.empty()) fold(run.text.data(), run.text.size());

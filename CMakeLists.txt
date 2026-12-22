@@ -271,8 +271,14 @@ set(BAMBOO_CORE_SOURCES
     src/icons/icon_pack.cpp
     src/anim/anim.cpp
     src/anim/clip.cpp
+    src/anim/css_animation.cpp
+    src/anim/css_effect.cpp
+    src/anim/css_parser.cpp
+    src/anim/css_properties.cpp
+    src/anim/css_transitions.cpp
     src/anim/library.cpp
     src/anim/lift.cpp
+    src/anim/timing.cpp
     src/anim/wiring.cpp
     src/input/input.cpp
     src/input/bounds_index.cpp
@@ -621,6 +627,10 @@ add_custom_command(TARGET bamboo_anim_gallery_example POST_BUILD
         "$<TARGET_FILE_DIR:bamboo_anim_gallery_example>/assets"
     COMMENT "Copying BamboUI assets")
 
+# CSS -> schema v2 clip JSON converter (small CLI around the public API).
+add_executable(bamboo_anim_css2json tools/anim_css2json.cpp)
+target_link_libraries(bamboo_anim_css2json PRIVATE bamboo)
+
 # ── Tree-sitter runtime + C++ grammar (ported from InnertaEngine) ──────────
 set(INNERTA_DEPS /home/julian/Documentos/Proyectos/InnertaEngine/InnertaEngine-Linux/deps)
 add_library(bamboo_treesitter STATIC
@@ -815,6 +825,13 @@ target_include_directories(bamboo_anim_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
 target_compile_definitions(bamboo_anim_tests PRIVATE
     BAMBOO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME anim COMMAND bamboo_anim_tests)
+
+add_executable(bamboo_anim_css_tests tests/anim_css_test.cpp)
+target_link_libraries(bamboo_anim_css_tests PRIVATE bamboo)
+target_include_directories(bamboo_anim_css_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_definitions(bamboo_anim_css_tests PRIVATE
+    BAMBOO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME css_anim COMMAND bamboo_anim_css_tests)
 
 add_executable(bamboo_hot_tests tests/hot_reload_test.cpp)
 target_link_libraries(bamboo_hot_tests PRIVATE bamboo)

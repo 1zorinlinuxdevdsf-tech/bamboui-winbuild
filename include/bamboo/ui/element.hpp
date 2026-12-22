@@ -1,6 +1,7 @@
 #pragma once
 #include <bamboo/anim/anim.hpp>
 #include <bamboo/core/dragdrop.hpp>
+#include <bamboo/core/log.hpp>
 #include <bamboo/core/frame.hpp>
 #include <bamboo/core/shortcuts.hpp>
 #include <bamboo/ui/style.hpp>
@@ -393,6 +394,28 @@ public:
     // this clip's curve instead of snapping. Without it hover stays instant.
     Element& hover_transition(std::string clip_id) {
         detail::frame().node(m_id).hover_clip = std::move(clip_id);
+        return *this;
+    }
+
+    // Opt-in CSS transitions (shorthand or longhand declarations, comma lists).
+    // When the node also has a hover style, changing hover state blends the
+    // affected properties with their own duration/timing/delay instead of the
+    // instant snap. Default hover behaviour is unchanged when not called.
+    Element& transition(std::string css) {
+        Node& n = detail::frame().node(m_id);
+        n.transition_css = std::move(css);
+        if (n.transition_css.empty() || n.transition_css == "none") {
+            n.transitions.reset();
+            return *this;
+        }
+        std::string error;
+        auto parsed = anim::parse_transition_css(n.transition_css, &error);
+        if (!parsed) {
+            BAMBOO_WARN("anim: invalid transition on node: %s", error.c_str());
+            n.transitions.reset();
+            return *this;
+        }
+        n.transitions = std::make_shared<const anim::TransitionList>(std::move(*parsed));
         return *this;
     }
 

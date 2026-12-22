@@ -200,11 +200,18 @@ void test_embedded_clips(Anim& anim, std::vector<const anim::Clip*>& out_clips) 
         if (clip->trigger == "loop") {
             check(clip->loop, ("loop trigger is loopable " + clip->id).c_str());
         }
-        if (clip->trigger == "enter" || clip->trigger == "exit" ||
-            clip->trigger == "click") {
+        if (!clip->is_css() &&
+            (clip->trigger == "enter" || clip->trigger == "exit" ||
+             clip->trigger == "click")) {
             check(clip->direct, ("one-shot pulse/enter/exit is direct " + clip->id).c_str());
         }
         check(clip->duration > 0.0f, ("clip has duration " + clip->id).c_str());
+        if (clip->is_css()) {
+            check(clip->css && clip->css->valid(), ("css clip valid " + clip->id).c_str());
+            check(!clip->css->properties().empty(),
+                  ("css clip animates at least one property " + clip->id).c_str());
+            continue;
+        }
         bool varies = false;
         for (const anim::Channel& channel : clip->channels) {
             const float a = channel.sample(0.0f);
@@ -323,18 +330,31 @@ void test_playback(const std::vector<const anim::Clip*>& clips) {
         fake += double(clip->duration) * 0.5;
         anim.begin_build();
         const AnimStep mid = anim.play(component, "play", clip->id, 1.0f);
-        check(mid.playing(), ("clip is active mid-flight " + clip->id).c_str());
+        const bool css_paused = clip->is_css() && clip->css->spec.play_state == anim::PlayState::Paused;
+        if (css_paused) {
+            check(!mid.playing(), ("paused css clip stays frozen " + clip->id).c_str());
+        } else {
+            check(mid.playing(), ("clip is active mid-flight " + clip->id).c_str());
+        }
         check(std::isfinite(mid.t()), ("clip mid t finite " + clip->id).c_str());
         for (const anim::Channel& channel : clip->channels) {
             check(std::isfinite(channel.sample(mid.phase())),
                   ("mid channel finite " + clip->id).c_str());
         }
         fake += double(clip->duration) * 0.55;
+        if (clip->is_css() && clip->css->spec.delay_ms > 0.0) {
+            fake += clip->css->spec.delay_ms / 1000.0 + 0.01;
+        }
         anim.begin_build();
         const AnimStep end = anim.play(component, "play", clip->id, 1.0f);
         check(!end.playing(), ("clip settles at end " + clip->id).c_str());
-        check_near(end.phase(), 1.0f, ("clip end phase " + clip->id).c_str());
-        check_near(end.t(), 1.0f, ("clip end t " + clip->id).c_str());
+        if (!clip->is_css()) {
+            check_near(end.phase(), 1.0f, ("clip end phase " + clip->id).c_str());
+            check_near(end.t(), 1.0f, ("clip end t " + clip->id).c_str());
+        } else {
+            check(std::isfinite(end.phase()) && std::isfinite(end.t()),
+                  ("css clip end finite " + clip->id).c_str());
+        }
     }
 }
 

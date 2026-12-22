@@ -1,5 +1,6 @@
 #include <bamboo/anim/anim.hpp>
 
+#include <bamboo/anim/CssEffect.hpp>
 #include <bamboo/component/registry.hpp>
 #include <bamboo/core/log.hpp>
 
@@ -76,6 +77,20 @@ void Anim::reload() {
     ensure_loaded();
 }
 
+anim::AnimationSpec Anim::effective_css_spec(const Player& player) const {
+    anim::AnimationSpec spec;
+    if (player.clip && player.clip->css) spec = player.clip->css->spec;
+    if (player.css_override) spec = *player.css_override;
+    if (player.css_loop) spec.infinite = true;
+    return spec;
+}
+
+double Anim::css_local_ms(const Player& player, double now,
+                          const anim::AnimationSpec& spec) const {
+    if (spec.play_state == anim::PlayState::Paused) return player.css_offset_ms;
+    return (now - player.css_start) * 1000.0 + player.css_offset_ms;
+}
+
 std::string Anim::instance_key(std::string_view component, std::string_view role) {
     std::string base(component);
     base += '/';
@@ -130,6 +145,69 @@ AnimStep Anim::sampled(const std::string& key, const anim::Clip* clip, float tar
         if (m_warned.insert(warning).second) {
             BAMBOO_WARN("anim: '%s' is not loopable; playing it once", clip->id.c_str());
         }
+    }
+    if (clip->is_css()) {
+        Player& player = m_players[key];
+        if (!player.clip || player.clip != clip) {
+            player = Player{};
+            player.clip = clip;
+            player.css = true;
+            player.paint_only = paint_only;
+            player.css_loop = want_loop;
+            player.css_start = now;
+            float offset = std::fmod(phase_offset, 1.0f);
+            if (offset < 0.0f) offset += 1.0f;
+            player.css_offset_ms = double(offset) * double(clip->duration) * 1000.0;
+            player.touched = now;
+            if (want_loop) {
+                player.css_target_on = true;
+                player.to = 1.0f;
+            } else {
+                const bool initial_on = !retain && target > 0.5f;
+                player.css_target_on = initial_on;
+                player.to = initial_on ? 1.0f : (retain ? 0.0f : target);
+                player.from = player.to;
+                player.out = player.to;
+            }
+            player.active = player.css_target_on;
+            player.looping = player.css_target_on &&
+                             (want_loop || clip->css->spec.infinite);
+            if (player.active) {
+                const double frame = now + 1.0 / 120.0;
+                m_wake = m_wake == 0.0 ? frame : std::min(m_wake, frame);
+            }
+            return sample_css_key(key);
+        }
+        player.paint_only = paint_only;
+        player.touched = now;
+        if (want_loop != player.css_loop) {
+            player.css_loop = want_loop;
+            if (want_loop) {
+                player.css_target_on = true;
+                player.css_start = now;
+                player.css_offset_ms = 0.0;
+            }
+        }
+        if (!retain) {
+            const bool on = target > 0.5f;
+            player.to = target;
+            if (on != player.css_target_on && !player.css_always_on) {
+                player.css_target_on = on;
+                player.from = player.out;
+                if (on) {
+                    player.css_start = now;
+                    player.css_offset_ms = 0.0;
+                }
+            }
+        }
+        player.active = player.css_always_on || player.css_target_on;
+        player.looping = player.active &&
+                         (player.css_loop || clip->css->spec.infinite);
+        if (player.active) {
+            const double frame = now + 1.0 / 120.0;
+            m_wake = m_wake == 0.0 ? frame : std::min(m_wake, frame);
+        }
+        return sample_css_key(key);
     }
 
     Player& player = m_players[key];
@@ -283,9 +361,78 @@ AnimStep Anim::motion(std::string_view component, std::string_view role,
     return sampled(key, clip, 0.0f, true, loop, true, phase_offset);
 }
 
+AnimStep Anim::sample_css_key(const std::string& key) const {
+    const auto it = m_players.find(key);
+    if (it == m_players.end() || !it->second.clip || !it->second.clip->is_css()) {
+        return AnimStep(0.0f);
+    }
+    const Player& player = it->second;
+    double now = now_seconds();
+    const anim::AnimationSpec spec = effective_css_spec(player);
+    if (player.paint_only && (spec.infinite || player.css_loop) &&
+        player.clip->paint_hz > 0.0f) {
+        const double rate = double(player.clip->paint_hz);
+        now = std::floor(now * rate) / rate;
+    }
+    const double local = css_local_ms(player, now, spec);
+    const anim::CssPhase phase = anim::compute_css_phase(spec, local);
+    const bool requested = player.css_always_on || player.css_target_on;
+    const bool running = spec.play_state == anim::PlayState::Running;
+    const bool apply = requested && phase.applies;
+    const bool active = requested && phase.active && running;
+    return AnimStep(phase.progress, player.clip, phase.progress, key, active, local,
+                    apply, active, player.css_loop, player.css_override);
+}
+
+AnimStep Anim::play_css(std::string_view component, std::string_view role,
+                        std::string_view clip_id, double start_ms,
+                        const anim::AnimationSpec* timing_override, bool loop,
+                        bool paint_only) {
+    if (!m_live) return AnimStep(0.0f);
+    ensure_loaded();
+    const std::string key = instance_key(component, role);
+    const anim::Clip* clip = clip_id.empty() ? nullptr : m_library->find(clip_id);
+    if (!clip) return AnimStep(0.0f);
+    if (!clip->allows(component)) {
+        reject(component, *clip);
+        return AnimStep(0.0f);
+    }
+    if (!clip->is_css()) {
+        const std::string warning = clip->id + "|css";
+        if (m_warned.insert(warning).second) {
+            BAMBOO_WARN("anim: '%s' is not a CSS schema 2 clip", clip->id.c_str());
+        }
+        return AnimStep(0.0f);
+    }
+    const double now = now_seconds();
+    Player& player = m_players[key];
+    player = Player{};
+    player.clip = clip;
+    player.css = true;
+    player.css_always_on = true;
+    player.css_loop = loop || clip->css->spec.infinite;
+    player.css_start = now;
+    player.css_offset_ms = start_ms;
+    if (timing_override) {
+        player.css_override = std::make_shared<anim::AnimationSpec>(*timing_override);
+    }
+    player.paint_only = paint_only;
+    player.from = 0.0f;
+    player.to = 1.0f;
+    player.out = 0.0f;
+    player.phase = 0.0f;
+    player.touched = now;
+    player.active = true;
+    player.looping = player.css_loop;
+    const double frame = now + 1.0 / 120.0;
+    m_wake = m_wake == 0.0 ? frame : std::min(m_wake, frame);
+    return sample_css_key(key);
+}
+
 AnimStep Anim::sample(std::string_view key) const {
     const auto it = m_players.find(std::string(key));
     if (it == m_players.end() || !it->second.clip) return AnimStep(0.0f);
+    if (it->second.clip->is_css()) return sample_css_key(std::string(key));
 
     const Player& player = it->second;
     double now = now_seconds();
@@ -328,6 +475,24 @@ void Anim::set_target(std::string_view key, float target) {
     const auto it = m_players.find(std::string(key));
     if (it == m_players.end() || !it->second.clip) return;
     Player& player = it->second;
+    if (player.clip->is_css()) {
+        const double now = now_seconds();
+        const bool on = target >= 0.5f;
+        player.to = target;
+        player.touched = now;
+        if (on != player.css_target_on && !player.css_always_on) {
+            player.css_target_on = on;
+            player.from = player.out;
+            if (on) {
+                player.css_start = now;
+                player.css_offset_ms = 0.0;
+            }
+        }
+        player.active = player.css_always_on || player.css_target_on;
+        player.looping = player.active &&
+                         (player.css_loop || player.clip->css->spec.infinite);
+        return;
+    }
     if (target == player.to && !player.looping) {
         player.touched = now_seconds();
         return;
@@ -346,6 +511,21 @@ void Anim::snap(std::string_view key, float target) {
     if (it == m_players.end() || !it->second.clip) return;
     Player& player = it->second;
     const double now = now_seconds();
+    if (player.clip->is_css()) {
+        player.from = target;
+        player.to = target;
+        player.out = target;
+        player.phase = 1.0f;
+        player.start = now;
+        player.end = now;
+        player.touched = now;
+        player.css_target_on = target >= 0.5f;
+        player.css_start = now;
+        player.css_offset_ms = 0.0;
+        player.active = player.css_target_on || player.css_always_on;
+        player.looping = false;
+        return;
+    }
     player.from = target;
     player.to = target;
     player.out = target;
@@ -389,6 +569,12 @@ float Anim::mix(std::string_view component, std::string_view clip_id, float from
     }
 
     const double elapsed = now_seconds() - start;
+    if (found->is_css()) {
+        const anim::CssPhase phase = anim::compute_css_phase(*found->css, elapsed * 1000.0);
+        if (phase.finished && phase.applies) return to;
+        if (!phase.applies) return from;
+        return from + (to - from) * phase.progress;
+    }
     if (elapsed >= double(found->duration)) return to;
     if (elapsed <= 0.0) return from;
     const float u = float(elapsed / double(found->duration));
@@ -416,8 +602,21 @@ bool Anim::poll_assets(bool force) {
 }
 
 bool Anim::active() const {
+    const double now = now_seconds();
     for (const auto& [key, player] : m_players) {
         (void)key;
+        if (!player.clip) continue;
+        if (player.clip->is_css()) {
+            if (player.paint_only) continue;
+            const anim::AnimationSpec spec = effective_css_spec(player);
+            const double local = css_local_ms(player, now, spec);
+            const anim::CssPhase phase = anim::compute_css_phase(spec, local);
+            const bool requested = player.css_always_on || player.css_target_on;
+            if (requested && phase.active && spec.play_state == anim::PlayState::Running) {
+                return true;
+            }
+            continue;
+        }
         // Paint-only players are sampled by the render pass; rebuilding for
         // them would move work from a repaint into the whole tree.
         if (player.active && !player.paint_only) return true;
@@ -434,6 +633,43 @@ void Anim::tick() {
     m_wake = 0.0;
     for (auto it = m_players.begin(); it != m_players.end();) {
         Player& player = it->second;
+        if (player.clip && player.clip->is_css()) {
+            const anim::AnimationSpec spec = effective_css_spec(player);
+            const double local = css_local_ms(player, now, spec);
+            const anim::CssPhase phase = anim::compute_css_phase(spec, local);
+            const bool requested = player.css_always_on || player.css_target_on;
+            const bool running = spec.play_state == anim::PlayState::Running;
+            player.active = requested && phase.active && running;
+            player.phase = phase.progress;
+            const bool loopish = spec.infinite || player.css_loop;
+            player.looping = requested && loopish;
+            const bool stale_paint_loop =
+                player.looping && player.paint_only && now - player.touched > 0.05;
+            if (player.active) {
+                if (loopish) {
+                    if (!stale_paint_loop) {
+                        double frame = now + 1.0 / 120.0;
+                        if (player.paint_only && player.clip->paint_hz > 0.0f) {
+                            const double hz = double(player.clip->paint_hz);
+                            frame = (std::floor(now * hz) + 1.0) / hz;
+                        }
+                        m_wake = m_wake == 0.0 ? frame : std::min(m_wake, frame);
+                    }
+                } else {
+                    const double wake = now + 1.0 / 120.0;
+                    m_wake = m_wake == 0.0 ? wake : std::min(m_wake, wake);
+                }
+            }
+            const double idle = player.looping ? 1.5 : 4.0;
+            const bool reap = (!player.paint_only && (!player.active || player.looping)) ||
+                              (player.looping && player.paint_only && stale_paint_loop);
+            if (reap && now - player.touched > idle) {
+                it = m_players.erase(it);
+                continue;
+            }
+            ++it;
+            continue;
+        }
         // A paint-only loop stops waking the host once its node stopped
         // referencing the key; otherwise a finished thinking indicator would
         // keep the idle loop repainting at 120 Hz forever. The runtime may

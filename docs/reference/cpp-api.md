@@ -72,6 +72,20 @@ necesitas su API tipada o su lógica, como hace el ejemplo con
 | `registry.hpp` | `ComponentRegistry`: install/update_manifest/register_builder/create/animation/defaults, y load_components (la tabla generada). Registro perezoso: `install` guarda manifiesto + entry C sin parsear; el manifiesto se parsea en su primer uso y el entry solo se llama en el primer `create` de ese id; `preload_parsed()` calienta los manifiestos tras cargar la app. |
 | `entry.hpp` | El macro `BAMBOO_COMPONENT_ENTRY` que exporta el símbolo C de cada componente. |
 
+## Animaciones — `include/bamboo/anim/`
+
+| Cabecera | Contenido |
+| --- | --- |
+| `AnimClip.hpp` | `Clip`, `Channel`, `parse_clip` (schema 1 y 2) y `Clip::css`/`is_css`. |
+| `anim.hpp` | `Ui::anim()`: `Anim`, `AnimStep` (incluye `play_css`, `css_local_ms`, `css_apply`, `css_spec`, reloj falso, `active()`, `mix()`). |
+| `Motion.hpp`, `Lift.hpp` | Helpers paint-only (`motion_hover/press/click/loop/enter/manual`) y `lift()`. |
+| `Timing.hpp` | `TimingFunction`: keywords CSS, `cubic-bezier`, `steps`, `linear()`, easings legacy y springs. |
+| `CssProperties.hpp` | Registro `CssProperty`, `CssValue`, transforms, parser de valores CSS e interpolación/composición; puente a `Style`. |
+| `CssAnimation.hpp` | `Keyframe`, `AnimationSpec`, `CssAnimationData` y parser de shorthand `animation`. |
+| `CssEffect.hpp` | Fase CSS (`compute_css_phase`), muestreo de keyframes y `apply_css_layers` para múltiples animaciones por nodo. |
+| `CssTransitions.hpp` | `TransitionList`, parseo shorthand/longhands y `blend_transition_style`. |
+| `CssParser.hpp` | Convertidor CSS real → JSON schema 2 (`css_to_clip_json`). |
+
 ## Componentes — `include/bamboo/components/<id>/`
 
 Cada carpeta pública refleja un manifiesto. Patrón habitual de un componente:

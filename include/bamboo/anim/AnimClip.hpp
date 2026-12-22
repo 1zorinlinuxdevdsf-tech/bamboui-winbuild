@@ -1,4 +1,7 @@
 #pragma once
+#include <bamboo/anim/CssAnimation.hpp>
+
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -46,8 +49,13 @@ struct Clip {
     bool direct = false;
     float duration = 0.0f; // seconds; "duration_ms" or derived from the frames
     std::vector<Channel> channels;
+    // Schema v2: CSS keyframes + timing spec. Null for legacy v1 clips.
+    std::shared_ptr<const CssAnimationData> css;
 
-    [[nodiscard]] bool valid() const { return !id.empty() && duration > 0.0f; }
+    [[nodiscard]] bool is_css() const { return static_cast<bool>(css); }
+    [[nodiscard]] bool valid() const {
+        return !id.empty() && (duration > 0.0f || (css && css->valid()));
+    }
 
     // Runtime gate: a clip owned by one component may only play for that
     // component, and a clip targeted at one component may only play there.
@@ -79,6 +87,11 @@ struct Clip {
     // True when the clip animates the paint transform channels the core's
     // motion path knows (offset_x/offset_y/scale/opacity).
     [[nodiscard]] bool paints_motion() const {
+        if (css) {
+            for (const CssProperty property : css->properties()) {
+                if (css_property_paints(property)) return true;
+            }
+        }
         for (const Channel& c : channels) {
             if (c.name == "offset_x" || c.name == "offset_y" ||
                 c.name == "scale" || c.name == "opacity") {

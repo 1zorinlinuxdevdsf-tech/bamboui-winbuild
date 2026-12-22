@@ -68,6 +68,10 @@ NodeId Frame::create(NodeKind kind, std::string_view text) {
     n.hover_from = 0.0f;
     n.hover_to = 0.0f;
     n.hover_start = 0.0;
+    n.transition_css.clear();
+    n.transitions.reset();
+    n.hover_transition.reset();
+    n.css_base = CssBasePaint{};
     n.motion_clip.clear();
     n.motion_key.clear();
     n.motion_on_hover = false;

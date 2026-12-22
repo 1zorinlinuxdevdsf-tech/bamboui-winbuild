@@ -28,15 +28,28 @@ public:
     AnimStep(float t, const anim::Clip* clip, float phase)
         : m_t(t), m_phase(phase), m_clip(clip) {}
     AnimStep(float t, const anim::Clip* clip, float phase, std::string key,
-             bool playing = true)
+             bool playing = true, double css_local_ms = 0.0, bool css_apply = false,
+             bool css_active = true, bool css_loop = false,
+             std::shared_ptr<const anim::AnimationSpec> css_spec = {})
         : m_key(std::move(key)), m_t(t), m_phase(phase), m_clip(clip),
-          m_playing(playing) {}
+          m_playing(playing), m_css_local_ms(css_local_ms), m_css_apply(css_apply),
+          m_css_active(css_active), m_css_loop(css_loop), m_css_spec(std::move(css_spec)) {}
 
     [[nodiscard]] float t() const { return m_t; }
     [[nodiscard]] float phase() const { return m_phase; }
     [[nodiscard]] bool playing() const { return m_playing; }
     [[nodiscard]] const std::string& key() const { return m_key; }
     [[nodiscard]] const anim::Clip* clip() const { return m_clip; }
+    [[nodiscard]] bool is_css() const { return m_clip && m_clip->is_css(); }
+    // CSS schema v2 players expose local animation time in milliseconds and
+    // whether this instant applies values (fill/active and target on).
+    [[nodiscard]] double css_local_ms() const { return m_css_local_ms; }
+    [[nodiscard]] bool css_apply() const { return m_css_apply; }
+    [[nodiscard]] bool css_active() const { return m_css_active; }
+    [[nodiscard]] bool css_loop() const { return m_css_loop; }
+    [[nodiscard]] const std::shared_ptr<const anim::AnimationSpec>& css_spec() const {
+        return m_css_spec;
+    }
     [[nodiscard]] float channel(std::string_view name, float fallback = 0.0f) const {
         return m_clip ? m_clip->sample(name, m_phase, fallback) : fallback;
     }
@@ -47,6 +60,11 @@ private:
     float m_phase = 1.0f;
     const anim::Clip* m_clip = nullptr;
     bool m_playing = false;
+    double m_css_local_ms = 0.0;
+    bool m_css_apply = false;
+    bool m_css_active = true;
+    bool m_css_loop = false;
+    std::shared_ptr<const anim::AnimationSpec> m_css_spec{};
 };
 
 // The animation runtime: clips from disk, one player per component instance and
@@ -102,12 +120,21 @@ public:
 
     // Paint-only player: the core samples it every frame and writes the whole
     // node's paint transform, so it never asks for a rebuild. Used by the lift
-    // and by any action-driven motion that must not reflow. `phase_offset`
+    // and by any action-driven motion that must not reflow. phase_offset
     // (0..1) starts a looping clip already advanced into its cycle, so several
     // nodes playing the same clip can run a staggered wave.
     [[nodiscard]] AnimStep motion(std::string_view component, std::string_view role,
                                   std::string_view clip_id, bool loop = false,
                                   float phase_offset = 0.0f);
+
+    // Plays a CSS schema v2 clip by name with an optional start seek (local ms),
+    // timing override and loop request. The returned step's key attaches to a
+    // node with Element::motion(); the core samples the CSS layers every frame
+    // (paint-only by default). active() reports non-paint-only CSS players.
+    [[nodiscard]] AnimStep play_css(std::string_view component, std::string_view role,
+                                    std::string_view clip_id, double start_ms = 0.0,
+                                    const anim::AnimationSpec* timing_override = nullptr,
+                                    bool loop = false, bool paint_only = true);
     // Current sample of a player by key, for the core's paint pass.
     [[nodiscard]] AnimStep sample(std::string_view key) const;
     // Keeps a paint-only player alive while some node still references its
@@ -171,6 +198,14 @@ private:
         bool active = false;
         bool looping = false;
         bool paint_only = false;
+        // CSS schema v2 player state.
+        bool css = false;
+        bool css_target_on = false;
+        bool css_always_on = false;
+        bool css_loop = false;
+        double css_start = 0.0;
+        double css_offset_ms = 0.0;
+        std::shared_ptr<const anim::AnimationSpec> css_override{};
     };
 
     void ensure_loaded() const;
@@ -180,6 +215,10 @@ private:
     [[nodiscard]] AnimStep sampled(const std::string& key, const anim::Clip* clip,
                                    float target, bool retain, bool loop,
                                    bool paint_only = false, float phase_offset = 0.0f);
+    [[nodiscard]] AnimStep sample_css_key(const std::string& key) const;
+    [[nodiscard]] anim::AnimationSpec effective_css_spec(const Player& player) const;
+    [[nodiscard]] double css_local_ms(const Player& player, double now,
+                                      const anim::AnimationSpec& spec) const;
     void reject(std::string_view component, const anim::Clip& clip) const;
 
     std::unique_ptr<anim::Library> m_library;

@@ -370,11 +370,44 @@ std::string inspiration_label(const std::string& text) {
 
 std::string channels_text(const anim::Clip& clip) {
     std::string out;
+    if (clip.is_css()) {
+        out = "css: ";
+        bool first = true;
+        for (const anim::CssProperty property : clip.css->properties()) {
+            if (!first) out += ", ";
+            first = false;
+            out += anim::css_property_name(property);
+        }
+        return out;
+    }
     for (const anim::Channel& channel : clip.channels) {
         if (!out.empty()) out += ", ";
         out += channel.name;
     }
     return out;
+}
+
+// CSS clips that paint a surface (background, border, radius, shadow, blur or
+// text colour) get a visible preview surface on their motion wrapper so the
+// animation is observable on real components; pure transform/opacity clips
+// keep the transparent wrapper.
+bool css_animates_surface(const anim::Clip& clip) {
+    if (!clip.is_css()) return false;
+    for (const anim::CssProperty property : clip.css->properties()) {
+        switch (property) {
+        case anim::CssProperty::BackgroundColor:
+        case anim::CssProperty::BorderColor:
+        case anim::CssProperty::BorderRadius:
+        case anim::CssProperty::BoxShadow:
+        case anim::CssProperty::Filter:
+        case anim::CssProperty::BackdropFilter:
+        case anim::CssProperty::Color:
+            return true;
+        default:
+            break;
+        }
+    }
+    return false;
 }
 
 Element label_plain(std::string_view value, float size, Color color) {
@@ -1572,6 +1605,10 @@ Element build_card(Ui& ui, const anim::Clip& clip, bool auto_fire) {
     } else {
         Element trigger_layer = div();
         trigger_layer.flex().items_center().justify_center().w(pct(100.0f)).h(pct(100.0f));
+        if (css_animates_surface(clip)) {
+            trigger_layer.p(kStagePad).rounded(kStageRadius).bg(rgb(palette::kSurfaceHigh))
+                .border(kThinBorder, rgb(palette::kBorderStrong));
+        }
         trigger_layer.child(mount);
         std::string trigger_key;
         if (live) {

@@ -39,6 +39,17 @@ Principio del sistema: **ningún tiempo, curva ni valor vive en C++**. Todo clip
 
 El formato completo campo a campo está en la [referencia de manifiestos](../reference/manifests.md).
 
+### Clips CSS v2 (schema 2)
+
+Además del formato v1 (`keys`/`channels`), un clip puede declararse como CSS
+con `"schema": 2`: `keyframes` con selectores `from`/`to`/porcentajes y
+`animation` (objeto o shorthand CSS) con duración, delay, timing function,
+iteraciones, dirección, fill, play-state y composición. Los dos formatos
+conviven en la misma librería, el mismo runtime y los mismos roles de
+manifiesto. El detalle completo (tabla de paridad, timing functions,
+propiedades, composición, transiciones, convertidor CSS → JSON y límites del
+renderer) está en [Animaciones y transiciones CSS](css-animations.md).
+
 ## Qué reproduce qué: dos formas, un runtime
 
 1. **Clips de estado.** El manifiesto del componente los enlaza por rol (p. ej. el switch enlaza state a switch/state/thumb en su `component.json`). Cada vez que el componente pregunta, el clip viaja hacia un objetivo 0..1: un toggle a mitad de camino se redirige en el sitio, sin reiniciar. El progreso eased y los demás canales se muestrean en el mismo instante (el checkbox usa opacity y scale del mismo gesto).
@@ -69,6 +80,8 @@ ui.anim().set_target(h.key(), 1.0f);
 ui.anim().toggle_target(h.key());
 ui.anim().snap(h.key(), 0.0f); // salta al valor sin easing
 AnimStep m = ui.anim().motion("button", "feedback", "global/feedback/lift");
+// Clip CSS schema 2 por nombre, con seek, timing override y loop opcionales:
+AnimStep c = ui.anim().play_css("button", "css", "global/css/fade_in_up");
 ```
 
 Quién conduce los frames tampoco es magia: un clip de estado se muestrea mientras el componente se construye, así que para verlo moverse el árbol debe reconstruirse en cada frame del viaje. El host lo sabe: `ui.anim().active()` es true mientras algo viaja, y `App` marca el frame sucio mientras lo sea, reconstruyendo una última vez al llegar para aterrizar exacto en el objetivo. Un componente construido sin `Ui` se queda donde digan sus props, que es lo que los tests quieren.
@@ -119,9 +132,9 @@ sus botones de ventana. Los clips globales sin rol en manifiesto
 (`global/enter/fade_up`, `global/feedback/shake`, `global/loop/breathe`…)
 se reproducen desde código o desde la galería.
 
-El catálogo completo de los 79 clips (13 históricos + 66 nuevos), con
-disparador, canales, componente que los reproduce e inspiración enlazada, está
-en [Catálogo de animaciones](animations-catalog.md).
+El catálogo completo de los 96 clips (13 históricos + 66 nuevos + 17 clips CSS
+v2), con disparador, canales o propiedades CSS, componente que los reproduce e
+inspiración enlazada, está en [Catálogo de animaciones](animations-catalog.md).
 
 ## Lift: el levantamiento genérico
 
@@ -176,9 +189,9 @@ cadencia, así el loop no despierta frames de más.
 
 ## Añadir un clip nuevo
 
-1. Crea `animations/<scope>/<name>.json` (un solo fichero) con `id`, `schema`, `scope`, `target`, `role`, `trigger`, `description`, `inspiration`, `tick_rate` y `keys`/`channels`. Si es loop, marca `"loop": true` (y opcionalmente `paint_hz`); si es entrada/salida/pulso/loop directo, `"direct": true`.
+1. Crea `animations/<scope>/<name>.json` (un solo fichero) con `id`, `schema`, `scope`, `target`, `role`, `trigger`, `description`, `inspiration`, `tick_rate` y `keys`/`channels` (v1), o `"schema": 2` con `keyframes` + `animation` (v2, ver [css-animations.md](css-animations.md); también puedes generar el JSON con `bamboo_anim_css2json`). Si es loop, marca `"loop": true` (y opcionalmente `paint_hz`); si es entrada/salida/pulso/loop directo en v1, `"direct": true`.
 2. Enlázalo donde haga falta: el bloque `animations` del `component.json` del componente. Un rol canónico (`hover`, `press`, `click`, `toggle`, `loop`, `enter`) se cablea solo; uno específico (`state`, `caret_loop`, `menu_drop`…) lo lee el componente con `ui.components().animation()`.
-3. Recompila: la tabla se regenera y el clip entra en vigor. `cmake/BambooAnims.cmake` valida id único, prefijo de scope, trigger conocido, descripción no vacía y presencia de `keys` o `channels`; `tests/anim_test.cpp` valida parseo, manifests, catálogo y reproducción.
+3. Recompila: la tabla se regenera y el clip entra en vigor. `cmake/BambooAnims.cmake` valida id único, prefijo de scope, trigger conocido, descripción no vacía y presencia de `keys`/`channels` en schema 1 o `keyframes` (objeto no vacío) + `animation` (objeto o string) en schema 2; `tests/anim_test.cpp` valida parseo, manifests, catálogo y reproducción, y `tests/anim_css_test.cpp` cubre timing functions, keyframes, composición, transiciones, convertidor, clips embebidos y runtime CSS.
 
 La galería `examples/anim_gallery/` (`bamboo_anim_gallery_example`) recorre
 `ui.anim().clips()` y muestra cada clip sobre **el componente real de su
@@ -207,12 +220,15 @@ sola cadena de ticks con generación. Las pestañas por ámbito van en una sola
 fila desplazable con flechas y barra horizontal, y el panel superior
 compacto muestra componentes reales interactivos (button, checkbox, switch,
 slider, input y code_editor). Las capturas de evidencia viven en
-`examples/anim_gallery/screenshots/`.
+`examples/anim_gallery/screenshots/` (incluidas `19_css_global_top.png`,
+`20_css_global_phases.png` y `21_css_global_alt_phase.png` para los clips CSS
+schema 2 en distintas fases).
 
-Reglas para quien edita clips: un clip de scope switch/target switch solo puede sonar dentro del switch (todo lo demás lleva target asterisco); sin `duration_ms` la duración sale de los frames ((frames menos 1) dividido por tick_rate); y los ids son globales — si collides, renombra, no dupliques.
+Reglas para quien edita clips: un clip de scope switch/target switch solo puede sonar dentro del switch (todo lo demás lleva target asterisco); en v1 sin `duration_ms` la duración sale de los frames ((frames menos 1) dividido por tick_rate); en v2 la duración sale de `animation.duration_ms`/`duration`; y los ids son globales — si colisionan, renombra, no dupliques.
 
 ## Siguientes pasos
 
-- [Catálogo de animaciones](animations-catalog.md) — los 79 clips con trigger, canales, componente e inspiración.
+- [Catálogo de animaciones](animations-catalog.md) — los 96 clips con trigger, canales o propiedades CSS, componente e inspiración.
+- [Animaciones y transiciones CSS](css-animations.md) — schema 2, timing functions, composición, transiciones, convertidor y paridad honesta.
 - [Referencia de manifiestos](../reference/manifests.md) — cada campo del clip.
 - [Estado](state.md) — el viaje de ida y vuelta que un clip de estado necesita.
