@@ -19,7 +19,7 @@ struct TiltedCardProps {
     std::string title_color = "";
     std::string subtitle_color = "";
     std::string border_color = "";
-    std::string glare_color = "#ffffff";
+    std::string glare_color = ""; // empty -> Theme::current().fg
     float title_size = 15.0f;
     float subtitle_size = 11.0f;
 };

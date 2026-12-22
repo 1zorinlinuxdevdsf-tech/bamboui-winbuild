@@ -1,13 +1,12 @@
 #include <bamboo/components/spotlight_card/SpotlightCardApi.hpp>
 #include <bamboo/components/spotlight_card/SpotlightCardLogic.hpp>
+#include <bamboo/components/shader_surface/ShaderSurfaceTypes.hpp>
 #include <bamboo/ui/element.hpp>
 #include <bamboo/ui/theme.hpp>
 #include <algorithm>
 
 namespace bamboo::spotlightcard {
-
-namespace logic { Color parse_or(const std::string& text, Color fallback); }
-using logic::parse_or;
+using shadersurface::resolve_color;
 
 void SpotlightCardState::move(float x, float y, float width, float height) {
     px.set(std::clamp(x, 0.0f, std::max(1.0f, width)));
@@ -21,11 +20,11 @@ SpotlightCardBuild build_with_state(const SpotlightCardProps& props) {
     state->px.set(props.width * 0.5f);
     state->py.set(props.height * 0.5f);
     const float radius = props.radius < 0.0f ? th.radius_md : props.radius;
-    const Color surface = parse_or(props.surface, th.surface);
-    const Color border = parse_or(props.border_color, th.border);
-    const Color spot = parse_or(props.spotlight_color, th.primary);
-    const Color title_c = parse_or(props.title_color, th.fg);
-    const Color sub_c = parse_or(props.subtitle_color, th.fg_muted);
+    const Color surface = resolve_color(props.surface, th.surface);
+    const Color border = resolve_color(props.border_color, th.border);
+    const Color spot = resolve_color(props.spotlight_color, th.primary);
+    const Color title_c = resolve_color(props.title_color, th.fg);
+    const Color sub_c = resolve_color(props.subtitle_color, th.fg_muted);
 
     Element card = div();
     card.w(px(std::max(0.0f, props.width)))

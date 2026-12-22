@@ -5,11 +5,14 @@
 #include <bamboo/anim/anim.hpp>
 #include <bamboo/component/registry.hpp>
 #include <bamboo/components/aurora/AuroraApi.hpp>
+#include <bamboo/components/shader_surface/ShaderSurfaceApi.hpp>
+#include <bamboo/components/shader_surface/ShaderSurfaceLibrary.hpp>
 #include <bamboo/components/count_up/CountUpApi.hpp>
 #include <bamboo/components/shiny_text/ShinyTextApi.hpp>
 #include <bamboo/components/spotlight_card/SpotlightCardApi.hpp>
 #include <bamboo/components/spotlight_card/SpotlightCardLogic.hpp>
 #include <bamboo/components/tilted_card/TiltedCardApi.hpp>
+#include <bamboo/components/tilted_card/TiltedCardLogic.hpp>
 #include <bamboo/core/app.hpp>
 #include <bamboo/core/frame.hpp>
 #include <bamboo/ui/theme.hpp>
@@ -29,6 +32,9 @@ void check(bool ok, const char* what) {
     }
 }
 bool near(float a, float b, float eps = 1e-3f) { return std::fabs(a - b) <= eps; }
+bool same_color(bamboo::Color a, bamboo::Color b) {
+    return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+}
 std::string read_file(const std::string& path) {
     std::ifstream in(path, std::ios::binary);
     std::ostringstream out;
@@ -113,6 +119,12 @@ int main() {
               "aurora props reach Style size");
         Element typed = aurora::build(aurora::AuroraProps{});
         check(frame.node(typed.id()).custom_paint != nullptr, "aurora typed build");
+        const Node& tn = frame.node(typed.id());
+        const auto& ts = static_cast<const shadersurface::ShaderSurfaceState&>(*tn.custom_paint);
+        const shadersurface::ShaderSurfaceManifest* preset =
+            shadersurface::library().find("aurora");
+        check(!ts.failed() && preset != nullptr && ts.params() == preset->default_params,
+              "empty Aurora color props inherit the preset manifest defaults");
     }
 
     // ── ShinyText ─────────────────────────────────────────────────────────
@@ -127,10 +139,18 @@ int main() {
                   n.style.gradient.stop_count == 4,
               "shiny_text sets a 4-stop text gradient");
         check(n.style.text_color.a == 0, "shiny_text makes text_color transparent");
+        check(same_color(n.style.gradient.stops[0].color, rgb(0xb5b5b5)) &&
+                  same_color(n.style.gradient.stops[1].color, rgb(0xffffff)),
+              "shiny_text registry uses manifest color defaults");
         Element static_el = shinytext::build(shinytext::ShinyTextProps{.animated = false});
         const Node& sn = frame.node(static_el.id());
-        check(!sn.style.text_gradient && sn.style.text_color.visible(),
-              "shiny_text static mode keeps solid text color");
+        check(!sn.style.text_gradient && sn.style.text_color.visible() &&
+                  same_color(sn.style.text_color, Theme::current().fg_muted),
+              "shiny_text static mode resolves empty color through theme.fg_muted");
+        const Gradient tg = shinytext::initial_gradient(shinytext::ShinyTextProps{});
+        check(same_color(tg.stops[0].color, Theme::current().fg_muted) &&
+                  same_color(tg.stops[1].color, Theme::current().fg),
+              "shiny_text initial_gradient resolves empty colors through theme tokens");
     }
 
     // ── TiltedCard ────────────────────────────────────────────────────────
@@ -148,6 +168,13 @@ int main() {
         check(near(built.state->scale.get(), 1.04f) &&
                   near(built.state->glare.get(), 1.0f),
               "tilted_card hover lifts scale/glare");
+        Style glare_style;
+        tiltedcard::logic::apply_glare_style(glare_style, props, *built.state);
+        check(glare_style.gradient.enabled &&
+                  glare_style.gradient.stops[0].color.r == Theme::current().fg.r &&
+                  glare_style.gradient.stops[0].color.g == Theme::current().fg.g &&
+                  glare_style.gradient.stops[0].color.b == Theme::current().fg.b,
+              "tilted_card empty glare_color resolves through theme.fg");
         built.state->leave();
         check(near(built.state->rotate_x.get(), 0.0f) &&
                   near(built.state->scale.get(), 1.0f) &&

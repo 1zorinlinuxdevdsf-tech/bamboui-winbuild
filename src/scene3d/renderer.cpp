@@ -23,6 +23,10 @@ constexpr uint64_t kGlobalsBytes = 512;
 constexpr uint64_t kObjectBytes = 176; // 11 vec4
 constexpr uint32_t kInitialObjectSlots = 64;
 constexpr int kMaxLights = 8;
+constexpr const char* kVertexEntry = "vs_main";
+constexpr const char* kLitFragmentEntry = "fs_lit_entry";
+constexpr const char* kUnlitFragmentEntry = "fs_unlit_entry";
+constexpr const char* kCustomFragmentEntry = "fs_main";
 
 uint64_t hash_text(std::string_view text, uint64_t seed = 1469598103934665603ull) {
     uint64_t h = seed;
@@ -212,13 +216,13 @@ struct SceneRenderer::Impl {
 
     gpu::Pipeline get_pipeline(const Material& material) {
         std::string shader_src;
-        std::string fragment_entry = "fs_lit_entry";
+        std::string fragment_entry = kLitFragmentEntry;
         if (material.kind == MaterialKind::Custom) {
             shader_src = std::string(assets::builtin_scene3d_wgsl()) + "\n// custom fragment\n" +
                          material.fragment_wgsl;
-            fragment_entry = "fs_main";
+            fragment_entry = kCustomFragmentEntry;
         } else if (material.kind == MaterialKind::Unlit) {
-            fragment_entry = "fs_unlit_entry";
+            fragment_entry = kUnlitFragmentEntry;
         }
         const uint64_t key = hash_text(std::to_string(int(material.kind)) + ":" + fragment_entry +
                                        ":" + shader_src);
@@ -230,7 +234,7 @@ struct SceneRenderer::Impl {
         pd.label = material.kind == MaterialKind::Custom
                        ? "scene3d custom material"
                        : (material.kind == MaterialKind::Lit ? "scene3d lit" : "scene3d unlit");
-        pd.vertex_entry = "vs_main";
+        pd.vertex_entry = kVertexEntry;
         pd.fragment_entry = fragment_entry;
         pd.layouts.assign(layouts, layouts + 1);
         pd.color_format = gpu::TextureFormat::RGBA8Unorm;

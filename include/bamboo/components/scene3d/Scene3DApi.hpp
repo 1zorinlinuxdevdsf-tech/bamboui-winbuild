@@ -14,9 +14,9 @@
 namespace bamboo::scene3d {
 
 struct Scene3DProps {
-    std::string preset = "demo_cube";
-    float width = 360.0f;
-    float height = 220.0f;
+    std::string preset = std::string(kDefaultScenePreset);
+    float width = kDefaultSceneWidth;
+    float height = kDefaultSceneHeight;
     float radius = 0.0f;
     float opacity = 1.0f;
     // < 0 = use scene manifest resolution_scale / paint_hz.
@@ -64,7 +64,8 @@ std::shared_ptr<Scene3DState> make_state(const Scene3DProps& props,
 Element build(const Scene3DProps& props, std::shared_ptr<Scene3DState> state = nullptr);
 // Attaches an app-constructed Scene3D (shared ownership) to an element.
 Element& attach(Element& element, std::shared_ptr<const Scene3D> scene,
-                float resolution_scale = 1.0f, float paint_hz = 60.0f, bool paused = false,
+                float resolution_scale = 1.0f, float paint_hz = kDefaultScenePaintHz,
+                bool paused = false,
                 float time_offset = 0.0f);
 Element& attach(Element& element, std::shared_ptr<Scene3DState> state);
 

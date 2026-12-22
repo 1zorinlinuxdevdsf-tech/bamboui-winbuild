@@ -19,6 +19,17 @@ namespace bamboo::render {
 
 namespace gpubridge = bamboo::gpu::bridge;
 
+namespace {
+using bamboo::effects::kPostMaxPasses;
+using bamboo::effects::kPostParamSlots;
+using bamboo::effects::kPostResolutionScaleMax;
+using bamboo::effects::kPostResolutionScaleMin;
+
+// EffectUniforms: resolution/texel_size/time/scale/pads (8 floats) + params.
+constexpr size_t kPostUniformFloats = 8u + size_t(kPostParamSlots) * 4u;
+constexpr uint32_t kCompositeParamFloats = 20u;
+} // namespace
+
 void Renderer::ensure_post_effect_layout() {
     if (m_post_layout_ready) return;
     if (!m_gpu) return;
@@ -26,7 +37,8 @@ void Renderer::ensure_post_effect_layout() {
     ld.label = "bamboo post effect layout";
     ld.entries = {
         {0, bamboo::gpu::ShaderStage::Vertex | bamboo::gpu::ShaderStage::Fragment,
-         bamboo::gpu::BindGroupLayoutEntry::Kind::UniformBuffer, 160, false, true},
+         bamboo::gpu::BindGroupLayoutEntry::Kind::UniformBuffer,
+         uint32_t(kPostUniformFloats * sizeof(float)), false, true},
         {1, bamboo::gpu::ShaderStage::Fragment,
          bamboo::gpu::BindGroupLayoutEntry::Kind::Texture, 0, false, true},
         {2, bamboo::gpu::ShaderStage::Fragment,
@@ -112,7 +124,8 @@ void Renderer::execute_custom_post_op(const BlurOp& op, wgpu::CommandEncoder& en
     const uint32_t region_h = uint32_t(y1 - y0);
     if (!m_capture_source) return;
 
-    const float res_scale = std::clamp(manifest->resolution_scale, 0.125f, 4.0f);
+    const float res_scale = std::clamp(manifest->resolution_scale,
+                                       kPostResolutionScaleMin, kPostResolutionScaleMax);
     const uint32_t scratch_w =
         std::max(1u, uint32_t(std::lround(float(region_w) * res_scale)));
     const uint32_t scratch_h =
@@ -163,27 +176,29 @@ void Renderer::execute_custom_post_op(const BlurOp& op, wgpu::CommandEncoder& en
 
     wgpu::TextureView previous_view = m_post_source_view;
     const size_t pass_count = it->second.pipelines.size();
+    if (pass_count > size_t(kPostMaxPasses)) return;
     for (size_t i = 0; i < pass_count; ++i) {
         const bool even = (i % 2) == 0;
         const wgpu::TextureView dst_view = even ? m_post_a_view : m_post_b_view;
         const uint32_t slot = effect_param_slot();
-        float values[40]{};
+        static_assert(kPostParamSlots == 8, "EffectUniforms.params layout");
+        std::array<float, kPostUniformFloats> values{};
         values[0] = float(scratch_w);
         values[1] = float(scratch_h);
         values[2] = 1.0f / float(std::max(1u, scratch_w));
         values[3] = 1.0f / float(std::max(1u, scratch_h));
         values[4] = float(op.custom_time);
         values[5] = res_scale;
-        for (int s = 0; s < 8; ++s) {
+        for (int s = 0; s < kPostParamSlots; ++s) {
             for (int c = 0; c < 4; ++c) values[8 + s * 4 + c] = op.post_params[s * 4 + c];
         }
-        m_queue.WriteBuffer(m_effect_params, slot, values, sizeof(values));
+        m_queue.WriteBuffer(m_effect_params, slot, values.data(), sizeof(values));
 
         wgpu::BindGroupEntry entries[4]{};
         entries[0].binding = 0;
         entries[0].buffer = m_effect_params;
         entries[0].offset = slot;
-        entries[0].size = sizeof(values);
+        entries[0].size = uint64_t(kPostUniformFloats * sizeof(float));
         entries[1].binding = 1;
         entries[1].textureView = previous_view;
         entries[2].binding = 2;
@@ -217,7 +232,7 @@ void Renderer::execute_custom_post_op(const BlurOp& op, wgpu::CommandEncoder& en
     // Composite the final pass over the node's region with rounded corners.
     if (!m_composite_pipeline || !m_effect_target) return;
     const uint32_t comp_slot = effect_param_slot();
-    const float comp_values[20] = {
+    const std::array<float, kCompositeParamFloats> comp_values = {
         float(x0) / scale,
         float(y0) / scale,
         float(region_w) / scale,
@@ -233,12 +248,12 @@ void Renderer::execute_custom_post_op(const BlurOp& op, wgpu::CommandEncoder& en
         op.radius[0], op.radius[1], op.radius[2], op.radius[3],
         op.node[0], op.node[1], op.node[2], op.node[3],
     };
-    m_queue.WriteBuffer(m_effect_params, comp_slot, comp_values, sizeof(comp_values));
+    m_queue.WriteBuffer(m_effect_params, comp_slot, comp_values.data(), sizeof(comp_values));
     wgpu::BindGroupEntry comp_entries[3]{};
     comp_entries[0].binding = 0;
     comp_entries[0].buffer = m_effect_params;
     comp_entries[0].offset = comp_slot;
-    comp_entries[0].size = sizeof(comp_values);
+    comp_entries[0].size = uint64_t(kCompositeParamFloats * sizeof(float));
     comp_entries[1].binding = 1;
     comp_entries[1].textureView = previous_view;
     comp_entries[2].binding = 2;

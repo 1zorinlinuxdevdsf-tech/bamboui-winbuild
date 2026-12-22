@@ -4,8 +4,8 @@
 namespace bamboo::shadersurface::logic {
 
 struct ResolvedMetrics {
-    float width = 320.0f;
-    float height = 180.0f;
+    float width = kSurfaceDefaultWidth;
+    float height = kSurfaceDefaultHeight;
     float radius = 0.0f;
     float opacity = 1.0f;
 };

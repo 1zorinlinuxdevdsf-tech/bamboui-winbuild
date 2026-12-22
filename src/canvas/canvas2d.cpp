@@ -245,7 +245,7 @@ void Canvas2D::set_fill_radial(float cx, float cy, float radius,
 }
 
 void Canvas2D::set_font(float size, bool bold) {
-    m_state.font_size = std::max(1.0f, size);
+    m_state.font_size = std::max(kCanvasMinFontSize, size);
     m_state.bold = bold;
 }
 

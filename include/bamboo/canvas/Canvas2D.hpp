@@ -18,6 +18,10 @@
 
 namespace bamboo::canvas {
 
+inline constexpr float kCanvasDefaultLineWidth = 1.0f;
+inline constexpr float kCanvasDefaultFontSize = 14.0f;
+inline constexpr float kCanvasMinFontSize = 1.0f;
+
 struct CanvasPoint {
     float x = 0.0f, y = 0.0f;
 };
@@ -96,7 +100,7 @@ struct Primitive {
     PrimitiveKind kind = PrimitiveKind::Rect;
     Paint fill{};
     Paint stroke{};
-    float stroke_width = 1.0f;
+    float stroke_width = kCanvasDefaultLineWidth;
     bool has_fill = false;
     bool has_stroke = false;
     float opacity = 1.0f;
@@ -109,7 +113,7 @@ struct Primitive {
     bool closed = true;
     // Text
     std::string text{};
-    float font_size = 14.0f;
+    float font_size = kCanvasDefaultFontSize;
     bool bold = false;
     CanvasTextAlign text_align = CanvasTextAlign::Left;
     // Image
@@ -222,8 +226,8 @@ private:
         float alpha = 1.0f;
         Paint fill = Paint::solid(colors::white);
         Paint stroke = Paint::solid(colors::white);
-        float line_width = 1.0f;
-        float font_size = 14.0f;
+        float line_width = kCanvasDefaultLineWidth;
+        float font_size = kCanvasDefaultFontSize;
         bool bold = false;
         CanvasTextAlign text_align = CanvasTextAlign::Left;
         std::string font_family{};

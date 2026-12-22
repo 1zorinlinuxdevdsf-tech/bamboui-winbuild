@@ -18,6 +18,12 @@ namespace bamboo::render {
 
 namespace {
 
+constexpr float kMinCanvasTextSize = 1.0f;
+constexpr int kMaxCanvasClipPolygonPoints = 6;
+constexpr int kGlyphSubpixelBins = 4;
+constexpr const char* kCanvasDynamicImageKey = "canvas";
+constexpr float kColorChannelMax = 255.0f;
+
 struct Pt {
     float x = 0.0f, y = 0.0f;
 };
@@ -32,10 +38,10 @@ struct ColoredVertex {
 };
 
 void write_premul(float out[4], Color c, float opacity) {
-    const float a = std::clamp(float(c.a) / 255.0f * opacity, 0.0f, 1.0f);
-    out[0] = float(c.r) / 255.0f * a;
-    out[1] = float(c.g) / 255.0f * a;
-    out[2] = float(c.b) / 255.0f * a;
+    const float a = std::clamp(float(c.a) / kColorChannelMax * opacity, 0.0f, 1.0f);
+    out[0] = float(c.r) / kColorChannelMax * a;
+    out[1] = float(c.g) / kColorChannelMax * a;
+    out[2] = float(c.b) / kColorChannelMax * a;
     out[3] = a;
 }
 
@@ -150,10 +156,10 @@ bool triangulate(const std::vector<Pt>& input, std::vector<TriIdx>& out) {
 
 void append_tri_vertex(std::vector<float>& tris, const ColoredVertex& v, float opacity,
                        float m0, float m1, float m2) {
-    const float a = std::clamp(float(v.color.a) / 255.0f * opacity, 0.0f, 1.0f);
-    const float pr = float(v.color.r) / 255.0f * a;
-    const float pg = float(v.color.g) / 255.0f * a;
-    const float pb = float(v.color.b) / 255.0f * a;
+    const float a = std::clamp(float(v.color.a) / kColorChannelMax * opacity, 0.0f, 1.0f);
+    const float pr = float(v.color.r) / kColorChannelMax * a;
+    const float pg = float(v.color.g) / kColorChannelMax * a;
+    const float pb = float(v.color.b) / kColorChannelMax * a;
     tris.push_back(v.x);
     tris.push_back(v.y);
     tris.push_back(pr);
@@ -190,10 +196,10 @@ std::vector<ColoredVertex> clip_colored_poly(const std::vector<ColoredVertex>& i
         out.x = a.x + (b.x - a.x) * t;
         out.y = a.y + (b.y - a.y) * t;
         out.color = Color{
-            uint8_t(std::clamp(float(a.color.r) + (float(b.color.r) - float(a.color.r)) * t, 0.0f, 255.0f)),
-            uint8_t(std::clamp(float(a.color.g) + (float(b.color.g) - float(a.color.g)) * t, 0.0f, 255.0f)),
-            uint8_t(std::clamp(float(a.color.b) + (float(b.color.b) - float(a.color.b)) * t, 0.0f, 255.0f)),
-            uint8_t(std::clamp(float(a.color.a) + (float(b.color.a) - float(a.color.a)) * t, 0.0f, 255.0f)),
+            uint8_t(std::clamp(float(a.color.r) + (float(b.color.r) - float(a.color.r)) * t, 0.0f, kColorChannelMax)),
+            uint8_t(std::clamp(float(a.color.g) + (float(b.color.g) - float(a.color.g)) * t, 0.0f, kColorChannelMax)),
+            uint8_t(std::clamp(float(a.color.b) + (float(b.color.b) - float(a.color.b)) * t, 0.0f, kColorChannelMax)),
+            uint8_t(std::clamp(float(a.color.a) + (float(b.color.a) - float(a.color.a)) * t, 0.0f, kColorChannelMax)),
         };
         return out;
     };
@@ -249,7 +255,7 @@ void write_cp_for_rect(Inst& instance, const ClipPath& path, const Rect& node_bo
             break;
         case ClipPathKind::Polygon: {
             instance.cp_a[0] = 4.0f;
-            const int count = std::min(cp.point_count, 6);
+            const int count = std::min(cp.point_count, kMaxCanvasClipPolygonPoints);
             instance.cp_c[1] = float(count);
             float flat[12]{};
             for (int i = 0; i < count; ++i) {
@@ -682,7 +688,7 @@ void Renderer::paint_canvas_batches(const canvas::Canvas2D& canvas, const Rect& 
                 if (prim.text.empty()) break;
                 txt::TextProps tp;
                 tp.value = prim.text;
-                tp.size = std::max(1.0f, prim.font_size * lsx);
+                tp.size = std::max(kMinCanvasTextSize, prim.font_size * lsx);
                 tp.weight = prim.bold ? FontWeight::Bold : FontWeight::Regular;
                 tp.weight_num = prim.bold ? 700.0f : 400.0f;
                 tp.wrap = TextWrap::NoWrap;
@@ -703,7 +709,7 @@ void Renderer::paint_canvas_batches(const canvas::Canvas2D& canvas, const Rect& 
                                       ? prim.fill.color
                                       : canvas::Canvas2D::sample_paint(prim.fill, prim.x0, prim.y0);
                 for (const txt::PlacedGlyph& g : line.glyphs) {
-                    constexpr int kBins = 4;
+                    constexpr int kBins = kGlyphSubpixelBins;
                     const float device_x = (base_x + g.x) * scale;
                     float origin_x = std::floor(device_x);
                     int bin = int(std::lround((device_x - origin_x) * float(kBins)));
@@ -743,7 +749,7 @@ void Renderer::paint_canvas_batches(const canvas::Canvas2D& canvas, const Rect& 
                     prim.image_rgba->size() >=
                         size_t(prim.image_width) * size_t(prim.image_height) * 4u) {
                     const std::string key = !prim.image_key.empty() ? prim.image_key
-                                                                    : std::string("canvas");
+                                                                    : std::string(kCanvasDynamicImageKey);
                     entry = m_image_cache.ensure_dynamic(key, prim.image_rgba->data(),
                                                          prim.image_width, prim.image_height,
                                                          prim.image_generation);

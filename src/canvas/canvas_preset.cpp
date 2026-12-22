@@ -22,6 +22,7 @@ namespace bamboo::canvas {
 
 namespace {
 namespace fs = std::filesystem;
+constexpr std::string_view kCanvasAssetRoot = "canvas";
 
 uint64_t hash_text(std::string_view text, uint64_t seed = 1469598103934665603ull) {
     uint64_t h = seed;
@@ -166,8 +167,8 @@ std::vector<fs::path> resolve_roots(std::string_view asset_root) {
     if (!asset_root.empty()) {
         roots.emplace_back(fs::path(asset_root));
     } else {
-        roots.emplace_back("canvas");
-        for (const fs::path& root : executable_roots()) roots.push_back(root / "canvas");
+        roots.emplace_back(kCanvasAssetRoot);
+        for (const fs::path& root : executable_roots()) roots.push_back(root / kCanvasAssetRoot);
     }
     std::vector<fs::path> unique;
     for (const fs::path& root : roots) {
@@ -209,10 +210,10 @@ std::unique_ptr<CanvasPreset> parse_preset(std::string_view json_text, std::stri
     const json::Value* desc = root->get("description");
     if (!desc || desc->kind != json::Value::Kind::String) return fail("missing description");
     preset->description = desc->string;
-    preset->width = num(*root, "width", 320.0f);
-    preset->height = num(*root, "height", 180.0f);
-    preset->radius = num(*root, "radius", 0.0f);
-    preset->paint_hz = num(*root, "paint_hz", 0.0f);
+    preset->width = num(*root, "width", kDefaultCanvasWidth);
+    preset->height = num(*root, "height", kDefaultCanvasHeight);
+    preset->radius = num(*root, "radius", kDefaultCanvasRadius);
+    preset->paint_hz = num(*root, "paint_hz", kDefaultCanvasPaintHz);
     preset->json = std::string(json_text);
     preset->source_path = std::string(path);
     preset->valid = true;

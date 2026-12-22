@@ -132,6 +132,15 @@ int main() {
               "custom fragment material parsed");
     }
     std::string error;
+    auto no_bg = load_scene_json(
+        R"({"id":"no_bg","schema":1,"name":"No bg","description":"d",
+            "camera":{"projection":"perspective","position":[0,0,3],"target":[0,0,0]},
+            "objects":[{"mesh":"quad","material":{"kind":"unlit"}}]})",
+        &error);
+    check(no_bg.has_value() && no_bg->background.a == 0 &&
+              no_bg->background.r == 0 && no_bg->background.g == 0 &&
+              no_bg->background.b == 0,
+          "scene without background defaults to transparent");
     check(!load_scene_json(R"({"id":"x","schema":1,"name":"n","description":"d"})", &error),
           "scene without camera/objects rejected");
     check(!load_scene_json(R"({"id":"x","schema":1,"name":"n","description":"d",
@@ -204,6 +213,17 @@ int main() {
                 ++g_failures;
             } else {
                 check(true, "custom fragment material compiles and renders");
+            }
+        }
+        if (no_bg) {
+            const bool ok_no_bg = renderer.render(*device, target, *no_bg, 0.0f, &render_error);
+            if (!ok_no_bg) {
+                std::printf("FAIL: transparent scene render: %s\n", render_error.c_str());
+                ++g_failures;
+            } else {
+                std::vector<uint8_t> pixels = device->read_pixels(target.color_texture());
+                check(pixels.size() == 160u * 100u * 4u && pixels[3] == 0,
+                      "scene without background leaves clear pixels transparent");
             }
         }
         // Instancing: two cube instances in one draw call.

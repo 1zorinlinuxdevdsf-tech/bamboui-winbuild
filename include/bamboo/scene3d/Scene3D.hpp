@@ -10,9 +10,18 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace bamboo::scene3d {
+
+// Contract defaults shared by the data-driven scene/component schemas.
+inline constexpr std::string_view kDefaultScenePreset = "demo_cube";
+inline constexpr float kDefaultSceneWidth = 360.0f;
+inline constexpr float kDefaultSceneHeight = 220.0f;
+inline constexpr float kDefaultScenePaintHz = 60.0f;
+inline constexpr float kSceneResolutionScaleMin = 0.25f;
+inline constexpr float kSceneResolutionScaleMax = 2.0f;
 
 enum class Projection : uint8_t { Perspective, Orthographic };
 
@@ -76,11 +85,14 @@ struct SceneObject {
 struct Scene3D {
     std::string id{};
     Camera camera{};
-    Color background = rgb(0x070b12);
+    // Transparent by default: scenes that declare "background" in JSON get
+    // an opaque clear; scenes without it leave the offscreen target
+    // transparent so the UI surface behind the node shows through.
+    Color background = colors::transparent;
     Color ambient = colors::white;
     float ambient_intensity = 0.2f;
     float resolution_scale = 1.0f;
-    float paint_hz = 60.0f;
+    float paint_hz = kDefaultScenePaintHz;
     std::vector<Light> lights{};
     std::vector<SceneObject> objects{};
 

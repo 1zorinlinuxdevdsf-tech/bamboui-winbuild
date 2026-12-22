@@ -27,6 +27,15 @@ React Bits se distribuye bajo **MIT + Commons Clause License Condition v1.0** (`
 | `count_up` | [CountUp](https://reactbits.dev/text-animations/count-up) (formato, compacto, easing, roll) | Contador con formato (prefijo/sufijo/separador/decimales/compacto K/M/B/T), easing desde `anim::TimingFunction` (`out_cubic`, `expo`, `spring`, `linear`, CSS `parse_timing_function`), estado `Signal<double>` + `bind_text` retenido y temporizador `Ui::schedule_after` a 60 Hz | `enter → global/enter/fade_up`; easing data-driven por prop string |
 | `spotlight_card` | [SpotlightCard](https://reactbits.dev/components/spotlight-card) (luz radial que sigue el puntero, borde/glow) | Tarjeta con gradiente radial SDF (`Gradient` radial de 3 paradas) movido por `Signal` + `bind_style`; hover callbacks actualizan posición/presencia; halo/glare y borde del tema | `enter → global/enter/fade_up`, `click → global/css/ripple_expand` |
 
+### Contrato sin literales duplicados
+
+La lógica de los componentes nuevos no repite defaults de color ni rangos de los manifiestos: los manifiestos JSON siguen siendo la fuente de datos para el registro (`ComponentRegistry` fusiona sus defaults antes del builder) y la API tipada usa la convención del repo de string vacío = token del tema o default del preset/schema. En concreto:
+
+- `aurora`: `AuroraProps` deja `color_a/b/c` y `background` vacíos; `components/aurora/logic/logic.cpp` omite esas claves en `ShaderSurfaceProps` cuando están vacías y `shaders/surfaces/aurora.json` aplica sus defaults (el registro pasa los hex del `component.json` como overrides). Las claves de props y el id de preset viven en `bamboo::aurora::contract` (`include/bamboo/components/aurora/AuroraTypes.hpp`) y no como strings sueltos; las cotas numéricas las valida el esquema del preset.
+- `shiny_text`: `color`/`shine_color` vacíos o inválidos se resuelven con `Theme::current()` (`fg_muted` para la base, `fg` para el brillo) mediante `shadersurface::resolve_color`; el registro usa los defaults del manifiesto (`#b5b5b5`/`#ffffff`). Los ids de clip/rol y las paradas del gradiente están en `bamboo::shinytext::contract`.
+- `tilted_card`: `glare_color` vacío cae a `Theme::current().fg`; `spotlight_card` y `count_up` usan el mismo resolvedor compartido de color/tema en vez de conversiones locales duplicadas.
+- `scene3d`: `Scene3D::background` por defecto es `colors::transparent` (las escenas JSON con `"background"` fijan su color; sin él no se pinta fondo opaco). Preset, tamaños y cotas de `resolution_scale` viven como constantes de contrato en `include/bamboo/scene3d/Scene3D.hpp`.
+
 ### Qué se adaptó (no copia literal)
 
 - **Aurora**: en vez de portar el shader WebGL2 con OKLCH exacto, se creó un preset WGSL propio (`shaders/surfaces/aurora.wgsl`) con la misma idea visual (cortinas de aurora por ruido + 3 colores + blend) y uniforms equivalentes en espíritu (`color_a/b/c`, `speed`, `amplitude`, `density`, `intensity`). Se documenta la inspiración y la licencia.

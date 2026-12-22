@@ -14,14 +14,20 @@
 
 namespace bamboo::canvas {
 
+inline constexpr float kDefaultCanvasWidth = 320.0f;
+inline constexpr float kDefaultCanvasHeight = 180.0f;
+inline constexpr float kDefaultCanvasRadius = 0.0f;
+inline constexpr float kDefaultCanvasPaintHz = 0.0f;
+inline constexpr std::string_view kDefaultCanvasPreset = "rings";
+
 struct CanvasPreset {
     std::string id{};
     std::string name{};
     std::string description{};
-    float width = 320.0f;
-    float height = 180.0f;
-    float radius = 0.0f;
-    float paint_hz = 0.0f;
+    float width = kDefaultCanvasWidth;
+    float height = kDefaultCanvasHeight;
+    float radius = kDefaultCanvasRadius;
+    float paint_hz = kDefaultCanvasPaintHz;
     std::string json{};
     std::string source_path{};
     bool valid = false;

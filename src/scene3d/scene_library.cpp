@@ -21,6 +21,7 @@ namespace bamboo::scene3d {
 
 namespace {
 namespace fs = std::filesystem;
+constexpr std::string_view kSceneAssetRoot = "scenes";
 
 uint64_t hash_text(std::string_view text, uint64_t seed = 1469598103934665603ull) {
     uint64_t h = seed;
@@ -88,8 +89,8 @@ std::vector<fs::path> resolve_roots(std::string_view asset_root) {
     if (!asset_root.empty()) {
         roots.emplace_back(fs::path(asset_root));
     } else {
-        roots.emplace_back("scenes");
-        for (const fs::path& root : executable_roots()) roots.push_back(root / "scenes");
+        roots.emplace_back(kSceneAssetRoot);
+        for (const fs::path& root : executable_roots()) roots.push_back(root / kSceneAssetRoot);
     }
     std::vector<fs::path> unique;
     for (const fs::path& root : roots) {

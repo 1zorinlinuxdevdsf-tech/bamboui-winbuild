@@ -1,9 +1,12 @@
 #include <bamboo/components/aurora/AuroraLogic.hpp>
 #include <algorithm>
+#include <string>
 namespace bamboo::aurora::logic {
+using namespace bamboo::aurora::contract;
+
 shadersurface::ShaderSurfaceProps to_surface_props(const AuroraProps& props) {
     shadersurface::ShaderSurfaceProps out;
-    out.preset = "aurora";
+    out.preset = std::string(kSurfacePreset);
     out.width = std::max(0.0f, props.width);
     out.height = std::max(0.0f, props.height);
     out.radius = std::max(0.0f, props.radius);
@@ -11,14 +14,21 @@ shadersurface::ShaderSurfaceProps to_surface_props(const AuroraProps& props) {
     out.paint_hz = props.paint_hz;
     out.paused = props.paused;
     out.pointer_follow = props.pointer_follow;
-    out.numbers["speed"] = double(std::max(0.0f, props.speed));
-    out.numbers["amplitude"] = double(std::clamp(props.amplitude, 0.0f, 1.0f));
-    out.numbers["density"] = double(std::clamp(props.density, 0.2f, 8.0f));
-    out.numbers["intensity"] = double(std::clamp(props.intensity, 0.0f, 2.0f));
-    out.colors["color_a"] = props.color_a.empty() ? "#7c5cff" : props.color_a;
-    out.colors["color_b"] = props.color_b.empty() ? "#2ee6d6" : props.color_b;
-    out.colors["color_c"] = props.color_c.empty() ? "#ff5fa2" : props.color_c;
-    out.colors["background"] = props.background.empty() ? "#06070d" : props.background;
+    // Numeric ranges and defaults are owned by shaders/surfaces/aurora.json;
+    // shader_surface validates/clamps the overrides against that schema.
+    out.numbers[std::string(kSpeed)] = double(props.speed);
+    out.numbers[std::string(kAmplitude)] = double(props.amplitude);
+    out.numbers[std::string(kDensity)] = double(props.density);
+    out.numbers[std::string(kIntensity)] = double(props.intensity);
+    // Empty color props inherit the preset manifest defaults (typed API) or
+    // the color supplied by the registry (component manifest data).
+    const auto put_color = [&](std::string_view key, const std::string& value) {
+        if (!value.empty()) out.colors[std::string(key)] = value;
+    };
+    put_color(kColorA, props.color_a);
+    put_color(kColorB, props.color_b);
+    put_color(kColorC, props.color_c);
+    put_color(kBackground, props.background);
     return out;
 }
 }

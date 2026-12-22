@@ -12,9 +12,9 @@
 namespace bamboo::canvas {
 
 struct CanvasProps {
-    std::string preset = "rings";
-    float width = 0.0f;   // <= 0 uses preset width (or 320)
-    float height = 0.0f;  // <= 0 uses preset height (or 180)
+    std::string preset = std::string(kDefaultCanvasPreset);
+    float width = 0.0f;   // <= 0 uses preset width (or kDefaultCanvasWidth)
+    float height = 0.0f;  // <= 0 uses preset height (or kDefaultCanvasHeight)
     float radius = -1.0f; // < 0 uses preset radius
     float opacity = 1.0f;
     float paint_hz = -1.0f; // < 0 keeps the canvas/preset cadence

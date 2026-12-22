@@ -1,4 +1,5 @@
 #pragma once
+#include <bamboo/ui/color.hpp>
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -12,6 +13,11 @@ namespace bamboo::shadersurface {
 //   resolution, rect_size, time, scale, pointer, colors[4], params[8] (vec4).
 inline constexpr int kSurfaceParamSlots = 8;
 inline constexpr int kSurfaceColorSlots = 4;
+inline constexpr float kSurfaceResolutionScaleMin = 0.125f;
+inline constexpr float kSurfaceResolutionScaleMax = 4.0f;
+inline constexpr float kSurfaceDefaultWidth = 320.0f;
+inline constexpr float kSurfaceDefaultHeight = 180.0f;
+inline constexpr std::string_view kSurfaceDefaultPreset = "aurora";
 
 enum class UniformType : uint8_t { Number, Color };
 
@@ -63,5 +69,9 @@ bool parse_hex_color(std::string_view text, std::array<float, 4>& out);
 // Resolves "bg|surface|fg|primary|danger|success|border" theme tokens or hex
 // into normalized RGBA. Returns false when the text is invalid.
 bool resolve_color_text(std::string_view text, std::array<float, 4>& out);
+
+// Convenience wrapper: resolves hex/theme token to Color, or returns fallback
+// (normally a Theme token) when the text is empty or invalid.
+Color resolve_color(std::string_view text, Color fallback);
 
 } // namespace bamboo::shadersurface

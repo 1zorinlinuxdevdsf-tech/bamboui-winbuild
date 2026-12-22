@@ -28,6 +28,8 @@ namespace {
 
 namespace fs = std::filesystem;
 
+constexpr std::string_view kSurfaceAssetRoot = "shaders/surfaces";
+
 uint64_t hash_text(std::string_view text, uint64_t seed = 1469598103934665603ull) {
     uint64_t h = seed;
     for (const unsigned char c : text) {
@@ -78,8 +80,8 @@ std::vector<fs::path> resolve_roots(std::string_view asset_root) {
     if (!asset_root.empty()) {
         roots.emplace_back(fs::path(asset_root));
     } else {
-        roots.emplace_back("shaders/surfaces");
-        for (const fs::path& root : executable_roots()) roots.push_back(root / "shaders/surfaces");
+        roots.emplace_back(kSurfaceAssetRoot);
+        for (const fs::path& root : executable_roots()) roots.push_back(root / kSurfaceAssetRoot);
     }
     std::vector<fs::path> unique;
     for (const fs::path& root : roots) {
@@ -119,6 +121,15 @@ bool parse_hex_color(std::string_view text, std::array<float, 4>& out) {
     out = {byte(0) / 255.0f, byte(2) / 255.0f, byte(4) / 255.0f,
            text.size() == 8 ? byte(6) / 255.0f : 1.0f};
     return true;
+}
+
+Color resolve_color(std::string_view text, Color fallback) {
+    std::array<float, 4> v{};
+    if (!resolve_color_text(text, v)) return fallback;
+    const auto channel = [](float x) {
+        return uint8_t(std::clamp(x * 255.0f + 0.5f, 0.0f, 255.0f));
+    };
+    return Color{channel(v[0]), channel(v[1]), channel(v[2]), channel(v[3])};
 }
 
 bool resolve_color_text(std::string_view text, std::array<float, 4>& out) {
@@ -194,7 +205,9 @@ std::optional<ShaderSurfaceManifest> parse_manifest(std::string_view json_text,
         }
     }
     if (const json::Value* v = root->get("resolution_scale")) {
-        if (v->kind != json::Value::Kind::Number || v->number < 0.125 || v->number > 4.0) {
+        if (v->kind != json::Value::Kind::Number ||
+            v->number < double(kSurfaceResolutionScaleMin) ||
+            v->number > double(kSurfaceResolutionScaleMax)) {
             return fail("surface manifest: resolution_scale must be in [0.125, 4]");
         }
         m.resolution_scale = float(v->number);
@@ -479,7 +492,8 @@ std::shared_ptr<ShaderSurfaceState> make_state(const ShaderSurfaceProps& props,
     state->m_params = manifest->default_params;
     const float res = props.resolution_scale > 0.0f ? props.resolution_scale
                                                     : manifest->resolution_scale;
-    state->m_resolution_scale = std::clamp(res, 0.125f, 4.0f);
+    state->m_resolution_scale = std::clamp(res, kSurfaceResolutionScaleMin,
+                                           kSurfaceResolutionScaleMax);
     const float hz = props.paint_hz >= 0.0f ? props.paint_hz : manifest->paint_hz;
     state->m_paint_hz = std::max(0.0f, hz);
     state->m_animated = state->m_paint_hz > 0.0f && !props.paused;

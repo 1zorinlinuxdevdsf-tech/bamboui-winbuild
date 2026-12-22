@@ -16,9 +16,9 @@
 namespace bamboo::shadersurface {
 
 struct ShaderSurfaceProps {
-    std::string preset = "aurora";
-    float width = 320.0f;
-    float height = 180.0f;
+    std::string preset = std::string(kSurfaceDefaultPreset);
+    float width = kSurfaceDefaultWidth;
+    float height = kSurfaceDefaultHeight;
     float radius = 0.0f;
     float opacity = 1.0f;
     // < 0 = use manifest resolution_scale, else override (validated 0.125..4).

@@ -1,9 +1,5 @@
 #include <bamboo/component/entry.hpp>
 #include <bamboo/components/shiny_text/ShinyTextApi.hpp>
-namespace bamboo::shinytext {
-Gradient initial_gradient(const ShinyTextProps& props);
-Element make(const ShinyTextProps& props, Ui* ui);
-}
 namespace {
 using namespace bamboo;
 Element build_shiny_text(Ui& ui, const Props& p) {

@@ -15,6 +15,9 @@
 namespace bamboo::effects {
 
 inline constexpr int kPostParamSlots = 8;
+inline constexpr int kPostMaxPasses = 12;
+inline constexpr float kPostResolutionScaleMin = 0.125f;
+inline constexpr float kPostResolutionScaleMax = 4.0f;
 
 enum class PostUniformType : uint8_t { Number, Color };
 

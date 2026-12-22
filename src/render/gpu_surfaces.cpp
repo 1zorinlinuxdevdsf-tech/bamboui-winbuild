@@ -31,6 +31,13 @@ namespace {
 constexpr uint64_t kSurfaceInstanceStride = sizeof(float) * 64; // 16 vec4 (matches WGSL SurfaceInstance)
 constexpr float kOffscreenPointer = -10000.0f;
 constexpr uint32_t kInitialSurfaceSlots = 64;
+constexpr int kMaxSurfaceClipPolygonPoints = 6;
+// SurfaceUniforms: 8 header floats + 4 theme colors + 8 param vec4 + padding.
+constexpr uint64_t kSurfaceUniformBytes = 224;
+constexpr size_t kSurfaceUniformFloats =
+    size_t(kSurfaceUniformBytes / sizeof(float));
+constexpr const char* kCompositeVertexEntry = "vs_main";
+constexpr const char* kCompositeFragmentEntry = "fs_main";
 
 struct SurfaceInstanceGpu {
     float rect[4];
@@ -86,7 +93,7 @@ void write_cp_fields(SurfaceInstanceGpu& inst, const ClipPath& path, const Rect&
             break;
         case ClipPathKind::Polygon: {
             inst.cp_a[0] = 4.0f;
-            const int count = std::min(cp.point_count, 6);
+            const int count = std::min(cp.point_count, kMaxSurfaceClipPolygonPoints);
             inst.cp_c[1] = float(count);
             float flat[12]{};
             for (int i = 0; i < count; ++i) {
@@ -185,8 +192,8 @@ void Renderer::ensure_custom_surface_pipelines() {
     bamboo::gpu::PipelineDesc pd;
     pd.label = "bamboo surface composite pipeline";
     pd.shader = m_surface_composite_shader;
-    pd.vertex_entry = "vs_main";
-    pd.fragment_entry = "fs_main";
+    pd.vertex_entry = kCompositeVertexEntry;
+    pd.fragment_entry = kCompositeFragmentEntry;
     pd.layouts = {m_surface_composite_layout};
     pd.color_format = m_gpu->surface_format();
     pd.blend = bamboo::gpu::BlendMode::Premultiplied;
@@ -229,7 +236,8 @@ void Renderer::ensure_custom_surface_pipelines() {
     sld.label = "bamboo shader surface layout";
     sld.entries = {
         {0, bamboo::gpu::ShaderStage::Vertex | bamboo::gpu::ShaderStage::Fragment,
-         bamboo::gpu::BindGroupLayoutEntry::Kind::UniformBuffer, 224, false, true},
+         bamboo::gpu::BindGroupLayoutEntry::Kind::UniformBuffer, kSurfaceUniformBytes,
+         false, true},
         {1, bamboo::gpu::ShaderStage::Fragment,
          bamboo::gpu::BindGroupLayoutEntry::Kind::Texture, 0, false, true},
         {2, bamboo::gpu::ShaderStage::Fragment,
@@ -285,8 +293,9 @@ void Renderer::execute_custom_surface_op(const BlurOp& op, wgpu::CommandEncoder&
         const float resolution_scale = ss.resolution_scale();
         target_w = uint32_t(std::lround(box.w * scale * resolution_scale));
         target_h = uint32_t(std::lround(box.h * scale * resolution_scale));
-        target_w = std::clamp(target_w, 1u, 4096u);
-        target_h = std::clamp(target_h, 1u, 4096u);
+        const uint32_t max_dim = m_gpu->limits().max_offscreen_dimension;
+        target_w = std::clamp(target_w, 1u, max_dim);
+        target_h = std::clamp(target_h, 1u, max_dim);
         const uint64_t psig = params_signature(ss);
         key = "ss:" + manifest->id + ":" + std::to_string(manifest->asset_hash) + ":" +
               std::to_string(target_w) + "x" + std::to_string(target_h) + ":" +
@@ -370,7 +379,7 @@ void Renderer::execute_custom_surface_op(const BlurOp& op, wgpu::CommandEncoder&
         if (!entry.failed) {
             if (!entry.uniform_buffer.valid()) {
                 bamboo::gpu::BufferDesc ud;
-                ud.size = 224;
+                ud.size = kSurfaceUniformBytes;
                 ud.usage = bamboo::gpu::BufferUsage::Uniform | bamboo::gpu::BufferUsage::CopyDst;
                 ud.label = "bamboo surface uniform";
                 entry.uniform_buffer = m_gpu->create_buffer(ud);
@@ -394,7 +403,7 @@ void Renderer::execute_custom_surface_op(const BlurOp& op, wgpu::CommandEncoder&
                     wgpu::BindGroupEntry entries[3]{};
                     entries[0].binding = 0;
                     entries[0].buffer = gpubridge::buffer(entry.uniform_buffer);
-                    entries[0].size = 224;
+                    entries[0].size = kSurfaceUniformBytes;
                     entries[1].binding = 1;
                     entries[1].textureView = tex_view;
                     entries[2].binding = 2;
@@ -409,7 +418,7 @@ void Renderer::execute_custom_surface_op(const BlurOp& op, wgpu::CommandEncoder&
                 }
             }
             if (entry.uniform_buffer.valid() && bool(entry.uniform_bg)) {
-                std::array<float, 56> data{};
+                std::array<float, kSurfaceUniformFloats> data{};
                 data[0] = float(target_w);
                 data[1] = float(target_h);
                 data[2] = box.w;
@@ -444,8 +453,9 @@ void Renderer::execute_custom_surface_op(const BlurOp& op, wgpu::CommandEncoder&
         const float resolution_scale = sc.resolution_scale();
         target_w = uint32_t(std::lround(box.w * scale * resolution_scale));
         target_h = uint32_t(std::lround(box.h * scale * resolution_scale));
-        target_w = std::clamp(target_w, 1u, 4096u);
-        target_h = std::clamp(target_h, 1u, 4096u);
+        const uint32_t max_dim = m_gpu->limits().max_offscreen_dimension;
+        target_w = std::clamp(target_w, 1u, max_dim);
+        target_h = std::clamp(target_h, 1u, max_dim);
         key = "s3d:" + sc.preset() + ":" + std::to_string(sc.content_signature(0.0)) + ":" +
               std::to_string(target_w) + "x" + std::to_string(target_h) + ":" +
               std::to_string(op.node_id);

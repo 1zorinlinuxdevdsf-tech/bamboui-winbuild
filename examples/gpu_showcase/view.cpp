@@ -30,6 +30,27 @@ constexpr float kPagePad = 20.0f;
 constexpr float kCardWidth = 360.0f;
 constexpr float kMediaHeight = 168.0f;
 constexpr float kSceneHeight = 172.0f;
+// Showcase palette: named tokens so the demo layout has no anonymous colors.
+constexpr Color kShowcaseBg = rgb(0x05060a);
+constexpr Color kShowcaseSurface = rgb(0x0b0d14);
+constexpr Color kShowcaseSurfaceAlt = rgb(0x111522);
+constexpr Color kShowcaseFg = rgb(0xf2f4f8);
+constexpr Color kShowcaseMuted = rgb(0x9aa3b5);
+constexpr Color kShowcaseBorder = rgb(0x1d2333);
+constexpr Color kAccentPurple = rgb(0x7c5cff);
+constexpr Color kAccentTeal = rgb(0x2ee6d6);
+constexpr Color kAccentDanger = rgb(0xff6b8a);
+constexpr Color kAccentAmber = rgb(0xffb86b);
+constexpr Color kAccentGold = rgb(0xffd166);
+constexpr Color kCanvasText = rgb(0xf2f2f2);
+constexpr Color kCanvasBg0 = rgb(0x0b1020);
+constexpr Color kCanvasBg1 = rgb(0x17103a);
+constexpr Color kEffectGradientFrom = rgb(0x2a1f6e);
+constexpr Color kEffectGradientTo = rgb(0x0f7c8a);
+constexpr const char* kScrollbarColor = "#6e768a";
+constexpr const char* kDitherColorA = "#0b0d12";
+constexpr const char* kDitherColorB = "#f2f2f2";
+constexpr const char* kCountUpColor = "#f2f4f8";
 
 Element label(std::string_view value, float size, Color color, FontWeight weight = FontWeight::Regular) {
     Element el = text(std::string(value));
@@ -75,29 +96,29 @@ std::shared_ptr<canvas::Canvas2D> make_showcase_canvas() {
         g.clear();
         g.save();
         g.set_fill_linear(0.0f, 0.0f, kCardWidth, kMediaHeight,
-                          {{0.0f, rgb(0x0b1020)}, {1.0f, rgb(0x17103a)}});
+                          {{0.0f, kCanvasBg0}, {1.0f, kCanvasBg1}});
         g.fill_round_rect(0.0f, 0.0f, kCardWidth, kMediaHeight, 10.0f);
 
         // Radial halo behind the rings.
         g.set_fill(canvas::Paint::radial(kCardWidth * 0.5f, kMediaHeight * 0.5f, 86.0f,
-                                 {{0.0f, with_alpha(rgb(0x7c5cff), 0.32f)},
-                                  {1.0f, with_alpha(rgb(0x7c5cff), 0.0f)}}));
+                                 {{0.0f, with_alpha(kAccentPurple, 0.32f)},
+                                  {1.0f, with_alpha(kAccentPurple, 0.0f)}}));
         g.fill_circle(kCardWidth * 0.5f, kMediaHeight * 0.5f, 86.0f);
 
         // Rotating arc + pulsing rings.
         g.set_fill(canvas::Paint::none());
-        g.set_stroke(rgb(0x7c5cff));
+        g.set_stroke(kAccentPurple);
         g.set_line_width(3.0f);
         g.begin_path();
         g.arc(kCardWidth * 0.5f, kMediaHeight * 0.5f, 48.0f + 5.0f * std::sin(t * 2.0f), 0.0f,
               6.2831853f, false);
         g.stroke();
-        g.set_stroke(rgb(0x2ee6d6));
+        g.set_stroke(kAccentTeal);
         g.set_line_width(2.0f);
         g.begin_path();
         g.arc(kCardWidth * 0.5f, kMediaHeight * 0.5f, 32.0f, t, t + 4.4f, false);
         g.stroke();
-        g.set_stroke(rgb(0xffb86b));
+        g.set_stroke(kAccentAmber);
         g.begin_path();
         g.arc(kCardWidth * 0.5f, kMediaHeight * 0.5f, 18.0f, -t * 1.4f, -t * 1.4f + 3.0f, false);
         g.stroke();
@@ -111,16 +132,16 @@ std::shared_ptr<canvas::Canvas2D> make_showcase_canvas() {
             star.push_back({kCardWidth * 0.5f + std::cos(a) * r,
                             kMediaHeight * 0.5f + std::sin(a) * r});
         }
-        g.set_fill(rgb(0xffd166));
+        g.set_fill(kAccentGold);
         g.fill_polygon(star);
 
         // Gradient chip + text via the existing text stack.
         g.set_fill(canvas::Paint::linear(14.0f, 0.0f, 104.0f, 0.0f,
-                                 {{0.0f, rgb(0x7c5cff)}, {1.0f, rgb(0x2ee6d6)}}));
+                                 {{0.0f, kAccentPurple}, {1.0f, kAccentTeal}}));
         g.fill_round_rect(14.0f, 14.0f, 92.0f, 18.0f, 6.0f);
         g.set_font(11.0f, true);
         g.set_text_align(canvas::CanvasTextAlign::Left);
-        g.set_fill(rgb(0xf2f2f2));
+        g.set_fill(kCanvasText);
         g.fill_text("Canvas2D · SDF batch", 14.0f, kMediaHeight - 14.0f);
         g.restore();
     });
@@ -131,16 +152,16 @@ std::shared_ptr<canvas::Canvas2D> make_showcase_canvas() {
 
 Theme theme() {
     Theme t = Theme::dark();
-    t.bg = rgb(0x05060a);
-    t.surface = rgb(0x0b0d14);
-    t.surface_alt = rgb(0x111522);
-    t.fg = rgb(0xf2f4f8);
-    t.fg_muted = rgb(0x9aa3b5);
-    t.border = rgb(0x1d2333);
-    t.primary = rgb(0x7c5cff);
+    t.bg = kShowcaseBg;
+    t.surface = kShowcaseSurface;
+    t.surface_alt = kShowcaseSurfaceAlt;
+    t.fg = kShowcaseFg;
+    t.fg_muted = kShowcaseMuted;
+    t.border = kShowcaseBorder;
+    t.primary = kAccentPurple;
     t.primary_fg = colors::white;
-    t.danger = rgb(0xff6b8a);
-    t.success = rgb(0x2ee6d6);
+    t.danger = kAccentDanger;
+    t.success = kAccentTeal;
     t.shadow_color = rgba(0x000000, 170);
     t.radius_lg = 12.0f;
     return t;
@@ -151,7 +172,7 @@ Element build(Ui& ui) {
     Element root = ui.components().create(
         "base", ui,
         Props{}.set("padding", double(kPagePad)).set("gap", 14.0).set("scrollbar_width", 4.0)
-            .set("scrollbar_hover_width", 6.0).set("scrollbar_color", "#6e768a"));
+            .set("scrollbar_hover_width", 6.0).set("scrollbar_color", kScrollbarColor));
 
     Element title = text("GPU · Canvas2D · Scene3D");
     title.text_size(19.0f).font_weight(FontWeight::SemiBold).text_color(th.fg)
@@ -228,8 +249,8 @@ Element build(Ui& ui) {
         Element panel = div();
         panel.flex_col().items_center().justify_center().gap(4.0f)
             .w(px(kCardWidth)).h(px(116.0f)).rounded(10.0f)
-            .bg_gradient(rgb(0x2a1f6e), rgb(0x0f7c8a), 35.0f)
-            .border(1.5f, with_alpha(rgb(0xffffff), 0.28f)).clip();
+            .bg_gradient(kEffectGradientFrom, kEffectGradientTo, 35.0f)
+            .border(1.5f, with_alpha(colors::white, 0.28f)).clip();
         panel.child(label(title, 20.0f, colors::white, FontWeight::Bold));
         panel.child(label(subtitle, 10.0f, with_alpha(colors::white, 0.8f)));
         return panel;
@@ -244,7 +265,7 @@ Element build(Ui& ui) {
         effects::post_process(panel, "dither",
                               {{"levels", 5.0}, {"pixel_size", 1.5}, {"dither_amount", 0.65},
                                {"tint", 0.7}},
-                              {{"color_a", "#0b0d12"}, {"color_b", "#f2f2f2"}});
+                              {{"color_a", kDitherColorA}, {"color_b", kDitherColorB}});
         fx_grid.child(card("Post effect · dither", "1 pase · duotono y dithering ordenado", panel, th, "shaders/effects/dither"));
     }
     {
@@ -270,12 +291,12 @@ Element build(Ui& ui) {
     {
         Element host = div();
         host.flex().items_center().justify_center().w(px(kCardWidth)).h(px(145.0f))
-            .rounded(10.0f).bg(rgb(0x0b0d14)).border(1.0f, th.border);
+            .rounded(10.0f).bg(kShowcaseSurface).border(1.0f, th.border);
         shinytext::ShinyTextProps sp;
         sp.text = "SHINY TEXT";
         sp.size = 30.0f;
-        sp.color = "#8b93a7";
-        sp.shine_color = "#ffffff";
+        sp.color = "fg_muted";
+        sp.shine_color = "fg";
         Element shiny = shinytext::build(sp, &ui);
         host.child(shiny);
         ported_grid.child(card("shiny_text", "gradiente animado CSS clip shiny_text/loop/shine sobre glifos",
@@ -284,7 +305,7 @@ Element build(Ui& ui) {
     {
         Element host = div();
         host.flex_col().items_center().justify_center().gap(4.0f).w(px(kCardWidth)).h(px(145.0f))
-            .rounded(10.0f).bg(rgb(0x0b0d14)).border(1.0f, th.border);
+            .rounded(10.0f).bg(kShowcaseSurface).border(1.0f, th.border);
         countup::CountUpProps cp;
         cp.name = "showcase_count";
         cp.from = 0.0;
@@ -295,7 +316,7 @@ Element build(Ui& ui) {
         cp.prefix = "$";
         cp.suffix = " USD";
         cp.size = 28.0f;
-        cp.color = "#f2f4f8";
+        cp.color = kCountUpColor;
         cp.auto_play = true;
         host.child(countup::build(cp, ui));
         host.child(label("Signal + bind_text retenido · easing del runtime", 9.5f, th.fg_muted));

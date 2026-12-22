@@ -11,15 +11,49 @@
 
 namespace bamboo::countup {
 
+namespace {
+constexpr std::string_view kEasingOutCubic = "out_cubic";
+constexpr std::string_view kEasingEaseOut = "easeOut";
+constexpr std::string_view kEasingEase = "ease";
+constexpr std::string_view kEasingLinear = "linear";
+constexpr std::string_view kEasingOutExpo = "out_expo";
+constexpr std::string_view kEasingExpo = "expo";
+constexpr std::string_view kEasingSpring = "spring";
+constexpr std::string_view kEasingSpringSoft = "spring_soft";
+constexpr std::string_view kEasingInOutSine = "in_out_sine";
+constexpr std::string_view kEasingSmooth = "smooth";
+constexpr std::string_view kCompactUnits[] = {"K", "M", "B", "T"};
+constexpr double kCompactThresholds[] = {1e3, 1e6, 1e9, 1e12};
+constexpr int kMinDecimals = 0;
+constexpr int kMaxDecimals = 8;
+constexpr int kNumberBufferSize = 64;
+constexpr int kGroupingDigits = 3;
+constexpr float kMinTextSize = 6.0f;
+constexpr float kCountUpTickSeconds = 1.0f / 60.0f;
+constexpr float kOutCubicX1 = 0.33f;
+constexpr float kOutCubicY1 = 1.0f;
+constexpr float kOutCubicX2 = 0.68f;
+constexpr float kOutCubicY2 = 1.0f;
+constexpr float kSpringStiffness = 0.85f;
+constexpr float kSpringDamping = 2.2f;
+
+anim::TimingFunction out_cubic() {
+    return anim::TimingFunction::cubic(kOutCubicX1, kOutCubicY1, kOutCubicX2, kOutCubicY2);
+}
+} // namespace
+
 anim::TimingFunction resolve_easing(std::string_view text) {
-    if (text == "easeOut" || text == "out_cubic") return anim::TimingFunction::cubic(0.33f, 1.0f, 0.68f, 1.0f);
-    if (text == "ease") return anim::TimingFunction::ease();
-    if (text == "linear") return anim::TimingFunction::linear();
-    if (text == "expo" || text == "out_expo") return anim::TimingFunction::legacy("out_expo");
-    if (text == "spring" || text == "spring_soft") return anim::TimingFunction::spring(0.85f, 2.2f);
-    if (text == "smooth" || text == "in_out_sine") return anim::TimingFunction::legacy("in_out_sine");
+    if (text == kEasingEaseOut || text == kEasingOutCubic) return out_cubic();
+    if (text == kEasingEase) return anim::TimingFunction::ease();
+    if (text == kEasingLinear) return anim::TimingFunction::linear();
+    if (text == kEasingExpo || text == kEasingOutExpo)
+        return anim::TimingFunction::legacy(std::string(kEasingOutExpo));
+    if (text == kEasingSpring || text == kEasingSpringSoft)
+        return anim::TimingFunction::spring(kSpringStiffness, kSpringDamping);
+    if (text == kEasingSmooth || text == kEasingInOutSine)
+        return anim::TimingFunction::legacy(std::string(kEasingInOutSine));
     if (auto parsed = anim::parse_timing_function(text)) return *parsed;
-    return anim::TimingFunction::cubic(0.33f, 1.0f, 0.68f, 1.0f);
+    return out_cubic();
 }
 
 double sample_count(const CountUpProps& props, float progress) {
@@ -34,7 +68,7 @@ std::string group_digits(const std::string& digits, const std::string& sep) {
     std::string out;
     int count = 0;
     for (auto it = digits.rbegin(); it != digits.rend(); ++it) {
-        if (count > 0 && count % 3 == 0) out.insert(0, sep);
+        if (count > 0 && count % kGroupingDigits == 0) out.insert(0, sep);
         out.insert(0, 1, *it);
         ++count;
     }
@@ -47,14 +81,17 @@ std::string format_count(double value, const CountUpProps& props) {
     std::string compact_suffix;
     if (props.compact) {
         const double absv = std::fabs(value);
-        if (absv >= 1e12) { scaled = value / 1e12; compact_suffix = "T"; }
-        else if (absv >= 1e9) { scaled = value / 1e9; compact_suffix = "B"; }
-        else if (absv >= 1e6) { scaled = value / 1e6; compact_suffix = "M"; }
-        else if (absv >= 1e3) { scaled = value / 1e3; compact_suffix = "K"; }
+        for (int i = 3; i >= 0; --i) {
+            if (absv >= kCompactThresholds[i]) {
+                scaled = value / kCompactThresholds[i];
+                compact_suffix = std::string(kCompactUnits[i]);
+                break;
+            }
+        }
     }
-    const int decimals = std::clamp(props.decimals, 0, 8);
+    const int decimals = std::clamp(props.decimals, kMinDecimals, kMaxDecimals);
     const bool negative = scaled < 0.0 && std::fabs(scaled) >= 0.5 * std::pow(10.0, -decimals);
-    char buf[64];
+    char buf[kNumberBufferSize];
     std::snprintf(buf, sizeof(buf), "%.*f", decimals, std::fabs(scaled));
     std::string text(buf);
     const size_t dot = text.find('.');
@@ -100,18 +137,9 @@ bool CountUpState::advance_seconds(double elapsed, const CountUpProps& props) {
 
 Element build(const CountUpProps& props, Ui* ui) {
     const Theme& th = Theme::current();
-    Color color = th.fg;
-    if (!props.color.empty()) {
-        std::array<float, 4> v{};
-        if (shadersurface::resolve_color_text(props.color, v)) {
-            color = Color{uint8_t(std::clamp(v[0] * 255.0f + 0.5f, 0.0f, 255.0f)),
-                          uint8_t(std::clamp(v[1] * 255.0f + 0.5f, 0.0f, 255.0f)),
-                          uint8_t(std::clamp(v[2] * 255.0f + 0.5f, 0.0f, 255.0f)),
-                          uint8_t(std::clamp(v[3] * 255.0f + 0.5f, 0.0f, 255.0f))};
-        }
-    }
+    const Color color = shadersurface::resolve_color(props.color, th.fg);
     Element el = text("");
-    el.text_size(std::max(6.0f, props.size))
+    el.text_size(std::max(kMinTextSize, props.size))
         .font_weight(props.bold ? FontWeight::Bold : FontWeight::Regular)
         .text_color(color)
         .text_selectable(false)
@@ -150,7 +178,7 @@ Element build(const CountUpProps& props, Ui* ui) {
         ctx->state = state;
         ctx->ui = ui;
         ctx->props = props;
-        const float period = 1.0f / 60.0f;
+        const float period = kCountUpTickSeconds;
         ctx->tick = [ctx, period]() {
             if (!ctx->state || ctx->state->finished) {
                 ctx->state->timer_pending = false;

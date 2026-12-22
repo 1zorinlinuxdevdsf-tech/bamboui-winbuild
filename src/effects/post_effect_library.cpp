@@ -23,6 +23,7 @@ namespace bamboo::effects {
 namespace {
 
 namespace fs = std::filesystem;
+constexpr std::string_view kEffectAssetRoot = "shaders/effects";
 
 uint64_t hash_text(std::string_view text, uint64_t seed = 1469598103934665603ull) {
     uint64_t h = seed;
@@ -83,8 +84,8 @@ std::vector<fs::path> resolve_roots(std::string_view asset_root) {
     if (!asset_root.empty()) {
         roots.emplace_back(fs::path(asset_root));
     } else {
-        roots.emplace_back("shaders/effects");
-        for (const fs::path& root : executable_roots()) roots.push_back(root / "shaders/effects");
+        roots.emplace_back(kEffectAssetRoot);
+        for (const fs::path& root : executable_roots()) roots.push_back(root / kEffectAssetRoot);
     }
     std::vector<fs::path> unique;
     for (const fs::path& root : roots) {
@@ -160,7 +161,9 @@ std::optional<PostEffectManifest> parse_post_effect_manifest(
         return fail("post effect manifest: unsupported schema (expected 1)");
     }
     if (const json::Value* v = root->get("resolution_scale")) {
-        if (v->kind != json::Value::Kind::Number || v->number < 0.125 || v->number > 4.0) {
+        if (v->kind != json::Value::Kind::Number ||
+            v->number < double(kPostResolutionScaleMin) ||
+            v->number > double(kPostResolutionScaleMax)) {
             return fail("post effect manifest: resolution_scale must be in [0.125, 4]");
         }
         m.resolution_scale = float(v->number);
@@ -169,7 +172,7 @@ std::optional<PostEffectManifest> parse_post_effect_manifest(
     if (!passes || passes->kind != json::Value::Kind::Array || passes->array.empty()) {
         return fail("post effect manifest: \"passes\" array is required");
     }
-    if (passes->array.size() > 12) {
+    if (passes->array.size() > size_t(kPostMaxPasses)) {
         return fail("post effect manifest: at most 12 passes are supported per barrier");
     }
     for (size_t i = 0; i < passes->array.size(); ++i) {

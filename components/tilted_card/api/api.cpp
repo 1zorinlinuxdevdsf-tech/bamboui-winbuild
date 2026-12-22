@@ -1,11 +1,10 @@
 #include <bamboo/components/tilted_card/TiltedCardApi.hpp>
 #include <bamboo/components/tilted_card/TiltedCardLogic.hpp>
+#include <bamboo/components/shader_surface/ShaderSurfaceTypes.hpp>
 #include <bamboo/ui/theme.hpp>
 #include <algorithm>
 
 namespace bamboo::tiltedcard {
-
-namespace logic { Color parse_or(const std::string& text, Color fallback); }
 
 void TiltedCardState::move(float x, float y, float width, float height) {
     const float w = std::max(1.0f, width);
@@ -35,10 +34,10 @@ TiltedCardBuild build_with_state(const TiltedCardProps& props) {
     state->max_tilt = std::clamp(props.max_tilt, 0.0f, 60.0f);
     state->hover_scale = std::max(0.5f, props.scale_hover);
     const float radius = props.radius < 0.0f ? th.radius_md : props.radius;
-    const Color surface = logic::parse_or(props.surface, th.surface);
-    const Color border = logic::parse_or(props.border_color, th.border);
-    const Color title_c = logic::parse_or(props.title_color, th.fg);
-    const Color sub_c = logic::parse_or(props.subtitle_color, th.fg_muted);
+    const Color surface = shadersurface::resolve_color(props.surface, th.surface);
+    const Color border = shadersurface::resolve_color(props.border_color, th.border);
+    const Color title_c = shadersurface::resolve_color(props.title_color, th.fg);
+    const Color sub_c = shadersurface::resolve_color(props.subtitle_color, th.fg_muted);
 
     Element card = div();
     card.w(px(std::max(0.0f, props.width)))

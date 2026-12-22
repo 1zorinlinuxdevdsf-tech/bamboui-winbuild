@@ -82,9 +82,12 @@ std::shared_ptr<Scene3DState> make_state(const Scene3DProps& props, const Scene3
     }
     state->m_scene = std::make_shared<Scene3D>(*scene);
     state->m_scene_hash = hash_scene(*state->m_scene);
-    state->m_resolution_scale = props.resolution_scale > 0.0f
-                                    ? std::clamp(props.resolution_scale, 0.25f, 2.0f)
-                                    : std::clamp(scene->resolution_scale, 0.25f, 2.0f);
+    state->m_resolution_scale =
+        props.resolution_scale > 0.0f
+            ? std::clamp(props.resolution_scale, kSceneResolutionScaleMin,
+                         kSceneResolutionScaleMax)
+            : std::clamp(scene->resolution_scale, kSceneResolutionScaleMin,
+                         kSceneResolutionScaleMax);
     const float hz = props.paint_hz >= 0.0f ? props.paint_hz : scene->paint_hz;
     state->m_paint_hz = std::max(0.0f, hz);
     state->m_animated = state->m_paint_hz > 0.0f && !props.paused && any_spin(*state->m_scene);

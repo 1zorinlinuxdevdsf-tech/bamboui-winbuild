@@ -45,6 +45,8 @@ Element b = aurora::build(p);
 ```
 Aurora envuelve `shader_surface` con el preset `aurora` y cualquiera de sus uniforms (`speed`, `amplitude`, `density`, `intensity`, `color_a/b/c`, `background`). `pointer_follow` activa el seguimiento del puntero. Animación de entrada: `global/enter/fade_up`.
 
+Los defaults de color y rango viven en `components/aurora/data/component.json` (registro) y `shaders/surfaces/aurora.json` (preset WGSL); la lógica C++ no duplica hex ni cotas. Por API tipada, los colores vacíos (`AuroraProps{}` por defecto) heredan los defaults del preset `aurora`, mientras que el registro inyecta los del manifiesto del componente; las claves de props y el preset están centralizados en `bamboo::aurora::contract` (`AuroraTypes.hpp`).
+
 ## Fuente y licencia
 
 Port de **React Bits Aurora** — https://reactbits.dev/backgrounds/aurora · MIT + Commons Clause License Condition v1.0, Copyright (c) 2026 David Haz. Reimplementación WGSL propia inspirada en el componente; ver [Portar React Bits](../guides/porting-reactbits.md).

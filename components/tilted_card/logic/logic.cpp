@@ -3,19 +3,14 @@
 #include <bamboo/components/shader_surface/ShaderSurfaceTypes.hpp>
 #include <bamboo/ui/theme.hpp>
 #include <algorithm>
-#include <array>
 
 namespace bamboo::tiltedcard::logic {
 
-Color parse_or(const std::string& text, Color fallback) {
-    if (text.empty()) return fallback;
-    std::array<float, 4> v{};
-    if (!shadersurface::resolve_color_text(text, v)) return fallback;
-    return Color{uint8_t(std::clamp(v[0] * 255.0f + 0.5f, 0.0f, 255.0f)),
-                 uint8_t(std::clamp(v[1] * 255.0f + 0.5f, 0.0f, 255.0f)),
-                 uint8_t(std::clamp(v[2] * 255.0f + 0.5f, 0.0f, 255.0f)),
-                 uint8_t(std::clamp(v[3] * 255.0f + 0.5f, 0.0f, 255.0f))};
-}
+namespace {
+constexpr float kGlareRadiusXPercent = 62.0f;
+constexpr float kGlareRadiusYPercent = 70.0f;
+constexpr float kGlareAlphaMax = 210.0f;
+} // namespace
 
 void apply_tilt_style(Style& style, const TiltedCardProps& props, const TiltedCardState& state) {
     style.anim_rotate_x_deg = state.rotate_x.get();
@@ -27,7 +22,7 @@ void apply_tilt_style(Style& style, const TiltedCardProps& props, const TiltedCa
 
 void apply_glare_style(Style& style, const TiltedCardProps& props, const TiltedCardState& state) {
     const Theme& th = Theme::current();
-    const Color glare_color = parse_or(props.glare_color, colors::white);
+    const Color glare_color = shadersurface::resolve_color(props.glare_color, th.fg);
     const float amount = std::clamp(props.glare, 0.0f, 1.0f) *
                          std::clamp(state.glare.get(), 0.0f, 1.0f);
     Gradient g;
@@ -35,10 +30,10 @@ void apply_glare_style(Style& style, const TiltedCardProps& props, const TiltedC
     g.kind = GradientKind::Radial;
     g.radial_cx = std::clamp(state.glare_x.get(), 0.0f, 100.0f);
     g.radial_cy = std::clamp(state.glare_y.get(), 0.0f, 100.0f);
-    g.radial_rx = 62.0f;
-    g.radial_ry = 70.0f;
+    g.radial_rx = kGlareRadiusXPercent;
+    g.radial_ry = kGlareRadiusYPercent;
     Color core = glare_color;
-    core.a = uint8_t(std::clamp(amount * 210.0f, 0.0f, 255.0f));
+    core.a = uint8_t(std::clamp(amount * kGlareAlphaMax, 0.0f, 255.0f));
     Color edge = glare_color;
     edge.a = 0;
     g.stop_count = 2;
@@ -49,7 +44,6 @@ void apply_glare_style(Style& style, const TiltedCardProps& props, const TiltedC
     style.gradient = g;
     style.bg = colors::transparent;
     style.opacity = amount > 0.001f ? 1.0f : 0.0f;
-    (void)th;
 }
 
 } // namespace bamboo::tiltedcard::logic

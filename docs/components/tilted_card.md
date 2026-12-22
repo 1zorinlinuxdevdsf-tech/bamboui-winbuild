@@ -43,7 +43,7 @@ auto built = tiltedcard::build_with_state(
 Element el = built.element; // callbacks de hover ya conectados al estado
 // opcional: built.state->move(x, y, 280, 160); built.state->leave();
 ```
-El estado usa `Signal<float>` (`rotate_x/rotate_y/scale/lift/glare/glare_x/glare_y`) y `bind_style`; el renderer proyecta el nodo y sus hijos con `rotateX/rotateY`, perspectiva y escala reales, y el layer de glare aplica un gradiente radial que sigue al puntero. Roles de animación: `press → global/click/tap_pop`, `enter → global/enter/pop_in`.
+`glare_color` vacío (default de la API tipada) usa `Theme::current().fg`; el registro inyecta `#ffffff` desde el manifiesto. El estado usa `Signal<float>` (`rotate_x/rotate_y/scale/lift/glare/glare_x/glare_y`) y `bind_style`; el renderer proyecta el nodo y sus hijos con `rotateX/rotateY`, perspectiva y escala reales, y el layer de glare aplica un gradiente radial que sigue al puntero. Roles de animación: `press → global/click/tap_pop`, `enter → global/enter/pop_in`.
 
 ## Fuente y licencia
 
