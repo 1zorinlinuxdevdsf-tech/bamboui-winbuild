@@ -527,10 +527,10 @@ bool frame_has_any_effect(const Frame& frame) {
 // one full-screen bounding box: past `limit` rects, union each into a coarse
 // viewport tile grid (at most 16 non-overlapping rects).
 void cluster_damage_rects(std::vector<Rect>& rects, const Rect& bounds,
-                          size_t limit = 16) {
+                          size_t limit = 40) {
     if (rects.size() <= limit) return;
     if (bounds.w <= 0.0f || bounds.h <= 0.0f) return;
-    constexpr int kN = 4;
+    constexpr int kN = 8;
     Rect cells[kN * kN]{};
     bool used[kN * kN] = {};
     for (Rect r : rects) {
@@ -3396,11 +3396,11 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                             }
                         }
                     }
-                    cluster_damage_rects(changed, full_rect, 16);
+                    cluster_damage_rects(changed, full_rect, 40);
                     float area = 0.0f;
                     for (const Rect& r : changed) area += r.w * r.h;
                     const float total_area = std::max(1.0f, full_rect.w * full_rect.h);
-                    if (area > 0.6f * total_area || changed.empty()) {
+                    if (area > 0.85f * total_area || changed.empty()) {
                         full = true;
                         requested_full = true;
                     }
@@ -3623,8 +3623,12 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                               std::abs(sdy - double(pdy)) < 1e-3;
                     const Rect region =
                         cand->has_child_clip ? cand->child_clip : cand->rect;
-                    bool have_d = false;
-                    float udx = 0.0f, udy = 0.0f;
+                    // The scroll container's own offset delta is the exact
+                    // uniform shift applied by set_scroll_offset(); nodes that
+                    // did not move with it (fixed scrollbars, overlays) are
+                    // added as local damage instead of aborting translation.
+                    const float udx = cdx;
+                    const float udy = cdy;
                     // Later painters overlapping the region are not copied
                     // blindly: their intersection is added to the damage
                     // repainted after the shifted copy lands.
@@ -3677,24 +3681,19 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                             }
                             const float dx = entry.rect.x - pit->rect.x;
                             const float dy = entry.rect.y - pit->rect.y;
-                            if (!have_d) {
-                                udx = dx;
-                                udy = dy;
-                                have_d = true;
-                            } else if (std::abs(dx - udx) > 1e-4f ||
-                                       std::abs(dy - udy) > 1e-4f) {
-                                ok = false;
-                                break;
-                            }
-                            if (pi_of(entry) != pi_of(*pit)) {
-                                // Content changed under a uniform shift
-                                // (hover, caret, a small edit): repaint this
-                                // descendant (new and shifted-old rects)
-                                // after the copy instead of aborting.
+                            const bool changed = pi_of(entry) != pi_of(*pit) ||
+                                                 std::abs(dx - cdx) > 1e-4f ||
+                                                 std::abs(dy - cdy) > 1e-4f;
+                            if (changed) {
+                                // Content changed under the uniform shift
+                                // (hover, caret, a loop or a fixed overlay):
+                                // repaint this descendant's new and
+                                // shifted-old rects after the copy instead of
+                                // aborting the whole translation.
                                 later_overlap.push_back(
                                     intersect_rect(inflate1(entry.sub_rect), region));
-                                const Rect prev_shifted{pit->sub_rect.x + udx,
-                                                        pit->sub_rect.y + udy,
+                                const Rect prev_shifted{pit->sub_rect.x + cdx,
+                                                        pit->sub_rect.y + cdy,
                                                         pit->sub_rect.w,
                                                         pit->sub_rect.h};
                                 later_overlap.push_back(
@@ -3702,9 +3701,6 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                             }
                         }
                     }
-                    if (ok && (!have_d || std::abs(udx - cdx) > 1e-4f ||
-                               std::abs(udy - cdy) > 1e-4f))
-                        ok = false;
                     if (ok) {
                         for (const auto& [path, entry] : m_prev_snapshot) {
                             if (path != cand_path && path_under(path, cand_path) &&
@@ -3831,7 +3827,7 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                             for (const Rect& r : translation_damage) area += r.w * r.h;
                             const float total_area =
                                 std::max(1.0f, frame.viewport().w * frame.viewport().h);
-                            if (area > 0.6f * total_area) ok = false;
+                            if (area > 0.85f * total_area) ok = false;
                         }
                     }
                     if (ok && ensure_scene(phys_w, phys_h)) {
@@ -4035,12 +4031,12 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                             }
                         }
                     }
-                    cluster_damage_rects(changed, full_rect, 16);
+                    cluster_damage_rects(changed, full_rect, 40);
                     float area = 0.0f;
                     for (const Rect& r : changed) area += r.w * r.h;
                     const float total_area =
                         std::max(1.0f, frame.viewport().w * frame.viewport().h);
-                    if (area > 0.6f * total_area) {
+                    if (area > 0.85f * total_area) {
                         full = true;
                         full_reason |= 16;
                     }
