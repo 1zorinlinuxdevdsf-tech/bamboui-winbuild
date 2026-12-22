@@ -32,8 +32,9 @@ constexpr uint64_t kSurfaceInstanceStride = sizeof(float) * 64; // 16 vec4 (matc
 constexpr float kOffscreenPointer = -10000.0f;
 constexpr uint32_t kInitialSurfaceSlots = 64;
 constexpr int kMaxSurfaceClipPolygonPoints = 6;
-// SurfaceUniforms: 8 header floats + 4 theme colors + 8 param vec4 + padding.
-constexpr uint64_t kSurfaceUniformBytes = 224;
+// SurfaceUniforms: 8 header floats + 4 theme colors + 16 param vec4 +
+// pointer_smooth vec4 (zero padding; 92 floats = 368 bytes).
+constexpr uint64_t kSurfaceUniformBytes = 368;
 constexpr size_t kSurfaceUniformFloats =
     size_t(kSurfaceUniformBytes / sizeof(float));
 constexpr const char* kCompositeVertexEntry = "vs_main";
@@ -361,6 +362,42 @@ void Renderer::execute_custom_surface_op(const BlurOp& op, wgpu::CommandEncoder&
             }
         }
 
+        if (manifest->pointer_interaction || ss.uses_pointer()) {
+            const bool inside = op.custom_pointer.inside;
+            const float inv_w = 1.0f / std::max(1.0f, box.w);
+            const float inv_h = 1.0f / std::max(1.0f, box.h);
+            const float tx = inside ? std::clamp((op.custom_pointer.x - box.x) * inv_w, 0.0f, 1.0f)
+                                    : entry.pointer_x;
+            const float ty = inside ? std::clamp((op.custom_pointer.y - box.y) * inv_h, 0.0f, 1.0f)
+                                    : entry.pointer_y;
+            double dt = op.custom_time - entry.pointer_last_time;
+            dt = std::clamp(dt, 0.0, 0.05);
+            if (!entry.pointer_initialized) {
+                entry.pointer_x = tx;
+                entry.pointer_y = ty;
+                entry.pointer_initialized = true;
+                dt = 0.0;
+            }
+            if (inside && dt > 0.0 && manifest->pointer_ease > 0.0f) {
+                const float k = float(1.0 - std::exp(-dt / double(manifest->pointer_ease)));
+                entry.pointer_x += (tx - entry.pointer_x) * k;
+                entry.pointer_y += (ty - entry.pointer_y) * k;
+            } else if (inside && manifest->pointer_ease <= 0.0f) {
+                entry.pointer_x = tx;
+                entry.pointer_y = ty;
+            }
+            const float target = inside ? 1.0f : 0.0f;
+            float ease = inside ? manifest->pointer_enter_ease : manifest->pointer_leave_ease;
+            if (ease <= 0.0f) ease = manifest->pointer_ease;
+            if (dt > 0.0 && ease > 0.0f) {
+                const float k = float(1.0 - std::exp(-dt / double(ease)));
+                entry.pointer_presence += (target - entry.pointer_presence) * k;
+            } else if (ease <= 0.0f) {
+                entry.pointer_presence = target;
+            }
+            entry.pointer_last_time = op.custom_time;
+        }
+
         wgpu::RenderPassColorAttachment color{};
         color.view = entry.raw_view;
         color.loadOp = wgpu::LoadOp::Clear;
@@ -437,6 +474,11 @@ void Renderer::execute_custom_surface_op(const BlurOp& op, wgpu::CommandEncoder&
                 for (int s = 0; s < shadersurface::kSurfaceParamSlots; ++s) {
                     for (int c = 0; c < 4; ++c) data[24 + s * 4 + c] = params[s][c];
                 }
+                data[24 + shadersurface::kSurfaceParamSlots * 4 + 0] = entry.pointer_x;
+                data[24 + shadersurface::kSurfaceParamSlots * 4 + 1] = entry.pointer_y;
+                data[24 + shadersurface::kSurfaceParamSlots * 4 + 2] = entry.pointer_presence;
+                data[24 + shadersurface::kSurfaceParamSlots * 4 + 3] =
+                    op.custom_pointer.inside ? 1.0f : 0.0f;
                 const auto bytes = std::span<const uint8_t>(
                     reinterpret_cast<const uint8_t*>(data.data()), data.size() * sizeof(float));
                 m_gpu->write_buffer(entry.uniform_buffer, 0, bytes);
@@ -542,6 +584,11 @@ void Renderer::execute_custom_surface_op(const BlurOp& op, wgpu::CommandEncoder&
     inst.clip[2] = op.clip[2]; inst.clip[3] = op.clip[3];
     for (int i = 0; i < 4; ++i) inst.radius[i] = op.radius[i];
     inst.xform[0] = 0.0f;
+    inst.xform[1] = 0.0f;
+    if (op.custom_source && op.custom_source->kind() == CustomPaintKind::ShaderSurface) {
+        const auto& sstate = static_cast<const shadersurface::ShaderSurfaceState&>(*op.custom_source);
+        if (sstate.manifest() && sstate.manifest()->premultiplied) inst.xform[1] = 1.0f;
+    }
     if (op.custom_has_xform) {
         if (project_surface_quad(inst.quad0, inst.quad1, inst.quadw, box, op.custom_xform)) {
             inst.xform[0] = 1.0f;

@@ -1220,7 +1220,7 @@ std::optional<Gradient> parse_css_gradient(std::string_view text, std::string* e
     int had_position = 0;
     for (size_t i = first_stop; i < parts.size(); ++i) {
         if (count >= kMaxGradientStops) {
-            if (warnings) warnings->push_back("gradient: more than 4 stops truncated");
+            if (warnings) warnings->push_back("gradient: more than 16 stops truncated");
             break;
         }
         const std::string_view part = trim(parts[i]);

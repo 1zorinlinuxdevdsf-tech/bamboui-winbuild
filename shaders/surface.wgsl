@@ -54,6 +54,8 @@ fn vs_main(@builtin(vertex_index) vid: u32,
     let inst = surfaces[iid];
     let q = QUAD[vid];
     let clip_flag = select(0.0, 2.0, inst.cp_a.x > 0.5);
+    let premult_flag = select(0.0, 4.0, inst.xform.y > 0.5);
+    let extra_flags = clip_flag + premult_flag;
 
     if (inst.xform.x > 0.5) {
         var corner = vec4<f32>(inst.quad0.x, inst.quad0.y, inst.quadw.x, 1.0);
@@ -77,7 +79,7 @@ fn vs_main(@builtin(vertex_index) vid: u32,
         out.tint = inst.tint;
         out.radius = inst.radius;
         out.clipv = inst.clip;
-        out.info_v = vec4<f32>(f32(iid), 1.0 + clip_flag, 0.0, 0.0);
+        out.info_v = vec4<f32>(f32(iid), 1.0 + extra_flags, 0.0, 0.0);
         return out;
     }
 
@@ -100,7 +102,7 @@ fn vs_main(@builtin(vertex_index) vid: u32,
             culled.tint = inst.tint;
             culled.radius = inst.radius;
             culled.clipv = inst.clip;
-            culled.info_v = vec4<f32>(f32(iid), clip_flag, 0.0, 0.0);
+            culled.info_v = vec4<f32>(f32(iid), extra_flags, 0.0, 0.0);
             return culled;
         }
         let inv = vec2<f32>(1.0) /
@@ -211,6 +213,12 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     if ((flags & 2u) != 0u) {
         cp = clip_path_coverage(surfaces[iid], in.local, aa);
     }
-    let a = texel.a * in.tint.a * edge * cp;
+    let mask = in.tint.a * edge * cp;
+    let a = texel.a * mask;
+    if ((flags & 4u) != 0u) {
+        // Premultiplied target (React Bits shaders): RGB already carries its
+        // coverage, so do not multiply it by alpha a second time.
+        return vec4<f32>(texel.rgb * in.tint.rgb * mask, a);
+    }
     return vec4<f32>(texel.rgb * in.tint.rgb * a, a);
 }

@@ -19,6 +19,9 @@ struct GradientStop {
 };
 
 inline constexpr int kMaxGradientStops = 4;
+// Extended text gradients (e.g. React Bits ShinyText's 14 falloff stops) live
+// in a heap payload referenced by Style so Node keeps its inline footprint.
+inline constexpr int kMaxTextGradientStops = 16;
 
 struct Gradient {
     Color from = colors::transparent;
@@ -41,6 +44,11 @@ struct Gradient {
 // One stop of a progressive border gradient. Positions are 0..1 along the
 // gradient axis; the color carries its own alpha so hue, opacity and
 // transparency can all ramp along the border.
+struct TextGradientStops {
+    int count = 0;
+    GradientStop stops[kMaxTextGradientStops]{};
+};
+
 struct BorderGradientStop {
     float position = 0.0f;
     Color color = colors::transparent;

@@ -1,6 +1,7 @@
 #include <bamboo/components/aurora/AuroraLogic.hpp>
 #include <algorithm>
 #include <string>
+
 namespace bamboo::aurora::logic {
 using namespace bamboo::aurora::contract;
 
@@ -13,22 +14,32 @@ shadersurface::ShaderSurfaceProps to_surface_props(const AuroraProps& props) {
     out.opacity = std::clamp(props.opacity, 0.0f, 1.0f);
     out.paint_hz = props.paint_hz;
     out.paused = props.paused;
-    out.pointer_follow = props.pointer_follow;
-    // Numeric ranges and defaults are owned by shaders/surfaces/aurora.json;
-    // shader_surface validates/clamps the overrides against that schema.
-    out.numbers[std::string(kSpeed)] = double(props.speed);
+
+    // Legacy aliases take precedence only when explicitly set (non-empty /
+    // >= 0); the canonical props remain the React Bits names.
+    std::array<std::string, 5> stops = props.color_stops;
+    if (!props.color_a.empty()) stops[0] = props.color_a;
+    if (!props.color_b.empty()) stops[1] = props.color_b;
+    if (!props.color_c.empty()) stops[2] = props.color_c;
+    static constexpr const char* kKeys[5] = {"color_stop_1", "color_stop_2", "color_stop_3",
+                                             "color_stop_4", "color_stop_5"};
+    for (int i = 0; i < 5; ++i) {
+        if (!stops[size_t(i)].empty()) out.colors[kKeys[i]] = stops[size_t(i)];
+    }
+    const float brightness = props.intensity >= 0.0f ? props.intensity : props.brightness;
     out.numbers[std::string(kAmplitude)] = double(props.amplitude);
-    out.numbers[std::string(kDensity)] = double(props.density);
-    out.numbers[std::string(kIntensity)] = double(props.intensity);
-    // Empty color props inherit the preset manifest defaults (typed API) or
-    // the color supplied by the registry (component manifest data).
-    const auto put_color = [&](std::string_view key, const std::string& value) {
-        if (!value.empty()) out.colors[std::string(key)] = value;
-    };
-    put_color(kColorA, props.color_a);
-    put_color(kColorB, props.color_b);
-    put_color(kColorC, props.color_c);
-    put_color(kBackground, props.background);
+    out.numbers[std::string(kBlend)] = double(props.blend);
+    out.numbers[std::string(kSpeed)] = double(props.speed);
+    out.numbers[std::string(kWaveHeight)] = double(props.wave_height);
+    out.numbers[std::string(kScale)] = double(props.scale);
+    out.numbers[std::string(kGlow)] = double(props.glow);
+    out.numbers[std::string(kBrightness)] = double(brightness);
+    out.numbers[std::string(kLayers)] = double(props.layers);
+    out.numbers[std::string(kStopCount)] = double(props.stop_count);
+    out.numbers["flip"] = props.direction == "bottom" ? 1.0 : 0.0;
+    out.numbers["light_mode"] = props.light_mode ? 1.0 : 0.0;
+    out.numbers[std::string(kIntro)] = props.intro ? 1.0 : 0.0;
+    out.numbers[std::string(kMouseInteraction)] = props.mouse_interaction ? 1.0 : 0.0;
     return out;
 }
-}
+} // namespace bamboo::aurora::logic

@@ -1,21 +1,32 @@
 {
   "id": "shiny_text",
   "name": "Shiny Text",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "entry": "shiny_text",
-  "description": "Texto con degradado animado tipo metal brillante (port de React Bits ShinyText): el motor CSS (clip shiny_text/loop/shine) anima background-image y el renderer de glifos lo usa como relleno (background-clip:text). fuente: https://reactbits.dev/text-animations/shiny-text — licencia: MIT + Commons Clause v1.0, Copyright (c) 2026 David Haz.",
+  "description": "Texto brillante 1:1 de React Bits ShinyText: barrido JS con gradiente de 14 paradas (falloff 0..1 en 6 pasos), blend en espacio lineal 2.2, ancho/softness/bands/angle/direction/easing/trigger/yoyo/delay, relleno de glifos con text_gradient multistop. Fuente: https://reactbits.dev/text-animations/shiny-text — licencia: MIT + Commons Clause v1.0, Copyright (c) 2026 David Haz.",
   "attribution": "React Bits ShinyText — https://reactbits.dev/text-animations/shiny-text",
   "license": "MIT + Commons Clause License Condition v1.0 (Copyright (c) 2026 David Haz)",
-  "source": "https://github.com/DavidHDev/react-bits",
+  "source": "https://github.com/DavidHDev/react-bits/blob/main/src/content/TextAnimations/ShinyText/ShinyText.jsx",
   "props": {
     "text": { "type": "string", "default": "Shiny Text" },
     "color": { "type": "string", "default": "#b5b5b5" },
     "shine_color": { "type": "string", "default": "#ffffff" },
+    "speed": { "type": "number", "default": 2 },
+    "delay": { "type": "number", "default": 0 },
+    "angle": { "type": "number", "default": 120 },
+    "shine_width": { "type": "number", "default": 40 },
+    "softness": { "type": "number", "default": 0.8 },
+    "bands": { "type": "number", "default": 1 },
+    "glow": { "type": "number", "default": 0 },
+    "direction": { "type": "string", "default": "left" },
+    "easing": { "type": "string", "default": "smooth" },
+    "trigger": { "type": "string", "default": "loop" },
+    "yoyo": { "type": "boolean", "default": false },
+    "follow_pointer": { "type": "boolean", "default": false },
+    "pause_on_hover": { "type": "boolean", "default": false },
+    "disabled": { "type": "boolean", "default": false },
     "size": { "type": "number", "default": 22 },
-    "angle": { "type": "number", "default": 110 },
-    "bold": { "type": "boolean", "default": true }
-  },
-  "animations": {
-    "loop": "shiny_text/loop/shine"
+    "bold": { "type": "boolean", "default": true },
+    "paint_hz": { "type": "number", "default": 60 }
   }
 }

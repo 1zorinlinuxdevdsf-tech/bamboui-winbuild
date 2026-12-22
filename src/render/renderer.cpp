@@ -648,7 +648,7 @@ bool Renderer::init(wgpu::Device device, wgpu::Queue queue, wgpu::TextureFormat 
     m_rect_layout = device.CreateBindGroupLayout(&rect_layout_desc);
 
     // ── text bind group layout ──────────────────────────────────────────────
-    wgpu::BindGroupLayoutEntry text_entries[5]{};
+    wgpu::BindGroupLayoutEntry text_entries[6]{};
     text_entries[0].binding = 0;
     text_entries[0].visibility = stages(wgpu::ShaderStage::Vertex, wgpu::ShaderStage::Fragment);
     text_entries[0].buffer.type = wgpu::BufferBindingType::Uniform;
@@ -666,9 +666,12 @@ bool Renderer::init(wgpu::Device device, wgpu::Queue queue, wgpu::TextureFormat 
     text_entries[4].binding = 4;
     text_entries[4].visibility = wgpu::ShaderStage::Fragment;
     text_entries[4].buffer.type = wgpu::BufferBindingType::ReadOnlyStorage;
+    text_entries[5].binding = 5;
+    text_entries[5].visibility = wgpu::ShaderStage::Fragment;
+    text_entries[5].buffer.type = wgpu::BufferBindingType::ReadOnlyStorage;
 
     wgpu::BindGroupLayoutDescriptor text_layout_desc{};
-    text_layout_desc.entryCount = 5;
+    text_layout_desc.entryCount = 6;
     text_layout_desc.entries = text_entries;
     m_text_layout = device.CreateBindGroupLayout(&text_layout_desc);
 
@@ -809,6 +812,13 @@ bool Renderer::init(wgpu::Device device, wgpu::Queue queue, wgpu::TextureFormat 
     m_text_gradient_buffer = device.CreateBuffer(&grad_desc);
     m_text_gradient_capacity = grad_desc.size;
     m_text_gradients.reserve(64u * 32u);
+    wgpu::BufferDescriptor grad_stop_desc{};
+    grad_stop_desc.label = "bamboo text gradient stops";
+    grad_stop_desc.size = 8192;
+    grad_stop_desc.usage = buffer_usage(wgpu::BufferUsage::Storage, wgpu::BufferUsage::CopyDst);
+    m_text_gradient_stop_buffer = m_device.CreateBuffer(&grad_stop_desc);
+    m_text_gradient_stop_capacity = grad_stop_desc.size;
+    m_text_gradient_stops.reserve(64u * 128u);
 
     dummy.size = kImageStride;
     m_image_buffer = device.CreateBuffer(&dummy);
@@ -2032,9 +2042,51 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
             out[1] = node.rect.y;
             out[2] = node.rect.w;
             out[3] = node.rect.h;
-            write_gradient_fields(out + 4, out + 8, out + 28, out + 12, out + 16,
-                                  out + 20, out + 24, paint_style.gradient, op);
+            const Gradient& tg = paint_style.gradient;
+            const TextGradientStops* ext = paint_style.text_gradient_stops.get();
+            if (ext && ext->count >= 2) {
+                const int count = std::clamp(ext->count, 0, kMaxTextGradientStops);
+                const size_t stop_base = m_text_gradient_stops.size();
+                m_text_gradient_stops.resize(stop_base + size_t(count) * 8u, 0.0f);
+                float* stops = m_text_gradient_stops.data() + stop_base;
+                for (int i = 0; i < count; ++i) {
+                    const GradientStop& st = ext->stops[i];
+                    const float pos = st.has_position ? st.position : float(i) / float(count - 1);
+                    write_color(stops + size_t(i) * 8u, st.color, op);
+                    stops[size_t(i) * 8u + 4u] = pos;
+                }
+                write_gradient_fields(out + 4, out + 8, out + 28, out + 12, out + 16,
+                                      out + 20, out + 24, tg, op);
+                out[24 + 1] = 5.0f;
+                out[24 + 2] = float(stop_base / 8u);
+                out[24 + 3] = float(count);
+                text_grad_id = uint32_t(base / 32u) + 1u;
+                // Skip the legacy branch below.
+            } else {
+            const int stop_count = std::clamp(tg.stop_count, 0, kMaxGradientStops);
+            if (stop_count >= 2) {
+                const size_t stop_base = m_text_gradient_stops.size();
+                m_text_gradient_stops.resize(stop_base + size_t(stop_count) * 8u, 0.0f);
+                float* stops = m_text_gradient_stops.data() + stop_base;
+                for (int i = 0; i < stop_count; ++i) {
+                    const GradientStop& st = tg.stops[i];
+                    const float pos = st.has_position ? st.position
+                                                      : float(i) / float(stop_count - 1);
+                    write_color(stops + size_t(i) * 8u, st.color, op);
+                    stops[size_t(i) * 8u + 4u] = pos;
+                }
+                write_gradient_fields(out + 4, out + 8, out + 28, out + 12, out + 16,
+                                      out + 20, out + 24, tg, op);
+                // Multi-stop mode: info.y = 5, info.z = stop base, info.w = count.
+                out[24 + 1] = 5.0f;
+                out[24 + 2] = float(stop_base / 8u);
+                out[24 + 3] = float(stop_count);
+            } else {
+                write_gradient_fields(out + 4, out + 8, out + 28, out + 12, out + 16,
+                                      out + 20, out + 24, tg, op);
+            }
             text_grad_id = uint32_t(base / 32u) + 1u;
+            }
         }
         for (size_t i = 0; i < layout.lines.size(); ++i) {
             const txt::Line& line = layout.lines[i];
@@ -3090,6 +3142,14 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                 combinec(n.style.bg);
                 combine(n.style.text_gradient ? 1 : 0);
                 combine_gradient(n.style.gradient);
+                if (n.style.text_gradient_stops) {
+                    combine(uint32_t(n.style.text_gradient_stops->count));
+                    for (int i = 0; i < n.style.text_gradient_stops->count &&
+                                    i < kMaxTextGradientStops; ++i) {
+                        combinec(n.style.text_gradient_stops->stops[i].color);
+                        combinef(n.style.text_gradient_stops->stops[i].position);
+                    }
+                }
                 combinec(n.style.border_color);
                 combinef(n.style.border_width);
                 combine_border_gradient(n.style.border_gradient);
@@ -4272,6 +4332,7 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
     m_rects.clear();
     m_glyphs.clear();
     m_text_gradients.clear();
+    m_text_gradient_stops.clear();
     m_tris.clear();
     m_images.clear();
     m_rasters.clear();
@@ -4466,8 +4527,27 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
         m_queue.WriteBuffer(m_text_gradient_buffer, 0, m_text_gradients.data(),
                             m_text_gradients.size() * sizeof(float));
     }
-    if (!m_text_bind_group || m_text_bg_capacity != m_glyph_capacity || grad_grew) {
-        wgpu::BindGroupEntry text_entries[5]{};
+    const uint64_t grad_stop_bytes =
+        std::max<uint64_t>(8192, m_text_gradient_stops.size() * sizeof(float));
+    bool stop_grew = false;
+    if (grad_stop_bytes > m_text_gradient_stop_capacity) {
+        uint64_t size = m_text_gradient_stop_capacity;
+        while (size < grad_stop_bytes) size *= 2;
+        wgpu::BufferDescriptor gsd{};
+        gsd.label = "bamboo text gradient stops";
+        gsd.size = size;
+        gsd.usage = buffer_usage(wgpu::BufferUsage::Storage, wgpu::BufferUsage::CopyDst);
+        m_text_gradient_stop_buffer = m_device.CreateBuffer(&gsd);
+        m_text_gradient_stop_capacity = size;
+        stop_grew = true;
+    }
+    if (!m_text_gradient_stops.empty()) {
+        m_queue.WriteBuffer(m_text_gradient_stop_buffer, 0, m_text_gradient_stops.data(),
+                            m_text_gradient_stops.size() * sizeof(float));
+    }
+    if (!m_text_bind_group || m_text_bg_capacity != m_glyph_capacity || grad_grew ||
+        stop_grew) {
+        wgpu::BindGroupEntry text_entries[6]{};
         text_entries[0].binding = 0;
         text_entries[0].buffer = m_uniform;
         text_entries[0].size = 16;
@@ -4481,9 +4561,12 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
         text_entries[4].binding = 4;
         text_entries[4].buffer = m_text_gradient_buffer;
         text_entries[4].size = m_text_gradient_capacity;
+        text_entries[5].binding = 5;
+        text_entries[5].buffer = m_text_gradient_stop_buffer;
+        text_entries[5].size = m_text_gradient_stop_capacity;
         wgpu::BindGroupDescriptor desc{};
         desc.layout = m_text_layout;
-        desc.entryCount = 5;
+        desc.entryCount = 6;
         desc.entries = text_entries;
         m_text_bind_group = m_device.CreateBindGroup(&desc);
         m_text_bg_capacity = m_glyph_capacity;
@@ -4675,6 +4758,14 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                 fold(&n.style.filter, sizeof(n.style.filter));
                 fold(&n.style.backdrop_filter, sizeof(n.style.backdrop_filter));
                 fold(&n.style.gradient, sizeof(n.style.gradient));
+                if (n.style.text_gradient_stops) {
+                    const TextGradientStops& gs = *n.style.text_gradient_stops;
+                    fold(&gs.count, sizeof(gs.count));
+                    for (int i = 0; i < gs.count && i < kMaxTextGradientStops; ++i) {
+                        fold(&gs.stops[i].color, sizeof(Color));
+                        fold(&gs.stops[i].position, sizeof(float));
+                    }
+                }
                 if (!n.text.empty()) fold(n.text.data(), n.text.size());
                 for (const TextRun& run : n.runs)
                     if (!run.text.empty()) fold(run.text.data(), run.text.size());

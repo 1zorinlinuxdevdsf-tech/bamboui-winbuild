@@ -35,6 +35,12 @@ struct TextGradient {
 };
 @group(0) @binding(4) var<storage, read> text_gradients: array<TextGradient>;
 
+struct TextStop {
+    color: vec4<f32>,
+    posv: vec4<f32>, // x: position 0..1
+};
+@group(0) @binding(5) var<storage, read> text_stops: array<TextStop>;
+
 // The colour arrives as a flat varying, so a glyph fragment samples the atlas
 // and nothing else: no storage-buffer load per pixel.
 struct VSOut {
@@ -188,7 +194,25 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
                 t = clamp(dot(uv - vec2<f32>(0.5), g.axis.xy) + 0.5, 0.0, 1.0);
             }
             let p0 = g.pos.x; let p1 = g.pos.y; let p2 = g.pos.z; let p3 = g.pos.w;
-            if (g.info.y < 2.5) {
+            if (g.info.y > 4.5) {
+                let base = u32(g.info.z + 0.5);
+                let count = u32(g.info.w + 0.5);
+                if (count >= 2u) {
+                    var picked = false;
+                    for (var i = 0u; i + 1u < count; i = i + 1u) {
+                        let a = text_stops[base + i];
+                        let b = text_stops[base + i + 1u];
+                        if (t <= b.posv.x || i + 2u >= count) {
+                            let span = max(b.posv.x - a.posv.x, 0.0001);
+                            let k = clamp((t - a.posv.x) / span, 0.0, 1.0);
+                            fill = mix(a.color, b.color, k);
+                            picked = true;
+                            break;
+                        }
+                    }
+                    if (!picked) { fill = text_stops[base].color; }
+                }
+            } else if (g.info.y < 2.5) {
                 fill = mix(g.c_from, g.c_to, clamp((t - p0) / max(p1 - p0, 0.0001), 0.0, 1.0));
             } else if (g.info.y < 3.5) {
                 if (t <= p1) { fill = mix(g.c_from, g.mid0, clamp((t - p0) / max(p1 - p0, 0.0001), 0.0, 1.0)); }
