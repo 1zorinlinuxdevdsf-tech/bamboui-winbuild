@@ -1,17 +1,26 @@
 #include <bamboo/components/slider/SliderApi.hpp>
 
+#include <bamboo/anim/Motion.hpp>
 #include <bamboo/components/slider/SliderLogic.hpp>
 #include <bamboo/components/slider/SliderSyntax.hpp>
+#include <bamboo/core/app.hpp>
 #include <bamboo/ui/theme.hpp>
 
 #include <algorithm>
+#include <string>
 
 namespace bamboo::slider {
 
-Element build(const SliderProps& props) {
+namespace {
+
+Element build_slider_impl(const SliderProps& props, Ui* ui) {
     const SliderProps values = logic::resolve(props);
     const Theme& theme = Theme::current();
-    const float fraction = logic::fraction(values);
+    float fraction = logic::fraction(values);
+    if (ui) {
+        const AnimStep step = ui->anim().step("slider", "state", fraction);
+        fraction = std::clamp(step.t(), 0.0f, 1.0f);
+    }
     const bool vertical = values.orientation == SliderOrientation::Vertical;
     const float track_x = vertical ? (values.width - values.track_height) * 0.5f : 0.0f;
     const float track_y = vertical ? 0.0f : (values.height - values.track_height) * 0.5f;
@@ -82,9 +91,26 @@ Element build(const SliderProps& props) {
         });
     }
 
+    if (ui) {
+        const std::string hover_clip(ui->components().animation("slider", "hover_thumb"));
+        if (!hover_clip.empty()) {
+            anim::motion_hover(*ui, thumb, "slider", "hover_thumb", hover_clip);
+        }
+        const std::string press_clip(ui->components().animation("slider", "press_thumb"));
+        if (!press_clip.empty()) {
+            anim::motion_press(*ui, thumb, "slider", "press_thumb", press_clip);
+        }
+    }
+
     root.child(track);
     root.child(thumb);
     return root;
 }
+
+} // namespace
+
+Element build(const SliderProps& props) { return build_slider_impl(props, nullptr); }
+
+Element build(const SliderProps& props, Ui& ui) { return build_slider_impl(props, &ui); }
 
 } // namespace bamboo::slider

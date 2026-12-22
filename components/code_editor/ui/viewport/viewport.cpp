@@ -2,6 +2,7 @@
 
 #include "../../logic/editor_state.hpp"
 
+#include <bamboo/anim/Motion.hpp>
 #include <bamboo/components/text/TextApi.hpp>
 #include <bamboo/core/app.hpp>
 #include <bamboo/ui/theme.hpp>
@@ -426,6 +427,12 @@ std::pair<Element, Element> build_columns(Ui& ui, const CodeEditorProps& props,
             Element caret_bar =
                 div().absolute().left(cx + geometry.pad_x).top(caret_y)
                     .w(px(2.0f)).h(px(std::max(2.0f, line_height - 6.0f))).bg(theme.fg);
+            const std::string_view caret_loop_clip =
+                ui.components().animation("code_editor", "caret_loop");
+            if (!caret_loop_clip.empty()) {
+                anim::motion_loop(ui, caret_bar, "code_editor",
+                                  "caret_loop:" + props.name, caret_loop_clip);
+            }
             lines.child(caret_bar);
         }
     } else {

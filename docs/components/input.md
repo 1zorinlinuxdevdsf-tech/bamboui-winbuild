@@ -173,6 +173,13 @@ Tabla generada desde `components/input/data/component.json`: tipo y default exac
 - La barra vertical solo se dibuja cuando el contenido desborda de verdad (modo `auto`). Si `scroll` está apagado, no hay pan por caret ni barras.
 - El viewport interno no usa el padding del campo para el pan: el padding horizontal vive en el texto editable y el caret conserva ese margen al hacer scroll.
 
+## Animaciones enlazadas
+
+- Rol `hover` → clip `input/feedback/hover_lift` (cableado automático por el registro).
+- Rol `enter` → clip `input/enter/slide_in` (cableado automático por el registro).
+
+Son datos del manifiesto: cambiarlas recarga en caliente con la ventana abierta. Catálogo completo e inspiración en [Catálogo de animaciones](../guides/animations-catalog.md) y [guía de animaciones](../guides/animations.md).
+
 ## Relacionado
 
 - [Índice de componentes](README.md)

@@ -2,7 +2,7 @@
 title: "Índice de componentes"
 group: components
 order: 0
-summary: "Los 26 componentes descubiertos por carpeta en components/, su namespace tipado y el enlace a su página con las props exactas del manifiesto."
+summary: "Los 27 componentes descubiertos por carpeta en components/, su namespace tipado y el enlace a su página con las props exactas del manifiesto."
 ---
 
 # Índice de componentes
@@ -21,6 +21,7 @@ Hay dos caminos para crearlos: por el registro genérico (`ui.components().creat
 | `containers` | Containers | `bamboo::containers::build(props)` | [containers.md](containers.md) |
 | `contextmenu` | ContextMenu | `bamboo::menu::build(ContextMenuProps)` | [contextmenu.md](contextmenu.md) |
 | `dragdrop` | Drag & Drop | `bamboo::dragdrop::build / apply` | [dragdrop.md](dragdrop.md) |
+| `dynamicimage` | Dynamic Image | `bamboo::dynamicimage::build(props)` + `DynamicTexture` | [dynamicimage.md](dynamicimage.md) |
 | `effects` | Effects | `bamboo::effects::blur(elemento, sigma)` | [effects.md](effects.md) |
 | `gifviewer` | GIF Viewer | `bamboo::gifviewer::build(props)` | [gifviewer.md](gifviewer.md) |
 | `icon` | Icon | `bamboo::icon::set(...).size().color()` | [icon.md](icon.md) |

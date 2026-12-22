@@ -110,6 +110,10 @@ struct DevNode {
     float h = 0.0f;
     float gap = 0.0f;
     float pad = 0.0f;
+    // 1 when this node's rect extends past its parent's rect; overflow_px is
+    // the largest excess on any side (layout overlay diagnostic).
+    int overflow = 0;
+    float overflow_px = 0.0f;
     std::string key{};
     std::string text{};
 };
@@ -127,6 +131,8 @@ struct DevSnapshot {
     // What the picker is over and has selected in the app, or -1.
     int hover = -1;
     int selected = -1;
+    // Whether the app-side layout-rect overlay is enabled.
+    bool overlay = false;
     std::vector<DevNode> nodes{};
 };
 

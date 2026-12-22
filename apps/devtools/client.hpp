@@ -33,6 +33,8 @@ public:
     // before the app has had a chance to answer.
     [[nodiscard]] bool picking() const { return m_picking; }
     void set_picking(bool on) { m_picking = on; }
+    [[nodiscard]] bool layout_overlay() const { return m_overlay; }
+    void set_layout_overlay(bool on) { m_overlay = on; }
 
     // Copies the newest snapshot and drains pending log lines. Returns true
     // when something changed, so the view can keep a stable frame otherwise.
@@ -46,6 +48,7 @@ private:
     std::atomic<bool> m_connected{false};
     std::atomic<int> m_fd{-1};
     std::atomic<bool> m_picking{false};
+    std::atomic<bool> m_overlay{false};
     std::mutex m_send_mutex;
 
     std::mutex m_mutex;

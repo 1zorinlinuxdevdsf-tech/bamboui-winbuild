@@ -2,7 +2,7 @@
 title: "CodeEditor (code_editor)"
 group: components
 order: 40
-summary: "Editor completo como superficie enfocable: buffer piece-table, selección propia, gutter, scroll virtualizado, decoraciones tree-sitter modulares vía SyntaxProvider del host, modo solo lectura y visor diff integrado con API de estado, resumen y selección de texto."
+summary: "Editor completo como superficie enfocable: buffer piece-table, selección propia, gutter, scroll virtualizado, decoraciones tree-sitter modulares vía SyntaxProvider del host, modo solo lectura, visor diff integrado y posición reactiva del cursor para chrome del host."
 ---
 
 # CodeEditor — `code_editor`
@@ -389,6 +389,9 @@ nombre desconocido devuelve valores vacíos o el default, sin crashear):
 | `document_symbols(name)` | Símbolos planos del documento: `{kind, name, start_offset, end_offset, line, end_line}` (líneas 0-based, `end_line` inclusivo), en orden de documento |
 | `breadcrumb_trail(name)` | Cadena de símbolos que contiene el caret, de afuera hacia adentro: `{kind, name, offset}` |
 | `caret_offset(name)` / `caret_line(name)` | Offset y línea (0-based) del caret |
+| `cursor_position(name)` | Snapshot `EditorCursorPosition`: offset, `line`/`column` 1-based para mostrar, coordenadas 0-based/bytes y rango de selección |
+| `cursor_position_signal(name)` | Señal reactiva del cursor para enlazar cualquier binding retenido (`bind_text`, `bind_style`, `bind_bounds`) sin polling ni rebuild |
+| `bind_cursor_text(el, name, formatter)` | Atajo: registra `bind_text` sobre `el` usando la señal del cursor y un formateador del host |
 | `reveal_offset(ui, name, offset)` | Coloca el caret en un offset, enfoca el editor y lo desplaza hasta que la línea queda a la vista |
 | `set_editor_zoom` / `editor_zoom` / `zoom_editor_in` / `zoom_editor_out` / `reset_editor_zoom` | Zoom por instancia (ver sección anterior) |
 | `set_editor_shortcuts` / `add_editor_shortcut` / `clear_editor_shortcuts` / `editor_shortcuts` | Registro de shortcuts reasignable (ZoomIn/ZoomOut/ZoomReset) |
@@ -413,6 +416,28 @@ nombre desconocido devuelve valores vacíos o el default, sin crashear):
   `features/breadcrumbs/` en Scrakk Studio native).
 - La fuente se cambia con `set_default_editor_font_family` /
   `set_editor_font_family` / `editor_font_family` (sección anterior).
+
+### Posición del cursor para status bar
+
+`cursor_position(name)` devuelve un `EditorCursorPosition` con `line` y
+`column` 1-based listos para mostrar, más offset, coordenadas 0-based/bytes y
+selección. Para que un indicador siga al caret sin reconstruir la vista, usá
+la señal reactiva o el atajo de texto:
+
+```cpp
+Element pos = text("");
+code_editor::bind_cursor_text(pos, editor_name,
+    [](const code_editor::EditorCursorPosition& c) {
+        return "Ln " + std::to_string(c.line) + ", Col " +
+               std::to_string(c.column);
+    });
+statusbar.child(pos);
+```
+
+El formato, las etiquetas, los colores y la ubicación son del host: BamboUI
+solo entrega los datos y actualiza los bindings enlazados a
+`cursor_position_signal(name)` (también sirve para `bind_style`/`bind_bounds`).
+Ver la guía [Cursor del editor para status bars](../guides/editor-cursor-statusbar.md).
 
 ## Subrayados y diagnósticos
 
@@ -687,6 +712,15 @@ un press le da el foco de teclado (por `key()`), y key/char/puntero llegan a
 sus handlers antes que a los campos de texto del host. Ver la guía
 [Crear un componente](creating-a-component.md) §«Componentes que son apps
 completas».
+
+## Animaciones enlazadas
+
+- Rol `caret` → clip `code_editor/state/caret` (consumido por el componente/host con `ui.components().animation()`).
+- Rol `caret_line` → clip `code_editor/state/caret_line` (consumido por el componente/host con `ui.components().animation()`).
+- Rol `caret_loop` → clip `code_editor/loop/caret_pulse` (consumido por el componente/host con `ui.components().animation()`).
+- Rol `enter` → clip `code_editor/enter/editor_reveal` (cableado automático por el registro).
+
+Son datos del manifiesto: cambiarlas recarga en caliente con la ventana abierta. Catálogo completo e inspiración en [Catálogo de animaciones](../guides/animations-catalog.md) y [guía de animaciones](../guides/animations.md).
 
 ## Relacionado
 

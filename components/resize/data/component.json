@@ -18,5 +18,12 @@
     "disabled": { "type": "boolean", "default": false },
     "animated": { "type": "boolean", "default": true },
     "key": { "type": "string", "default": "" }
+  },
+  "animations": {
+    "hover_dots": "resize/feedback/hover",
+    "press_dot": "resize/feedback/press",
+    "press_capsule": "resize/feedback/press-capsule",
+    "enter": "resize/enter/handle_in",
+    "loop": "resize/loop/handle_breathe"
   }
 }

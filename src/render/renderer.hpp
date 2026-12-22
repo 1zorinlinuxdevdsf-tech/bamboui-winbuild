@@ -477,6 +477,7 @@ private:
     std::vector<Rect> m_damage;
     Rect m_damage_union{};
     bool m_partial = false;
+    bool m_prev_had_dynamic = false; // previous frame carried a dynamic texture
     bool m_damage_full = false;
     bool m_damage_cleared = false;
     // Unchanged subtrees that can be skipped when they miss the damage

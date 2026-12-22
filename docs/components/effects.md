@@ -314,6 +314,13 @@ se suelta antes del final y confirma al llegar). Son `div` con
 `focusable()` + `on_pointer_down/move/up` y el efecto de cristal; el
 `press` es un spring que avanza con `Ui::schedule_after`.
 
+## Animaciones enlazadas
+
+- Rol `enter` → clip `effects/enter/glass_reveal` (cableado automático por el registro).
+- Rol `loop` → clip `effects/loop/glass_breathe` (cableado automático por el registro).
+
+Son datos del manifiesto: cambiarlas recarga en caliente con la ventana abierta. Catálogo completo e inspiración en [Catálogo de animaciones](../guides/animations-catalog.md) y [guía de animaciones](../guides/animations.md).
+
 ## Relacionado
 
 - [Renderer](../architecture/renderer.md) — barreras, servicio de backdrop, orden de pintado.

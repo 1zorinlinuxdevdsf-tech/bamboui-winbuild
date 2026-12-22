@@ -174,6 +174,7 @@ namespace {
 // the selection change, then let the host persist/mark the new text.
 void notify_editor_state(Ui& ui, std::string_view name,
                          logic::EditorState& state, bool edited) {
+    logic::publish_cursor_position(name, state);
     ui.state().set_string(std::string(name) + "::rev",
                           std::to_string(state.buffer.revision()) + ":" +
                               std::to_string(state.selection.focus));
@@ -697,12 +698,34 @@ uint32_t caret_line(std::string_view editor_name) {
     return state.buffer.line_of_offset(state.selection.focus);
 }
 
+EditorCursorPosition cursor_position(std::string_view editor_name) {
+    logic::EditorState& state = logic::editor_state_for(editor_name);
+    return logic::compute_cursor_position(state);
+}
+
+const Signal<EditorCursorPosition>& cursor_position_signal(
+    std::string_view editor_name) {
+    return logic::cursor_signal_for(editor_name);
+}
+
+Element& bind_cursor_text(
+    Element& target, std::string_view editor_name,
+    std::function<std::string(const EditorCursorPosition&)> format) {
+    const Signal<EditorCursorPosition>* signal =
+        &logic::cursor_signal_for(editor_name);
+    target.bind_text([signal, format = std::move(format)]() {
+        return format(signal->get());
+    }, {signal});
+    return target;
+}
+
 bool reveal_offset(Ui& ui, std::string_view editor_name, uint32_t offset) {
     logic::EditorState& state = logic::editor_state_for(editor_name);
     if (state.buffer.empty() && offset > 0) return false;
     offset = std::min(offset, state.buffer.size());
     state.selection.collapse(offset);
     state.motion.goal_valid = false;
+    logic::publish_cursor_position(editor_name, state);
     const uint32_t line = state.buffer.line_of_offset(offset);
     const float line_height = ui::viewport::line_height_for(state.last_font_size);
     const float target =

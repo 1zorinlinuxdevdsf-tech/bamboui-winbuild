@@ -1,6 +1,7 @@
 #pragma once
 #include <bamboo/anim/anim.hpp>
 #include <bamboo/core/dragdrop.hpp>
+#include <bamboo/core/log.hpp>
 #include <bamboo/core/frame.hpp>
 #include <bamboo/core/shortcuts.hpp>
 #include <bamboo/ui/style.hpp>
@@ -102,6 +103,15 @@ public:
     Element& min_h(Length v) { st().min_h = v; return *this; }
     Element& max_w(Length v) { st().max_w = v; return *this; }
     Element& max_h(Length v) { st().max_h = v; return *this; }
+    // Explicit shrink-to-content intent (Length::Fit): measures from the
+    // node's own content and is not stretched by the parent's cross axis.
+    Element& fit_content() {
+        st().width = fit_length();
+        st().height = fit_length();
+        return *this;
+    }
+    Element& fit_width() { st().width = fit_length(); return *this; }
+    Element& fit_height() { st().height = fit_length(); return *this; }
 
     // ── spacing ────────────────────────────────────────────────────────────
     Element& p(float v) { st().padding = all(v); return *this; }
@@ -372,9 +382,40 @@ public:
         n.motion_key = step.key();
         if (step.clip()) n.motion_clip = step.clip()->id;
         if (step.clip()) {
-            const float op = step.clip()->sample("opacity", step.t(), -1.0f);
+            const float op = step.clip()->direct
+                                 ? step.clip()->sample("opacity", step.phase(), -1.0f)
+                                 : step.clip()->sample("opacity", step.t(), -1.0f);
             if (op >= 0.0f) st().opacity = op;
         }
+        return *this;
+    }
+
+    // Opt-in smooth hover: the core interpolates style -> hover_style with
+    // this clip's curve instead of snapping. Without it hover stays instant.
+    Element& hover_transition(std::string clip_id) {
+        detail::frame().node(m_id).hover_clip = std::move(clip_id);
+        return *this;
+    }
+
+    // Opt-in CSS transitions (shorthand or longhand declarations, comma lists).
+    // When the node also has a hover style, changing hover state blends the
+    // affected properties with their own duration/timing/delay instead of the
+    // instant snap. Default hover behaviour is unchanged when not called.
+    Element& transition(std::string css) {
+        Node& n = detail::frame().node(m_id);
+        n.transition_css = std::move(css);
+        if (n.transition_css.empty() || n.transition_css == "none") {
+            n.transitions.reset();
+            return *this;
+        }
+        std::string error;
+        auto parsed = anim::parse_transition_css(n.transition_css, &error);
+        if (!parsed) {
+            BAMBOO_WARN("anim: invalid transition on node: %s", error.c_str());
+            n.transitions.reset();
+            return *this;
+        }
+        n.transitions = std::make_shared<const anim::TransitionList>(std::move(*parsed));
         return *this;
     }
 
@@ -441,6 +482,23 @@ public:
     }
     Element& image_path(std::string path) {
         detail::frame().node(m_id).image_path = std::move(path);
+        return *this;
+    }
+    // Attaches a host-owned RGBA8 frame. The renderer uploads it into a
+    // persistent texture keyed by image_key (or the node key) only when the
+    // generation changes, so a 60 fps producer thread never re-creates
+    // textures or pays a full upload for static frames.
+    Element& image_rgba(std::shared_ptr<const std::vector<uint8_t>> rgba, int width,
+                        int height, uint64_t generation) {
+        Node& n = detail::frame().node(m_id);
+        n.image_rgba = std::move(rgba);
+        n.image_rgba_width = width;
+        n.image_rgba_height = height;
+        n.image_generation = generation;
+        return *this;
+    }
+    Element& image_key(std::string key) {
+        detail::frame().node(m_id).image_key = std::move(key);
         return *this;
     }
     Element& image_fit(ImageFit fit) {
@@ -969,6 +1027,15 @@ public:
 
     Element& key(std::string_view k) {
         detail::frame().node(m_id).key.assign(k);
+        return *this;
+    }
+
+    // Marks this node's subtree dirty for layout::relayout_dirty(). The dirty
+    // node must sit inside a box with definite width and height (itself or an
+    // ancestor); otherwise relayout_dirty() returns false and full layout is
+    // required. Cleared after relayout or a complete layout::compute().
+    Element& layout_dirty(bool dirty = true) {
+        detail::frame().node(m_id).layout_dirty = dirty;
         return *this;
     }
 

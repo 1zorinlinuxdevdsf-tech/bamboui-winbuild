@@ -212,6 +212,9 @@ struct Style {
     float aspect_ratio = 0.0f;
 
     float grow = 0.0f;
+    // CSS flex-shrink: every flex item participates with its weight (default 1)
+    // when the container overflows, except inside scroll containers (which keep
+    // their natural content size). shrink(0) opts out explicitly.
     float shrink = 1.0f;
 
     // spacing
@@ -280,6 +283,19 @@ struct Style {
     float translate_pct_x = 0.0f;
     float translate_pct_y = 0.0f;
     float anim_scale = 1.0f;
+    // Paint-only CSS transform components. translate percent resolves against
+    // this node's own box at paint time (unlike translate_pct, which shifts
+    // the layout box); scale_x/scale_y multiply anim_scale around the centre.
+    float anim_scale_x = 1.0f;
+    float anim_scale_y = 1.0f;
+    float anim_translate_pct_x = 0.0f;
+    float anim_translate_pct_y = 0.0f;
+    // Rotation and skew are kept as sampled CSS state. The instanced rect and
+    // glyph pipelines are axis-aligned, so the renderer does not paint them;
+    // components can read these fields (see docs/guides/css-animations.md).
+    float anim_rotate_deg = 0.0f;
+    float anim_skew_x_deg = 0.0f;
+    float anim_skew_y_deg = 0.0f;
     bool clip = false;
     // Stretches an icon over its whole box instead of fitting it preserving
     // its aspect ratio (SVG preserveAspectRatio='none').

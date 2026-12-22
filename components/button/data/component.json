@@ -21,6 +21,10 @@
       "type": "number",
       "default": 0
     },
+    "fit_content": {
+      "type": "boolean",
+      "default": false
+    },
     "height": {
       "type": "number",
       "default": 40
@@ -143,6 +147,9 @@
     }
   },
   "animations": {
-    "hover": "global/feedback/hover"
+    "hover_transition": "global/transition/hover_soft",
+    "hover": "button/feedback/hover_nudge",
+    "press": "button/feedback/press_compress",
+    "click": "button/click/tap_pop"
   }
 }

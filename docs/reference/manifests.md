@@ -23,7 +23,7 @@ su esquema completo; el contrato de carpetas está en
 | `entry` | string | No | Sufijo del símbolo C del entry point. Debe coincidir con el id (el símbolo deriva de él). Default: el id. |
 | `description` | string | No | Informativo. Es la frase que las páginas de componentes de esta doc reproducen. |
 | `props` | objeto | Sí en la práctica | Esquema de props: clave → especificación (abajo). |
-| `animations` | objeto | No | Mapa rol → id de clip (p. ej. state → switch/state/thumb). El registro lo expone por animation(id, rol). |
+| `animations` | objeto | No | Mapa rol → id de clip (p. ej. state → switch/state/thumb). El registro lo expone por animation(id, rol). Los roles canónicos `hover`, `hover_transition`, `press`, `click`, `toggle`, `loop` y `enter` los cablea automáticamente `src/anim/wiring.cpp` al crear el componente; los específicos (`state`, `caret`, `caret_line`, `caret_loop`, `menu_drop`, `hover_thumb`, `press_thumb`, `hover_dots`, `press_dot`, `press_capsule`, `btn_hover`, `exit`) los consume el componente o el host con `ui.components().animation(id, rol)`. |
 
 Cada entrada de `props`:
 
@@ -51,27 +51,53 @@ Comportamientos verificados en el sistema:
 
 | Campo | Tipo | Significado |
 | --- | --- | --- |
-| `schema` | number | Versión del formato del clip. Requerido: sin schema la configuración falla señalando la ruta. |
+| `schema` | number | Versión del formato del clip: `1` (clips `keys`/`channels`, forma histórica) o `2` (forma CSS: `keyframes` + `animation`). Requerido: sin schema la configuración falla señalando la ruta; un valor distinto de 1 o 2 también. |
 | `id` | string | scope/role/name (p. ej. switch/state/thumb). Requerido y único en todo el árbol de clips: un id duplicado aborta la configuración. |
 | `scope` | string | Dueño del clip: global o el id del componente. Debe coincidir con el prefijo del id. |
 | `target` | string | Quién puede reproducirlo: asterisco para cualquiera, o el id de un solo componente. |
 | `role` | string | state, feedback, enter, exit, transition o loop (vocabulario del sistema). |
-| `description` | string | Nota para editores. |
-| `tick_rate` | number | Frames por segundo en la tabla almacenada (los clips del árbol usan 120). |
+| `trigger` | string | Opcional en el parser; presente en los 96 clips del árbol (79 v1 + 17 CSS v2). Vocabulario cerrado: `hover`, `press`, `click`, `toggle`, `loop`, `enter`, `exit`, `state`, `manual`. Un valor desconocido lo rechaza el parser y CMake. |
+| `description` | string | Obligatorio en los clips del árbol (lo valida CMake). La galería y el catálogo lo leen como texto visible. |
+| `inspiration` | string | Opcional, recomendado: etiqueta de la fuente y enlace separados por ` — `. Lo muestran la galería y el catálogo. |
+| `tick_rate` | number | Frames por segundo en la tabla almacenada (los clips del árbol usan 120, o 60 en loops). |
 | `duration_ms` | number | Duración explícita opcional. Positiva: reescala la línea temporal conservando forma y easings, también en clips densos. |
-| `loop` | boolean | Capacidad de repetir. Nunca repite solo: quien reproduce debe pedirlo también. |
+| `loop` | boolean | Capacidad de repetir. Nunca repite solo: quien reproduce debe pedirlo también. Los clips con `trigger: loop` la declaran. |
 | `paint_hz` | number | Opcional, default 0. Cadencia de muestreo (Hz) para clips paint-only en loop (`Element::motion`); 0 = cada frame, p. ej. 30 para fondos. Debe ser >= 0. |
+| `direct` | boolean | Opcional, default `false`. `false` = modo progreso (`t` multiplica `offset_x/offset_y/scale` y `opacity` se muestrea sobre `t`); `true` = canales absolutos sobre la fase, para entradas, salidas, loops y pulsos de click. |
 | `channels` | objeto | Forma densa horneada: canal → { frames: [...] } uniformemente espaciados y ya eased. |
-| `keys` | array | Forma autoral dispersa: at (ms) → values por canal, con ease opcional por key. Se hornea a frames al cargar. |
+| `keys` | array | Forma autoral dispersa v1: at (ms) → values por canal, con ease opcional por key. Se hornea a frames al cargar. |
+| `keyframes` | objeto | Solo schema 2. Claves selector CSS (`from`, `to`, `50%`, o lista `0%, 100%`) → objeto de declaraciones por propiedad CSS (`transform`, `opacity`, `background-color`, `color`, `border-color`, `border-radius`, `box-shadow`, `filter`, `backdrop-filter`) como string o número; admite `animation-timing-function` por keyframe. Debe ser un objeto no vacío; una propiedad desconocida o un valor inválido hacen fallar el parseo con la ruta del keyframe. |
+| `animation` | objeto o string | Solo schema 2. Objeto con `duration_ms`/`duration`, `delay_ms`/`delay`, `timing_function`/`easing`, `iteration_count` (número o `"infinite"`), `direction` (`normal\|reverse\|alternate\|alternate-reverse`), `fill_mode`/`fill` (`none\|forwards\|backwards\|both`), `play_state` (`running\|paused`) y `composition` (`replace\|add\|accumulate`), o string shorthand CSS en cualquier orden (`"600ms ease-in 100ms 2 alternate both"`). Defaults CSS: duración 0, delay 0, `ease`, 1 iteración, `normal`, `none`, `running`, `replace`. |
 
 Easings conocidos (único vocabulario cerrado en código, junto a los canales):
-in_cubic, out_cubic, in_out_cubic, out_quint, in_out_sine, out_back (cualquier otro nombre, incluido `linear`, cae a la identidad). El canal
-`t` es la curva que todo componente consume como progreso.
+`linear`; `in_quad`, `out_quad`, `in_out_quad`; `in_cubic`, `out_cubic`,
+`in_out_cubic`; `in_quart`, `out_quart`, `in_out_quart`; `in_quint`,
+`out_quint`, `in_out_quint`; `in_sine`, `out_sine`, `in_out_sine`;
+`in_expo`, `out_expo`, `in_out_expo`; `in_circ`, `out_circ`,
+`in_out_circ`; `in_back`, `out_back`, `in_out_back`; `in_elastic`,
+`out_elastic`, `in_out_elastic`; `in_bounce`, `out_bounce`,
+`in_out_bounce`; `spring_soft` y `spring_snappy` (oscilador amortiguado
+normalizado, con overshoot, horneado a la densidad de `tick_rate`). Cualquier
+nombre desconocido cae a la identidad. El canal `t` es la curva que todo
+componente consume como progreso. Canales de paint que entiende el core:
+`offset_x`, `offset_y`, `scale`, `opacity` y `t`; los clips de estado
+pueden añadir canales propios que lee su componente (p. ej. `scale` en
+`checkbox/state/check`).
 
 Sin `duration_ms`, la duración de un clip denso se deriva como
 (frames menos 1) dividido por tick_rate, y la de uno de keys es la última key.
+En schema 2 la duración sale de `animation`; `timing_function`/`easing`
+acepta keywords CSS (`linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`,
+`step-start`, `step-end`), `cubic-bezier(x1,y1,x2,y2)`,
+`steps(n, jump-start|jump-end|jump-none|jump-both)`, `linear()` con paradas,
+además de los easings v1 y `spring_soft`/`spring_snappy`. `loop` en un clip
+v2 toma el campo superior o, si falta, `true` cuando `iteration_count` es
+`infinite` o el trigger es `loop`. La paridad completa y los límites están en
+[Animaciones y transiciones CSS](../guides/css-animations.md).
 
 ## Siguientes pasos
 
 - [Crear un componente](../components/creating-a-component.md) — el contrato de carpeta.
 - [Animaciones](../guides/animations.md) — cómo se reproducen.
+- [Catálogo de animaciones](../guides/animations-catalog.md) — los 96 clips del árbol con enlaces e inspiración.
+- [Animaciones y transiciones CSS](../guides/css-animations.md) — schema 2, timing functions, composición, transiciones y convertidor.

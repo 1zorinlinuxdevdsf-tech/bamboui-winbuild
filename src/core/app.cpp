@@ -1,5 +1,6 @@
 #include <bamboo/core/app.hpp>
 
+#include <bamboo/anim/CssEffect.hpp>
 #include <bamboo/core/bench.hpp>
 #include <bamboo/core/dragdrop.hpp>
 #include <bamboo/core/log.hpp>
@@ -1809,9 +1810,60 @@ bool ensure_caret_visible(AppState& state, NodeId id) {
 void begin_hover_transition(AppState& state, Node& node, float target) {
     if (!node.has_hover_style) return;
 
-    // Hover must be immediate (no blend delay) to feel responsive like scroll/resize.
-    // Snapping eliminates lag, double-hover artifacts, and stuck mid-transition states.
-    node.hover_clip.clear();
+    // Opt-in CSS transitions: each property declared in Element::transition()
+    // blends with its own duration, timing and delay. Without transition() the
+    // node keeps the hover_clip path or the instant snap below.
+    if (state.anim().live() && node.transitions && !node.transitions->specs.empty()) {
+        const double now = state.anim().now();
+        if (!node.hover_transition) node.hover_transition = std::make_shared<CssHoverTransition>();
+        CssHoverTransition& ht = *node.hover_transition;
+        Style from = node.style;
+        if (ht.active) {
+            from = ht.current;
+        } else if (node.hover_mix >= 1.0f) {
+            from = node.hover_style;
+        }
+        const Style target_style = target >= 0.5f ? node.hover_style : node.style;
+        ht.from = from;
+        ht.to = target_style;
+        ht.current = from;
+        ht.start = now;
+        ht.duration_ms = anim::transition_total_ms(*node.transitions);
+        node.hover_to = target;
+        node.hover_start = now;
+        if (ht.duration_ms <= 0.0) {
+            ht.current = target_style;
+            ht.active = false;
+            node.hover_from = target;
+            node.hover_mix = target;
+        } else {
+            ht.active = true;
+            node.hover_from = 0.0f;
+            node.hover_mix = 0.0f;
+        }
+        state.m_needs_render = true;
+        return;
+    }
+
+    // Opt-in smooth hover: a node that declares hover_transition(clip) blends
+    // style -> hover_style frame by frame with that clip. Nodes without it
+    // keep the instant snap (responsive, and the default for every component
+    // that did not ask for a blend).
+    if (state.anim().live() && !node.hover_clip.empty()) {
+        const double now = state.anim().now();
+        float current = node.hover_mix;
+        if (node.hover_from != node.hover_to && node.hover_start > 0.0) {
+            current = state.anim().mix(node.component, node.hover_clip, node.hover_from,
+                                       node.hover_to, node.hover_start);
+        }
+        node.hover_from = std::clamp(current, 0.0f, 1.0f);
+        node.hover_to = target;
+        node.hover_start = now;
+        node.hover_mix = node.hover_from;
+        state.m_needs_render = true;
+        return;
+    }
+
     node.hover_from = target;
     node.hover_to = target;
     node.hover_start = state.anim().now();
@@ -1890,85 +1942,264 @@ void update_motion_press(AppState& state, NodeId target) {
 // Advances the hover transitions that are still running and asks for a
 // repaint while any of them is mid-flight. Paint only: no layout, no rebuild.
 void advance_hover(AppState& state) {
-    // Hover is now instant (snapped in begin_hover_transition), no per-frame mixing needed.
-    // This function can remain as a no-op since hover_mix is always at target.
     if (!state.anim().live()) return;
-    // No mixing needed - hover is always at target after begin_hover_transition snap.
-    (void)state; // suppress unused warning
+    const double now = state.anim().now();
+    for (NodeId id = 0; id < state.frame.node_count(); ++id) {
+        Node& node = state.frame.node(id);
+        if (!node.has_hover_style) continue;
+        if (node.hover_transition && node.hover_transition->active && node.transitions) {
+            CssHoverTransition& ht = *node.hover_transition;
+            const double elapsed_ms = (now - ht.start) * 1000.0;
+            bool done = false;
+            ht.current = anim::blend_transition_style(ht.from, ht.to, *node.transitions,
+                                                      elapsed_ms, &done);
+            if (done || elapsed_ms >= ht.duration_ms) {
+                ht.current = ht.to;
+                ht.active = false;
+                node.hover_from = node.hover_to;
+                node.hover_mix = node.hover_to;
+                node.hover_start = now;
+            }
+            state.m_needs_render = true;
+            continue;
+        }
+        if (node.hover_clip.empty()) continue;
+        if (node.hover_mix == node.hover_to) continue;
+        const anim::Clip* clip = state.anim().clip(node.hover_clip);
+        const double duration = clip ? double(clip->duration) : 0.0;
+        if (!clip || duration <= 0.0 || now - node.hover_start >= duration) {
+            node.hover_mix = node.hover_to;
+        } else {
+            node.hover_mix = std::clamp(
+                state.anim().mix(node.component, node.hover_clip, node.hover_from,
+                                 node.hover_to, node.hover_start),
+                0.0f, 1.0f);
+        }
+        state.m_needs_render = true;
+    }
 }
 
 // Paint-only action motion: sample every node that owns a motion player and
 // write its transform into the paint style. No layout, no rebuild.
+namespace {
+
+CssBasePaint capture_css_base(const Style& s) {
+    CssBasePaint b;
+    b.valid = true;
+    b.opacity = s.opacity;
+    b.bg = s.bg;
+    b.text_color = s.text_color;
+    b.border_color = s.border_color;
+    b.radius = s.radius;
+    b.shadows = s.shadows;
+    b.effect_kind = s.effect.kind;
+    b.effect_blur = s.effect.blur;
+    b.anim_offset_x = s.anim_offset_x;
+    b.anim_offset_y = s.anim_offset_y;
+    b.anim_scale = s.anim_scale;
+    b.anim_scale_x = s.anim_scale_x;
+    b.anim_scale_y = s.anim_scale_y;
+    b.anim_translate_pct_x = s.anim_translate_pct_x;
+    b.anim_translate_pct_y = s.anim_translate_pct_y;
+    b.anim_rotate_deg = s.anim_rotate_deg;
+    b.anim_skew_x_deg = s.anim_skew_x_deg;
+    b.anim_skew_y_deg = s.anim_skew_y_deg;
+    return b;
+}
+
+void restore_css_base(Style& s, const CssBasePaint& b) {
+    s.opacity = b.opacity;
+    s.bg = b.bg;
+    s.text_color = b.text_color;
+    s.border_color = b.border_color;
+    s.radius = b.radius;
+    s.shadows = b.shadows;
+    s.effect.kind = b.effect_kind;
+    s.effect.blur = b.effect_blur;
+    s.anim_offset_x = b.anim_offset_x;
+    s.anim_offset_y = b.anim_offset_y;
+    s.anim_scale = b.anim_scale;
+    s.anim_scale_x = b.anim_scale_x;
+    s.anim_scale_y = b.anim_scale_y;
+    s.anim_translate_pct_x = b.anim_translate_pct_x;
+    s.anim_translate_pct_y = b.anim_translate_pct_y;
+    s.anim_rotate_deg = b.anim_rotate_deg;
+    s.anim_skew_x_deg = b.anim_skew_x_deg;
+    s.anim_skew_y_deg = b.anim_skew_y_deg;
+}
+
+bool same_color(Color a, Color b) {
+    return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+}
+
+bool same_shadow_stack(const ShadowStack& a, const ShadowStack& b) {
+    if (a.count != b.count) return false;
+    for (int i = 0; i < a.count && i < kMaxShadowLayers; ++i) {
+        const ShadowLayer& x = a.layers[i];
+        const ShadowLayer& y = b.layers[i];
+        if (x.dx != y.dx || x.dy != y.dy || x.blur != y.blur || x.spread != y.spread ||
+            x.spread_x != y.spread_x || x.spread_y != y.spread_y ||
+            x.intensity != y.intensity || x.opacity != y.opacity ||
+            !same_color(x.color, y.color)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool same_animated_paint(const Style& a, const Style& b) {
+    return a.opacity == b.opacity &&
+           same_color(a.bg, b.bg) &&
+           same_color(a.text_color, b.text_color) &&
+           same_color(a.border_color, b.border_color) &&
+           a.radius.tl == b.radius.tl && a.radius.tr == b.radius.tr &&
+           a.radius.br == b.radius.br && a.radius.bl == b.radius.bl &&
+           same_shadow_stack(a.shadows, b.shadows) &&
+           a.effect.kind == b.effect.kind && a.effect.blur == b.effect.blur &&
+           a.anim_offset_x == b.anim_offset_x && a.anim_offset_y == b.anim_offset_y &&
+           a.anim_scale == b.anim_scale && a.anim_scale_x == b.anim_scale_x &&
+           a.anim_scale_y == b.anim_scale_y &&
+           a.anim_translate_pct_x == b.anim_translate_pct_x &&
+           a.anim_translate_pct_y == b.anim_translate_pct_y &&
+           a.anim_rotate_deg == b.anim_rotate_deg &&
+           a.anim_skew_x_deg == b.anim_skew_x_deg &&
+           a.anim_skew_y_deg == b.anim_skew_y_deg;
+}
+
+} // namespace
+
 void advance_motion(AppState& state) {
     if (!state.anim().live()) return;
     bool visible = false;
+
+    const auto apply_step = [](const AnimStep& step, float& offset_x, float& offset_y,
+                               float& anim_scale, float& opacity, bool& playing) {
+        if (!step.clip()) return;
+        if (step.clip()->direct) {
+            // Direct clips publish absolute values over the clip phase.
+            offset_x += step.channel("offset_x", 0.0f);
+            offset_y += step.channel("offset_y", 0.0f);
+            anim_scale *= step.channel("scale", 1.0f);
+            const float op = step.channel("opacity", -1.0f);
+            if (op >= 0.0f) opacity = op;
+        } else {
+            const float t = step.t();
+            const float scale = step.channel("scale", 1.0f);
+            offset_x += step.channel("offset_x", 0.0f) * t;
+            offset_y += step.channel("offset_y", 0.0f) * t;
+            anim_scale *= 1.0f + (scale - 1.0f) * t;
+            // Sample opacity at the player's eased progress, not at the raw
+            // phase: a settled player reports phase 1.0 even when its target
+            // is 0, which used to paint the clip's final opacity at rest.
+            const float op = step.clip()->sample("opacity", t, -1.0f);
+            if (op >= 0.0f) opacity = op;
+        }
+        if (step.playing()) playing = true;
+    };
+
     for (NodeId id = 0; id < state.frame.node_count(); ++id) {
         Node& node = state.frame.node(id);
+        if (node.motion_key.empty() && node.motion_alt_key.empty() &&
+            node.motion_press_key.empty() && node.motion_click_key.empty()) {
+            continue;
+        }
+
+        const Style previous = node.style;
+        AnimStep primary;
+        AnimStep alt;
+        AnimStep press;
+        AnimStep click;
+        const bool has_primary = !node.motion_key.empty();
+        const bool has_alt = !node.motion_alt_key.empty();
+        const bool has_press = !node.motion_press_key.empty();
+        const bool has_click = !node.motion_click_key.empty();
+        if (has_primary) {
+            state.anim().touch(node.motion_key);
+            primary = state.anim().sample(node.motion_key);
+        }
+        if (has_alt) {
+            state.anim().touch(node.motion_alt_key);
+            alt = state.anim().sample(node.motion_alt_key);
+        }
+        bool press_apply = false;
+        if (has_press) {
+            state.anim().touch(node.motion_press_key);
+            press = state.anim().sample(node.motion_press_key);
+            if (press.clip()) {
+                if (press.is_css()) {
+                    press_apply = press.css_apply();
+                } else {
+                    const float tgt = state.anim().target(node.motion_press_key);
+                    const float t = press.t();
+                    // Only apply press motion while it is active or settling
+                    // back. Nodes with no other motion (e.g. capsule) always
+                    // apply their rest opacity so they disappear once released.
+                    const bool hasMotion =
+                        !node.motion_key.empty() || !node.motion_alt_key.empty();
+                    press_apply = tgt > 0.0f || t > 0.0001f || !hasMotion;
+                }
+            }
+        }
+        if (has_click) {
+            state.anim().touch(node.motion_click_key);
+            click = state.anim().sample(node.motion_click_key);
+        }
+
+        const auto is_css_step = [](const AnimStep& step) {
+            return step.clip() && step.is_css();
+        };
+        const bool any_css_clip = is_css_step(primary) || is_css_step(alt) ||
+                                  is_css_step(press) || is_css_step(click);
+        if (any_css_clip || node.css_base.valid) {
+            if (!node.css_base.valid) node.css_base = capture_css_base(node.style);
+            restore_css_base(node.style, node.css_base);
+        }
 
         float offset_x = 0.0f, offset_y = 0.0f, anim_scale = 1.0f;
         float opacity = -1.0f;
         bool playing = false;
+        bool applied_v1 = false;
+        std::vector<anim::CssLayer> layers;
 
-        if (!node.motion_key.empty()) {
-            state.anim().touch(node.motion_key);
-            const AnimStep step = state.anim().sample(node.motion_key);
-            if (step.clip()) {
-                const float t = step.t();
-                const float scale = step.channel("scale", 1.0f);
-                offset_x += step.channel("offset_x", 0.0f) * t;
-                offset_y += step.channel("offset_y", 0.0f) * t;
-                anim_scale *= 1.0f + (scale - 1.0f) * t;
-                // Sample opacity at the player's value, not at the clip phase:
-                // a settled motion reports phase 1.0 even when its target is
-                // 0, which used to paint the clip's final opacity at rest, and
-                // a retarget restarts the phase, which made it flash on start.
-                float op = -1.0f;
-                if (step.clip()) op = step.clip()->sample("opacity", t, -1.0f);
-                if (op >= 0.0f) opacity = op;
-                if (step.playing()) playing = true;
-            }
-        }
-        if (!node.motion_press_key.empty()) {
-            state.anim().touch(node.motion_press_key);
-            const AnimStep step = state.anim().sample(node.motion_press_key);
-            if (step.clip()) {
-                const float tgt = state.anim().target(node.motion_press_key);
-                const float t = step.t();
-                // Only apply press motion while it is active or settling back.
-                // Nodes with no hover motion (e.g. capsule) always apply their
-                // rest opacity so they disappear once released.
-                const bool hasHover = !node.motion_key.empty();
-                if (tgt > 0.0f || t > 0.0001f || !hasHover) {
-                    const float scale = step.channel("scale", 1.0f);
-                    offset_x += step.channel("offset_x", 0.0f) * t;
-                    offset_y += step.channel("offset_y", 0.0f) * t;
-                    anim_scale *= 1.0f + (scale - 1.0f) * t;
-                    float op = -1.0f;
-                    if (step.clip()) op = step.clip()->sample("opacity", t, -1.0f);
-                    if (op >= 0.0f) opacity = op;
-                    if (step.playing()) playing = true;
+        const auto consume = [&](const AnimStep& step, bool allowed) {
+            if (!step.clip() || !allowed) return;
+            if (step.is_css()) {
+                if (step.css_apply() && step.clip()->css) {
+                    anim::CssLayer layer;
+                    layer.animation = step.clip()->css.get();
+                    layer.local_time_ms = step.css_local_ms();
+                    layer.loop_override = step.css_loop();
+                    layer.spec_override = step.css_spec().get();
+                    layers.push_back(layer);
                 }
+                if (step.playing()) playing = true;
+                return;
             }
-        }
+            apply_step(step, offset_x, offset_y, anim_scale, opacity, playing);
+            applied_v1 = true;
+        };
 
-        if (node.motion_key.empty() && node.motion_press_key.empty()) continue;
+        consume(primary, has_primary);
+        consume(alt, has_alt);
+        consume(press, press_apply);
+        consume(click, has_click);
+
+        if (applied_v1) {
+            node.style.anim_offset_x = offset_x;
+            node.style.anim_offset_y = offset_y;
+            node.style.anim_scale = anim_scale;
+            if (opacity >= 0.0f) node.style.opacity = opacity;
+        }
+        if (!layers.empty()) {
+            const anim::CssTimelineResult result =
+                anim::apply_css_layers(layers, node.style);
+            node.style = result.style;
+            if (result.any_active) playing = true;
+        }
 
         // A rebuilt node starts neutral, so an idle player still has to be
         // written back once; only stop repainting when the state is unchanged.
-        if (node.style.anim_offset_x != offset_x ||
-            node.style.anim_offset_y != offset_y ||
-            node.style.anim_scale != anim_scale ||
-            (opacity >= 0.0f && node.style.opacity != opacity)) {
-            visible = true;
-        }
-        node.style.anim_offset_x = offset_x;
-        node.style.anim_offset_y = offset_y;
-        node.style.anim_scale = anim_scale;
-        if (opacity >= 0.0f) node.style.opacity = opacity;
-        // Paint-only loops keep the frame loop alive while playing; the clip's
-        // paint_hz gate (if any) controls whether the transform actually
-        // changes this frame.
-        if (playing) visible = true;
+        if (!same_animated_paint(previous, node.style) || playing) visible = true;
     }
     if (visible) state.m_needs_render = true;
 }
@@ -3619,9 +3850,31 @@ int App::run(const WindowOptions& options, const Theme& theme,
                 st->m_pressed = false;
                 const bool on_editable = st->m_press_editable != kInvalidNode;
                 st->m_press_editable = kInvalidNode;
+                // Copy click-motion state before the handler can rebuild the frame.
+                std::string click_anim_key;
+                bool click_anim_toggle = false;
+                if (!on_editable) {
+                    if (const NodeId cid = input::clickable_at(
+                            st->frame, st->m_mouse_x, st->m_mouse_y);
+                        cid != kInvalidNode) {
+                        const Node& cn = st->frame.node(cid);
+                        if (cn.motion_on_click && !cn.motion_click_key.empty()) {
+                            click_anim_key = cn.motion_click_key;
+                            click_anim_toggle = cn.motion_click_toggle;
+                        }
+                    }
+                }
                 const bool clicked =
                     !on_editable &&
                     input::dispatch_click(st->frame, st->m_mouse_x, st->m_mouse_y);
+                if (!click_anim_key.empty()) {
+                    if (click_anim_toggle) {
+                        st->anim().toggle_target(click_anim_key);
+                    } else {
+                        st->anim().snap(click_anim_key, 0.0f);
+                        st->anim().set_target(click_anim_key, 1.0f);
+                    }
+                }
                 if (click_trace) {
                     std::fprintf(stderr, "[click] -> dispatch_click handled=%d on_editable=%d\n",
                                  int(clicked), int(on_editable));

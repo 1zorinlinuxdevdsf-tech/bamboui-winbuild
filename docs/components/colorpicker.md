@@ -33,8 +33,16 @@ Tabla generada desde `components/colorpicker/data/component.json`: tipo y defaul
 | `width` | number | `280` |
 | `show_alpha` | boolean | `false` |
 | `show_presets` | boolean | `true` |
+| `compact` | boolean | `false` |
 | `alpha` | number | `1.0` |
 | `state_key` | string | `"colorpicker"` |
+
+## Animaciones enlazadas
+
+- Rol `enter` → clip `colorpicker/enter/palette_pop` (cableado automático por el registro).
+- Rol `click` → clip `colorpicker/click/swatch_pop` (cableado automático por el registro).
+
+Son datos del manifiesto: cambiarlas recarga en caliente con la ventana abierta. Catálogo completo e inspiración en [Catálogo de animaciones](../guides/animations-catalog.md) y [guía de animaciones](../guides/animations.md).
 
 ## Relacionado
 

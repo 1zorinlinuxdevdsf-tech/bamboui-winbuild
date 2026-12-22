@@ -37,7 +37,7 @@ P0 — skeleton + renderer + text.
 | GPU context (Dawn) | Linux (Vulkan), surface from X11/Wayland |
 | Rounded rects | instanced SDF: fill, border, per-corner radius, shadow, AA |
 | Text | FreeType + HarfBuzz, inline markdown, instanced glyph quads, R8 atlas |
-| Layout | flexbox subset: row/column, grow, gap, padding, margin, align, justify, absolute |
+| Layout | flex row/column with CSS-compatible shrink (default on, scroll-exempt), grow/basis, wrap, min/max, aspect-ratio, auto-margins, relative/absolute (padding box), block and grid (tracks/fr/auto-fill/span), `fit_content()` |
 | Reactivity | `Signal<T>` + `Ui::state()` + retained bindings, automatic paint/layout/structural classification |
 | Components | folder discovery + `data/component.json`; `base` (window surface) and `text` |
 
@@ -125,6 +125,8 @@ components/<id>/                 data · api · syntax · logic · ui
 shaders/                         WGSL, compiled into a header at configure time
 examples/                        host windows that consume components
 ```
+
+Animations are data too: 96 JSON clips live in `animations/` (79 legacy v1 state/hover/press/click/entrance/loop clips plus 17 CSS schema v2 clips), are validated and embedded by CMake, and are catalogued with sources and triggers in [docs/guides/animations-catalog.md](docs/guides/animations-catalog.md). `examples/anim_gallery/` (`bamboo_anim_gallery_example`) shows every clip with real interaction. See [docs/guides/animations.md](docs/guides/animations.md) for the runtime (progress/direct channels, opt-in hover interpolation, generic manifest wiring, lift) and [docs/guides/css-animations.md](docs/guides/css-animations.md) for CSS Animations/Transitions parity (timing functions, keyframes, composition, transitions and the `bamboo_anim_css2json` converter).
 
 See the [official documentation](docs/README.md) — start with [Creating a component](docs/components/creating-a-component.md) for the folder and manifest contract, and the [component index](docs/components/README.md) for every component and its props.
 

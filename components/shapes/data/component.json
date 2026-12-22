@@ -14,5 +14,9 @@
     "radius": { "type": "number", "default": 0 },
     "fill": { "type": "string", "default": "" },
     "stroke": { "type": "string", "default": "" }
+  },
+  "animations": {
+    "enter": "shapes/enter/grow_in",
+    "hover": "shapes/feedback/hover_pop"
   }
 }

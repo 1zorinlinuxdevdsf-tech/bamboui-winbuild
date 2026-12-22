@@ -60,6 +60,7 @@ bool Client::poll(protocol::DevSnapshot& snapshot, std::vector<protocol::DevLog>
     if (m_snapshot.valid && m_snapshot.seq != m_taken_seq) {
         snapshot = m_snapshot;
         m_taken_seq = m_snapshot.seq;
+        m_overlay = m_snapshot.overlay;
         changed = true;
     }
     if (!m_logs.empty()) {
@@ -123,6 +124,7 @@ void Client::run(int port) {
                 pending.title = fields.text("title");
                 pending.hover = fields.integer("hover", -1);
                 pending.selected = fields.integer("sel", -1);
+                pending.overlay = fields.integer("overlay", 0) != 0;
                 pending.update = fields.text("update");
                 pending.valid = true;
             } else if (fields.type == "node") {
@@ -138,6 +140,8 @@ void Client::run(int port) {
                 node.h = fields.number("h");
                 node.gap = fields.number("gap");
                 node.pad = fields.number("pad");
+                node.overflow = fields.integer("overflow", 0);
+                node.overflow_px = fields.number("overflow_px");
                 node.key = fields.text("key");
                 node.text = fields.text("text");
                 pending.nodes.push_back(std::move(node));
@@ -151,6 +155,8 @@ void Client::run(int port) {
                 m_logs.push_back({fields.integer("level", 1), fields.text("text")});
             } else if (fields.type == "pick") {
                 m_picking = fields.integer("mode", 0) != 0;
+            } else if (fields.type == "overlay") {
+                m_overlay = fields.integer("mode", 0) != 0;
             } else if (fields.type == "bye") {
                 open = false;
                 break;

@@ -92,6 +92,13 @@ el.font_family("JetBrains Mono").font_weight(FontWeight::SemiBold);
 - Verificación: `examples/font_test` (`bamboo_font_test_example`) pinta una
   familia por entorno con `FONT_FAMILY` / `FONT_CSS_URL` / `FONT_FILE`.
 
+## Animaciones enlazadas
+
+- Rol `enter` → clip `text/enter/fade_rise` (cableado automático por el registro).
+- Rol `loop` → clip `text/loop/soft_breathe` (cableado automático por el registro).
+
+Son datos del manifiesto: cambiarlas recarga en caliente con la ventana abierta. Catálogo completo e inspiración en [Catálogo de animaciones](../guides/animations-catalog.md) y [guía de animaciones](../guides/animations.md).
+
 ## Relacionado
 
 - [Índice de componentes](README.md)

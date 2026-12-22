@@ -2,7 +2,7 @@
 title: "Devtools"
 group: guides
 order: 150
-summary: "El inspector es una segunda ventana BamboUI que corre como proceso propio: árbol colocado, picker en la ventana de la app, consola espejo y un protocolo de una línea por mensaje."
+summary: "El inspector es una segunda ventana BamboUI que corre como proceso propio: árbol colocado, picker en la ventana de la app, overlay opcional de rects/overflow, consola espejo y un protocolo de una línea por mensaje."
 ---
 
 # Devtools
@@ -55,6 +55,36 @@ La selección sobrevive a rebuilds: el core guarda la ruta del elemento en el
 árbol, no el NodeId por frame, y ambas ventanas la muestran. Elegir una fila
 en el árbol del inspector selecciona el mismo elemento en la app.
 
+## Overlay de layout y overflow
+
+Además del picker, devtools puede pintar un **overlay de layout** en la app:
+un contorno por cada caja colocada (color `primary` del tema) y, para los
+hijos cuyo rect se sale del rect de su padre, contorno y badge en `danger` con
+el exceso en px. Es chrome del core (`inspector_chrome`), no entra en el
+hit-test ni en el snapshot publicado. Está apagado por defecto y se controla de
+tres formas:
+
+```cpp
+devtools::layout_overlay();          // estado actual
+devtools::set_layout_overlay(true);  // API de la app
+```
+
+- Botón **Recuadros** en la cabecera del inspector: manda el comando
+  `overlay\tmode=1/0` por el socket (el mismo formato que `pick`/`sel`).
+- Variable `BAMBOO_DEVTOOLS_LAYOUT_OVERLAY=1` al abrir devtools.
+- El canal de datos viaja también en el snapshot: el mensaje `frame` lleva
+  `overlay=0/1` y cada `node` lleva `overflow=0/1` y `overflow_px=<exceso>`
+  (máximo sobre los cuatro lados, con tolerancia
+  `kLayoutOverflowEpsilon = 0.5` px). El canvas del inspector pinta esos nodos
+  en `danger` y la cabecera/leyenda muestra el conteo y el exceso; el árbol
+  marca las filas con `!`.
+- El dump textual (`inspect_tree`, `BAMBOO_INSPECT`) añade ` overflow=+N` en
+  las líneas con desborde real.
+
+Para el aviso de overflow del propio motor (`[overflow]` por stderr) usá
+`BAMBOO_LAYOUT_DEBUG` (ver [Layout](layout.md) y
+[Variables de entorno](../reference/environment-variables.md)).
+
 ## Cómo conecta
 
 ```text
@@ -77,11 +107,13 @@ Un mensaje por línea, campos separados por tabuladores, pares clave=valor:
 
 | Mensaje | Campos |
 | --- | --- |
-| frame | seq w h scale title hover sel update |
-| node | id parent kind x y w h dir gap pad shape caret focused key text |
+| frame | seq w h scale title hover sel update overlay |
+| node | id parent kind x y w h dir gap pad shape caret focused overflow [overflow_px] key text |
 | end | cierra un frame |
 | log | level text |
 | bye | el inspector se está cerrando |
+| overlay | comando ventana→app: `mode=1/0` activa el overlay de layout |
+| pick | comando ventana→app: `mode=1/0` arma el picker |
 
 Los frames se estrangulan a ~25 por segundo: un inspector lee un árbol, no
 una tasa de frames, y publicar más lento que el paint mantiene la
@@ -94,8 +126,10 @@ valor sale de `Frame::update_mode()` y se muestra en la cabecera del canvas.
 
 - **Inspector** — izquierda: cada nodo, indentado por profundidad, con su
   clave o texto; derecha: el viewport de la app escalado para caber, con un
-  rectángulo por nodo dibujado por el componente shapes. El nodo seleccionado
-  se contornea en color de acento. La leyenda del layout incluye
+  rectángulo por nodo dibujado por el componente shapes (los que exceden a su
+  padre en `danger` y con `!` en el árbol). El nodo seleccionado se contornea
+  en color de acento. La cabecera tiene el botón `Recuadros` para el overlay
+  en la app. La leyenda del layout incluye
   `update=<modo>` para ver si el frame salió del default automático, de un
   relayout incremental, de un rebuild global/estructural o del escape hatch
   manual; los nombres y su significado están en la

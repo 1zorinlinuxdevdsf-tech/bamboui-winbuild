@@ -15,7 +15,12 @@ struct ButtonProps {
     // reach the component before it computes its padding.
     float leading = 1.2f;
 
-    float width = 0.0f; // 0 = shrink to the label + padding
+    // Legacy numeric width. > 0 is a fixed px width; <= 0 is the deprecated
+    // compatibility path that leaves the button auto-sized to label + padding.
+    // New code sets fit_content = true (or an explicit width).
+    float width = 0.0f;
+    // Explicit shrink-to-content width (Length::Fit); wins over width.
+    bool fit_content = false;
     float height = 40.0f;
     float padding_x = 16.0f;
     // Per-side overrides for asymmetric content, like a row whose icon sits on

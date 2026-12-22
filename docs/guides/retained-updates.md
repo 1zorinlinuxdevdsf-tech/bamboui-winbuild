@@ -134,6 +134,12 @@ text_node.bind_text([&ui] { return ui.state().get_string("status", "listo"); },
                     {}, {"status"});
 ```
 
+Componentes con estado propio también pueden exponer celdas listas para
+bindings; por ejemplo el `code_editor` publica `cursor_position_signal(name)`
+(y el atajo `bind_cursor_text`) para colocar Ln/Col en cualquier status bar
+sin polling ni reconstrucción. Ver
+[Cursor del editor para status bars](editor-cursor-statusbar.md).
+
 ### Temporizadores y animaciones
 
 Un temporizador declarativo ya no necesita pedir paint-only a mano: actualiza
@@ -198,6 +204,7 @@ campo/línea adicional.
 | `BAMBOO_PAINT_AUDIT=1` | Verificación debug del escape hatch manual: avisa `[paint-audit]` si cambia campos de layout, estructura, métricas de texto fuera de caja o geometría fuera de una caja fija. Apagado: sin coste en régimen. |
 | `BAMBOO_LAYOUT_INCREMENTAL=0` | Desactiva el relayout incremental (siempre full si hay layout). |
 | `BAMBOO_LAYOUT_REUSE=0` | Fuerza layout completo en cada rebuild (verificación A/B). |
+| `BAMBOO_LAYOUT_DEBUG=0/1/2` | Aviso `[overflow]` del motor: `1` residual tras shrink (default en debug), `2` detalle por ítem, `0` apagado (default en release). |
 | `BAMBOO_PARTIAL=0` | Fuerza redraw completo directo (verificación A/B). |
 | `BAMBOO_DAMAGE_DEBUG=1` | Vuelca rects de daño, partial/full y `update=<modo>`. |
 
@@ -216,11 +223,20 @@ campo/línea adicional.
   un contenedor auto-sized hace layout completo. En un tick de binding que
   cambia layout, el motor actual hace `layout::compute()` completo (no
   incremental) y lo expone como `global`.
+- La misma idea está expuesta como API pública para hosts que marcan sus
+  propios cambios: `Element::layout_dirty()` + `layout::relayout_dirty()`
+  (cabecera `<bamboo/ui/layout.hpp>`, test `layout` y límites en
+  [Layout](layout.md#relayout-incremental-por-subárboles-sucios)). Requiere
+  cajas con tamaño definido y que el box exterior del subárbol sucio no cambie;
+  el camino retenido automático sigue usando `relayout_subtree()`.
 - La reconciliación estructural keyed reutiliza ramas dentro de cajas fijas; un
   alta/baja que cruza un contenedor auto-sized hace layout completo (seguro).
 - Los frames con efectos de backdrop/blur/vibrancy/liquid glass usan el
-  snapshot clásico por ruta estructural y redibujo completo seguro; un
-  `DamageHint` explícito no se usa en esos frames.
+  snapshot clásico por ruta estructural (un `DamageHint` explícito no se usa en
+  esos frames). Si el daño queda por debajo del 60 % del viewport se repinta
+  por scissor y se propaga el rect de cada efecto cuyo backdrop cambió; si no,
+  cae a frame completo seguro. Los descendientes de un contenedor con clip/scroll
+  acotan su daño al viewport visible, así el scroll general no fuerza full frame.
 - Los clips de estado de componentes que se muestrean durante `build()`
   (p. ej. `switch` y `checkbox`) siguen pidiendo rebuild mientras están
   activos: es un límite conocido, no se migraron a bindings en esta rama.

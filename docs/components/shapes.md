@@ -39,6 +39,13 @@ Tabla generada desde `components/shapes/data/component.json`: tipo y default exa
 | `fill` | string | `""` |
 | `stroke` | string | `""` |
 
+## Animaciones enlazadas
+
+- Rol `enter` → clip `shapes/enter/grow_in` (cableado automático por el registro).
+- Rol `hover` → clip `shapes/feedback/hover_pop` (cableado automático por el registro).
+
+Son datos del manifiesto: cambiarlas recarga en caliente con la ventana abierta. Catálogo completo e inspiración en [Catálogo de animaciones](../guides/animations-catalog.md) y [guía de animaciones](../guides/animations.md).
+
 ## Relacionado
 
 - [Índice de componentes](README.md)

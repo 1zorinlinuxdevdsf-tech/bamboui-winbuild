@@ -34,5 +34,9 @@
     "virtual_width": { "type": "number", "default": 0 },
     "virtual_height": { "type": "number", "default": 0 },
     "virtual_overscan": { "type": "number", "default": 400 }
+  },
+  "animations": {
+    "enter": "markdown/enter/document_reveal",
+    "hover": "markdown/feedback/hover_lift"
   }
 }

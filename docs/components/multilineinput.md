@@ -68,6 +68,13 @@ Tabla generada desde `components/multilineinput/data/component.json`: tipo y def
 
 - **El grip de resize viene siempre y no se puede apagar.** El builder adjunta el grip abajo-derecha siempre que el campo está habilitado (`if (!values.disabled) grip.resize_grip()` en `components/multilineinput/api/api.cpp`, que además pone `resizable(!disabled)`) y ni el manifiesto ni `MultilineInputProps` exponen ninguna prop para desactivarlo con el campo activo; `min_width`/`min_height` solo acotan hasta dónde puede encoger el usuario. Si necesitas un textarea multilínea sin grip, no existe como tal en BamboUI: construye el campo con un elemento editable multilínea propio (`editable()` + `multiline()`) o acepta el grip.
 
+## Animaciones enlazadas
+
+- Rol `hover` → clip `multilineinput/feedback/hover_lift` (cableado automático por el registro).
+- Rol `enter` → clip `multilineinput/enter/grow_in` (cableado automático por el registro).
+
+Son datos del manifiesto: cambiarlas recarga en caliente con la ventana abierta. Catálogo completo e inspiración en [Catálogo de animaciones](../guides/animations-catalog.md) y [guía de animaciones](../guides/animations.md).
+
 ## Relacionado
 
 - [Índice de componentes](README.md)

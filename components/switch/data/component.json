@@ -24,6 +24,8 @@
     "disabled": { "type": "boolean", "default": false }
   },
   "animations": {
-    "state": "switch/state/thumb"
+    "state": "switch/state/thumb",
+    "hover": "switch/feedback/hover_halo",
+    "press": "switch/feedback/press_squish"
   }
 }

@@ -42,6 +42,14 @@ Tabla generada desde `components/slider/data/component.json`: tipo y default exa
 | `radius` | number | `-1` |
 | `disabled` | boolean | `false` |
 
+## Animaciones enlazadas
+
+- Rol `state` → clip `slider/state/thumb_glide` (consumido por el componente con `ui.anim().step()`).
+- Rol `hover_thumb` → clip `slider/feedback/thumb_hover` (consumido por el componente/host con `ui.components().animation()`).
+- Rol `press_thumb` → clip `slider/feedback/thumb_press` (consumido por el componente/host con `ui.components().animation()`).
+
+Son datos del manifiesto: cambiarlas recarga en caliente con la ventana abierta. Catálogo completo e inspiración en [Catálogo de animaciones](../guides/animations-catalog.md) y [guía de animaciones](../guides/animations.md).
+
 ## Relacionado
 
 - [Índice de componentes](README.md)

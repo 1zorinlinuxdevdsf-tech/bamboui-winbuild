@@ -3,9 +3,12 @@
 #include "protocol.hpp"
 #include "session.hpp"
 
+#include "labels.hpp"
+
 #include <bamboo/ui/element.hpp>
 #include <bamboo/ui/theme.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <string_view>
@@ -15,6 +18,21 @@ namespace bamboo::devtools::detail {
 namespace {
 
 bool g_picking = false;
+bool g_layout_overlay = false;
+
+// Layout overlay chrome geometry (logical px), centralised instead of inline
+// literals; colours always come from Theme::current().
+constexpr float kInspectorBadgeHeight = 20.0f;
+constexpr float kOverlayStrokeWidth = 1.0f;
+constexpr float kOverflowStrokeWidth = 2.0f;
+constexpr float kOverlayRadius = 2.0f;
+constexpr float kOverlayStrokeAlpha = 0.65f;
+constexpr float kOverflowBadgeGap = 2.0f;
+constexpr float kOverflowBadgePadX = 5.0f;
+constexpr float kOverflowBadgePadY = 1.0f;
+constexpr float kOverflowBadgeRadius = 3.0f;
+constexpr float kOverflowLabelSize = 11.0f;
+constexpr size_t kMaxLayoutOverlayBoxes = 1024;
 
 struct Highlight {
     NodeId id = kInvalidNode;
@@ -182,6 +200,16 @@ void set_picking(bool on) {
 NodeId hovered() { return g_hover.id; }
 NodeId selected() { return g_sel.id; }
 
+bool layout_overlay() { return g_layout_overlay; }
+
+void set_layout_overlay(bool on, bool notify_window) {
+    if (on == g_layout_overlay) return;
+    g_layout_overlay = on;
+    if (notify_window) {
+        send_to_window(std::string("overlay\tmode=") + (on ? "1" : "0") + "\n");
+    }
+}
+
 void select(NodeId id) {
     if (id == kInvalidNode || id >= bamboo::detail::frame().node_count()) {
         g_sel = Highlight{};
@@ -222,7 +250,7 @@ NodeId pick(const Frame& frame, float x, float y) {
 
 void chrome(Frame& frame) {
     if (frame.root() == kInvalidNode) return;
-    if (!g_picking && g_sel.id == kInvalidNode) return;
+    if (!g_picking && g_sel.id == kInvalidNode && !g_layout_overlay) return;
 
     const Theme& t = Theme::current();
     const Color accent = t.primary;
@@ -236,6 +264,69 @@ void chrome(Frame& frame) {
                         .h(px(frame.viewport().h))
                         .index(kOverlayIndex);
     mark(layer);
+
+    if (g_layout_overlay) {
+        const Color normal_stroke = with_alpha(accent, kOverlayStrokeAlpha);
+        size_t drawn = 0;
+        for (NodeId id = 0; id < frame.node_count() && drawn < kMaxLayoutOverlayBoxes;
+             ++id) {
+            const Node& node = frame.node(id);
+            if (node.inspector_chrome || node.rect.w <= 0.0f || node.rect.h <= 0.0f) {
+                continue;
+            }
+            const bool has_parent = node.parent != kInvalidNode &&
+                                    node.parent < frame.node_count() &&
+                                    node.parent != id;
+            const bool overflow =
+                has_parent && !frame.node(node.parent).inspector_chrome &&
+                rect_overflows_parent(node.rect, frame.node(node.parent).rect);
+            Element box = div()
+                              .absolute()
+                              .left(node.rect.x)
+                              .top(node.rect.y)
+                              .w(px(node.rect.w))
+                              .h(px(node.rect.h))
+                              .border(overflow ? kOverflowStrokeWidth : kOverlayStrokeWidth,
+                                      overflow ? t.danger : normal_stroke)
+                              .rounded(kOverlayRadius)
+                              .index(kOverlayIndex);
+            mark(box);
+            layer.child(box);
+            ++drawn;
+
+            if (overflow && drawn < kMaxLayoutOverlayBoxes) {
+                const Rect& parent_rect = frame.node(node.parent).rect;
+                const float excess = std::max(
+                    {parent_rect.x - node.rect.x, parent_rect.y - node.rect.y,
+                     node.rect.x + node.rect.w - (parent_rect.x + parent_rect.w),
+                     node.rect.y + node.rect.h - (parent_rect.y + parent_rect.h)});
+                std::string label(labels::kOverflowPrefix);
+                label += std::to_string(int(std::lround(std::max(0.0f, excess))));
+                label.append(labels::kOverflowSuffix);
+                const float badge_top =
+                    node.rect.y >= kInspectorBadgeHeight + kOverflowBadgeGap
+                        ? node.rect.y - kInspectorBadgeHeight - kOverflowBadgeGap
+                        : node.rect.y + node.rect.h + kOverflowBadgeGap;
+                Element badge = div()
+                                    .absolute()
+                                    .left(std::max(0.0f, node.rect.x))
+                                    .top(badge_top)
+                                    .rounded(kOverflowBadgeRadius)
+                                    .bg(t.danger)
+                                    .px(kOverflowBadgePadX)
+                                    .py(kOverflowBadgePadY)
+                                    .index(kOverlayIndex);
+                mark(badge);
+                Element badge_label = text(label)
+                                          .text_size(kOverflowLabelSize)
+                                          .text_color(t.primary_fg);
+                mark(badge_label);
+                badge.child(badge_label);
+                layer.child(badge);
+                ++drawn;
+            }
+        }
+    }
 
     if (g_sel.id != kInvalidNode && g_sel.rect.w > 0.0f && g_sel.rect.h > 0.0f) {
         Element box = div()
@@ -267,22 +358,22 @@ void chrome(Frame& frame) {
 
         // The badge sits above the element, or below it when there is no room,
         // like the tag readout a browser shows next to the selection.
-        constexpr float kBadgeHeight = 20.0f;
-        const float badge_top = g_hover.rect.y >= kBadgeHeight + 2.0f
-                                    ? g_hover.rect.y - kBadgeHeight - 2.0f
-                                    : g_hover.rect.y + g_hover.rect.h + 2.0f;
+        const float badge_top = g_hover.rect.y >= kInspectorBadgeHeight + kOverflowBadgeGap
+                                    ? g_hover.rect.y - kInspectorBadgeHeight -
+                                          kOverflowBadgeGap
+                                    : g_hover.rect.y + g_hover.rect.h + kOverflowBadgeGap;
         Element badge = div()
                             .absolute()
                             .left(std::max(0.0f, g_hover.rect.x))
                             .top(badge_top)
-                            .rounded(3.0f)
+                            .rounded(kOverflowBadgeRadius)
                             .bg(accent)
-                            .px(5.0f)
-                            .py(1.0f)
+                            .px(kOverflowBadgePadX)
+                            .py(kOverflowBadgePadY)
                             .index(kOverlayIndex);
         mark(badge);
 
-        Element label = text(g_hover.label).text_size(11.0f).text_color(t.primary_fg);
+        Element label = text(g_hover.label).text_size(kOverflowLabelSize).text_color(t.primary_fg);
         mark(label);
         badge.child(label);
         layer.child(badge);
@@ -330,6 +421,12 @@ bool handle_commands() {
             const int id = fields.integer("id", -1);
             select(id < 0 ? kInvalidNode : NodeId(id));
             changed = true;
+        } else if (fields.type == "overlay") {
+            const bool on = fields.integer("mode", 1) != 0;
+            if (on != g_layout_overlay) {
+                g_layout_overlay = on;
+                changed = true;
+            }
         }
     }
     return changed;
@@ -337,6 +434,7 @@ bool handle_commands() {
 
 void reset() {
     g_picking = false;
+    g_layout_overlay = false;
     g_hover = Highlight{};
     g_sel = Highlight{};
     g_sel_path.clear();

@@ -28,18 +28,32 @@ Principio del sistema: **ningún tiempo, curva ni valor vive en C++**. Todo clip
 ```
 
 - `id` sigue la convención scope/role/name, y `scope` debe coincidir con su prefijo; `target` es quién puede reproducirlo (asterisco cualquiera, o el id de un solo componente).
+- `trigger` (opcional en el parser, obligatorio en los clips del árbol) declara el disparador: `hover`, `press`, `click`, `toggle`, `loop`, `enter`, `exit`, `state` o `manual`. Los roles canónicos `hover`, `hover_transition`, `press`, `click`, `toggle`, `loop` y `enter` los cablea automáticamente el registro; el resto los consume el componente o el host.
+- `description` e `inspiration` son metadatos de datos: la galería y el catálogo los leen del JSON (sin listas de nombres en C++). `inspiration` guarda etiqueta y enlace de la fuente real que inspiró el clip.
 - `at` va en milisegundos. Sin `duration_ms`, la última key fija la duración; con él, toda la línea temporal se reescala conservando forma y easings.
-- Easings conocidos (vocabulario cerrado en `src/anim/clip.cpp`): in_cubic, out_cubic, in_out_cubic, out_quint, in_out_sine, out_back. Cualquier otro nombre —incluido `linear`— cae al fallback identidad. El único canal que todo componente usa es `t` (la curva).
+- **Vocabulario cerrado de easings** (`src/anim/clip.cpp`): `linear`; familias `in_quad`, `out_quad`, `in_out_quad`, `in_cubic`, `out_cubic`, `in_out_cubic`, `in_quart`, `out_quart`, `in_out_quart`, `in_quint`, `out_quint`, `in_out_quint`, `in_sine`, `out_sine`, `in_out_sine`, `in_expo`, `out_expo`, `in_out_expo`, `in_circ`, `out_circ`, `in_out_circ`, `in_back`, `out_back`, `in_out_back`, `in_elastic`, `out_elastic`, `in_out_elastic`, `in_bounce`, `out_bounce`, `in_out_bounce`; y dos muelles amortiguados normalizados `spring_soft` y `spring_snappy` (0 en u=0, 1 exacto en u=1, con overshoot intermedio). Cualquier nombre desconocido cae al fallback identidad. El canal `t` es la curva de progreso; `linear` ya es un nombre explícito.
+- `direct` (boolean, default `false`): los clips *progress* (hover, press, toggle, state) tratan `offset_x`/`offset_y`/`scale` como valores finales multiplicados por `t` y muestrean `opacity` sobre el progreso; los clips *direct* (`"direct": true`) publican todos los canales absolutos sobre la fase, que es lo que necesitan entradas, salidas, loops y pulsos de click que empiezan y/o acaban en reposo.
 - Un clip también puede venir horneado como `channels` densos por canal (lo que exporta una herramienta); ambas formas autorales aterrizan en la misma tabla de frames ya eased a `tick_rate`.
 - `loop` declara que el clip puede repetirse; nunca lo hace solo. Quien reproduce debe pedirlo también, y pedir loop sobre un clip que no lo declara avisa una vez y lo reproduce una sola vez.
 - `paint_hz` (opcional, number, default `0`) fija la cadencia de muestreo de un clip **paint-only en loop**: `0` muestrea cada frame; un valor positivo como `30` limita la animación a 30 Hz para no gastar GPU/CPU en fondos o decoraciones que no necesitan 60 Hz. Solo aplica a players de `ui.anim().motion(...)` con `loop=true`; los clips de estado/hover no lo usan. El parser rechaza valores negativos.
 
 El formato completo campo a campo está en la [referencia de manifiestos](../reference/manifests.md).
 
+### Clips CSS v2 (schema 2)
+
+Además del formato v1 (`keys`/`channels`), un clip puede declararse como CSS
+con `"schema": 2`: `keyframes` con selectores `from`/`to`/porcentajes y
+`animation` (objeto o shorthand CSS) con duración, delay, timing function,
+iteraciones, dirección, fill, play-state y composición. Los dos formatos
+conviven en la misma librería, el mismo runtime y los mismos roles de
+manifiesto. El detalle completo (tabla de paridad, timing functions,
+propiedades, composición, transiciones, convertidor CSS → JSON y límites del
+renderer) está en [Animaciones y transiciones CSS](css-animations.md).
+
 ## Qué reproduce qué: dos formas, un runtime
 
 1. **Clips de estado.** El manifiesto del componente los enlaza por rol (p. ej. el switch enlaza state a switch/state/thumb en su `component.json`). Cada vez que el componente pregunta, el clip viaja hacia un objetivo 0..1: un toggle a mitad de camino se redirige en el sitio, sin reiniciar. El progreso eased y los demás canales se muestrean en el mismo instante (el checkbox usa opacity y scale del mismo gesto).
-2. **Paint de hover.** El core guarda el estilo de hover como estilo alternativo del nodo objetivo y lo aplica al entrar/salir. Ojo, estado actual del código: en `App::run` el cambio es un snap instantáneo a objetivo 0/1 (`begin_hover_transition` fija `hover_mix` y limpia el clip; `advance_hover` es no-op), así que el clip `global/feedback/hover` existe como dato pero esta ruta **no interpola** el hover frame a frame. El renderer sí sabe mezclar por un `hover_mix` intermedio si un host lo fijara entre 0 y 1.
+2. **Paint de hover.** El core guarda el estilo de hover como estilo alternativo del nodo objetivo y lo aplica al entrar/salir. Por defecto el cambio es un snap instantáneo a objetivo 0/1 (sin lag, como antes). Un nodo puede **optar por la interpolación** con `Element::hover_transition(clip_id)`: entonces `begin_hover_transition` arranca `hover_from`/`hover_to`/`hover_start` y `advance_hover` mezcla `style` y `hover_style` frame a frame con la curva del clip vía `Anim::mix` (solo paint, sin rebuild ni layout). En los manifiestos se declara con el rol `hover_transition` o con un rol `hover` cuyo clip solo tenga canal `t`; el botón usa `global/transition/hover_soft` (140 ms, `out_cubic`). El renderer ya sabía mezclar por `hover_mix`; ahora el host lo mueve de verdad cuando el nodo lo pide.
 
 Alcance y destino se hacen cumplir al reproducir: un clip de scope switch con target switch solo suena dentro del switch. Un enlace equivocado cae al valor final al instante y avisa una sola vez por pareja (componente, clip), para que un binding mal puesto nunca pinte un frame equivocado.
 
@@ -66,11 +80,13 @@ ui.anim().set_target(h.key(), 1.0f);
 ui.anim().toggle_target(h.key());
 ui.anim().snap(h.key(), 0.0f); // salta al valor sin easing
 AnimStep m = ui.anim().motion("button", "feedback", "global/feedback/lift");
+// Clip CSS schema 2 por nombre, con seek, timing override y loop opcionales:
+AnimStep c = ui.anim().play_css("button", "css", "global/css/fade_in_up");
 ```
 
 Quién conduce los frames tampoco es magia: un clip de estado se muestrea mientras el componente se construye, así que para verlo moverse el árbol debe reconstruirse en cada frame del viaje. El host lo sabe: `ui.anim().active()` es true mientras algo viaja, y `App` marca el frame sucio mientras lo sea, reconstruyendo una última vez al llegar para aterrizar exacto en el objetivo. Un componente construido sin `Ui` se queda donde digan sus props, que es lo que los tests quieren.
 
-Para el hover no hay avance por frames: entrar/salir fija la mezcla al instante y pide repaint, sin rebuild. El paint nunca paga layout por un hover. (El motion/lift sí se evalúa por frame y camina ancestros; ver la sección siguiente y [Eventos e input](events.md).)
+Por defecto el hover no avanza por frames: entrar/salir fija la mezcla al instante y pide repaint, sin rebuild (el paint nunca paga layout por un hover). Si el nodo declara `hover_transition(clip)`, `advance_hover` sí interpola `hover_mix` por frame con la curva del clip, también solo-paint. El motion/lift se evalúa igualmente por frame y camina ancestros; ver la sección siguiente y [Eventos e input](events.md).
 
 Para animaciones declarativas de valores (contadores, barras de progreso, pills
 que cambian de texto) el camino recomendado es actualizar un `Signal` y dejar que
@@ -81,6 +97,44 @@ queda como escape hatch avanzado para hot paths estáticos ya perfilados, no com
 requisito; ver la [guía de decisión](paint-only-guide.md). Los clips de estado
 que se muestrean en `build()` (switch/checkbox) siguen pidiendo rebuild mientras
 están activos: es un límite conocido de esta rama.
+
+## Roles de manifiesto y cableado genérico
+
+`ComponentRegistry::create()` aplica, justo después del builder, los roles
+canónicos de `animations` en `component.json` mediante
+`src/anim/wiring.cpp`:
+
+- `hover` → si el clip tiene canales de paint (`offset_x`, `offset_y`,
+  `scale`, `opacity`) se conecta al puntero (slot primario); si solo tiene
+  `t` y el nodo declara `hover_style`, se usa como transición de hover.
+- `hover_transition` → `Element::hover_transition(clip)`.
+- `press` → slot de press (activo mientras el puntero está pulsado sobre el
+  nodo o un ancestro/descendiente, o arrastrando un splitter/drag).
+- `click` / `toggle` → slot de click: pulso de una pasada (`snap 0` +
+  `target 1` tras cada click) o alternancia de objetivo.
+- `loop` → loop paint-only (respeta `paint_hz`); `enter` → una pasada
+  0→1 en el primer build. Si ya hay un clip en el slot primario, `enter`/`loop`
+  usan el slot secundario (`motion_alt_key`), de modo que un componente puede
+  tener hover + entrada, o entrada + loop, a la vez.
+
+Los roles no canónicos (`state`, `caret`, `caret_line`, `caret_loop`,
+`menu_drop`, `hover_thumb`, `press_thumb`, `hover_dots`, `press_dot`,
+`press_capsule`, `btn_hover`, `exit`) los lee el propio componente con
+`ui.components().animation(comp, rol)` y los reproduce con `anim().step`,
+`anim().play` o los helpers públicos de `<bamboo/anim/Motion.hpp>`:
+`motion_hover`, `motion_press`, `motion_click`, `motion_loop`,
+`motion_enter` y `motion_manual`. Así el slider mueve su thumb con
+`slider/state/thumb_glide`, el code editor pulsa el caret con
+`code_editor/loop/caret_pulse`, el select despliega su panel con
+`select/enter/menu_drop`, resize interpola sus puntos con
+`resize/feedback/hover`, y titlebar aplica `titlebar/feedback/btn_hover` a
+sus botones de ventana. Los clips globales sin rol en manifiesto
+(`global/enter/fade_up`, `global/feedback/shake`, `global/loop/breathe`…)
+se reproducen desde código o desde la galería.
+
+El catálogo completo de los 96 clips (13 históricos + 66 nuevos + 17 clips CSS
+v2), con disparador, canales o propiedades CSS, componente que los reproduce e
+inspiración enlazada, está en [Catálogo de animaciones](animations-catalog.md).
 
 ## Lift: el levantamiento genérico
 
@@ -100,7 +154,14 @@ handle.set(true); handle.toggle(); bool up = handle.lifted();
 
 Solo cambia la pintura: layout e hit-testing se quedan donde está el elemento. `LiftOptions::component` es opcional; déjalo vacío solo para clips globales.
 
-Para cualquier otro gesto paint-only (por ejemplo el pulso del indicador «Thinking»), `ui.anim().motion(...)` devuelve un `AnimStep` que se engancha al nodo con `Element::motion(step)`. El core muestrea el clip cada frame —opacidad, offset y escala— sin marcar el árbol sucio ni reconstruirlo. Un clip en loop puede arrancar con desfase (`phase_offset`, 0..1) para que varios nodos con el mismo clip formen una ola escalonada; los clips sin nodo que los referencie dejan de despertar al host automáticamente.
+Para cualquier otro gesto paint-only (por ejemplo el pulso del indicador «Thinking»), `ui.anim().motion(...)` devuelve un `AnimStep` que se engancha al nodo con `Element::motion(step)` (o con los helpers de `Motion.hpp`). El core muestrea el clip cada frame —`offset_x`, `offset_y`, `scale` y `opacity`— sin marcar el árbol sucio ni reconstruirlo. En modo *progress* los offsets se suman y escalas se multiplican por `t`, y `opacity` se muestrea sobre `t`; en modo *direct* cada canal se lee en la fase cruda. Los slots `motion_key` (primario), `motion_alt_key` (segundo general), `motion_press_key` y `motion_click_key` se combinan en el mismo nodo. Un clip en loop puede arrancar con desfase (`phase_offset`, 0..1) para que varios nodos con el mismo clip formen una ola escalonada; los clips sin nodo que los referencie dejan de despertar al host automáticamente.
+
+`ui.anim().clips()` devuelve todos los clips cargados (ordenados por id) para
+galerías y tests; `ui.anim().set_clock(fn)` permite inyectar un reloj falso y
+avanzar todos los players de forma determinista sin dormir. `global/enter/stagger_up`
+está pensado para listas: cada ítem usa `motion_enter`/`motion_loop` con
+`phase_offset` creciente (0, 0.08, 0.16…) o el clip `global/enter/stagger_up`
+para una cascada de 320 ms.
 
 ```json
 {
@@ -128,13 +189,46 @@ cadencia, así el loop no despierta frames de más.
 
 ## Añadir un clip nuevo
 
-1. Crea `animations/<scope>/<name>.json` (un solo fichero).
-2. Enlázalo donde haga falta: el bloque `animations` del `component.json` del componente.
-3. Recompila: la tabla se regenera y el clip entra en vigor.
+1. Crea `animations/<scope>/<name>.json` (un solo fichero) con `id`, `schema`, `scope`, `target`, `role`, `trigger`, `description`, `inspiration`, `tick_rate` y `keys`/`channels` (v1), o `"schema": 2` con `keyframes` + `animation` (v2, ver [css-animations.md](css-animations.md); también puedes generar el JSON con `bamboo_anim_css2json`). Si es loop, marca `"loop": true` (y opcionalmente `paint_hz`); si es entrada/salida/pulso/loop directo en v1, `"direct": true`.
+2. Enlázalo donde haga falta: el bloque `animations` del `component.json` del componente. Un rol canónico (`hover`, `press`, `click`, `toggle`, `loop`, `enter`) se cablea solo; uno específico (`state`, `caret_loop`, `menu_drop`…) lo lee el componente con `ui.components().animation()`.
+3. Recompila: la tabla se regenera y el clip entra en vigor. `cmake/BambooAnims.cmake` valida id único, prefijo de scope, trigger conocido, descripción no vacía y presencia de `keys`/`channels` en schema 1 o `keyframes` (objeto no vacío) + `animation` (objeto o string) en schema 2; `tests/anim_test.cpp` valida parseo, manifests, catálogo y reproducción, y `tests/anim_css_test.cpp` cubre timing functions, keyframes, composición, transiciones, convertidor, clips embebidos y runtime CSS.
 
-Reglas para quien edita clips: un clip de scope switch/target switch solo puede sonar dentro del switch (todo lo demás lleva target asterisco); sin `duration_ms` la duración sale de los frames ((frames menos 1) dividido por tick_rate); y los ids son globales — si collides, renombra, no dupliques.
+La galería `examples/anim_gallery/` (`bamboo_anim_gallery_example`) recorre
+`ui.anim().clips()` y muestra cada clip sobre **el componente real de su
+ámbito**: `build_real_component()` en `examples/anim_gallery/view.cpp`
+instancia el componente del registro o la API tipada que lo requiere
+(select/contextmenu con filas reales, dynamicimage con textura viva, etc.)
+con props y contenido de ejemplo (checkbox/switch/slider con estado
+controlado, input/multiline editables, code_editor con caret/caret_line,
+terminal con comando real, imagecontainer/gifviewer con assets del repo,
+icon/shapes/titlebar/scroll/markdown/effects/containers/overlay/tooltip
+reales). Un clip nuevo en `animations/<scope>/` usa automáticamente el
+componente real de su scope sin tocar C++; para `global` se elige un
+componente real representativo según `role`/`trigger`/canales.
+
+La galería usa un **tema local monocromo** (`anim_gallery::theme()`, con la
+paleta negra y grises en constantes nombradas de `view.hpp`) sin tocar el
+tema global de BamboUI, y una grilla de tres columnas con tarjetas de altura
+fija (escenario de 156 px, descripción de cuatro líneas, inspiración y pie
+con metadatos + «Reproducir»). Cada tarjeta aplica el clip del JSON con los
+helpers de `Motion.hpp` sobre una capa wrapper, o lo consume internamente
+cuando el componente ya lo cablea (estado de checkbox/switch/slider, caret
+del editor, dots/cápsula de resize, botones de titlebar, panel de select).
+Los clips de salida, hover de estilo y demo interno hacen ida y vuelta para
+que «Reproducir» y el auto-play no dejen poses pegadas; el auto-play usa una
+sola cadena de ticks con generación. Las pestañas por ámbito van en una sola
+fila desplazable con flechas y barra horizontal, y el panel superior
+compacto muestra componentes reales interactivos (button, checkbox, switch,
+slider, input y code_editor). Las capturas de evidencia viven en
+`examples/anim_gallery/screenshots/` (incluidas `19_css_global_top.png`,
+`20_css_global_phases.png` y `21_css_global_alt_phase.png` para los clips CSS
+schema 2 en distintas fases).
+
+Reglas para quien edita clips: un clip de scope switch/target switch solo puede sonar dentro del switch (todo lo demás lleva target asterisco); en v1 sin `duration_ms` la duración sale de los frames ((frames menos 1) dividido por tick_rate); en v2 la duración sale de `animation.duration_ms`/`duration`; y los ids son globales — si colisionan, renombra, no dupliques.
 
 ## Siguientes pasos
 
+- [Catálogo de animaciones](animations-catalog.md) — los 96 clips con trigger, canales o propiedades CSS, componente e inspiración.
+- [Animaciones y transiciones CSS](css-animations.md) — schema 2, timing functions, composición, transiciones, convertidor y paridad honesta.
 - [Referencia de manifiestos](../reference/manifests.md) — cada campo del clip.
 - [Estado](state.md) — el viaje de ida y vuelta que un clip de estado necesita.

@@ -35,7 +35,7 @@ int main() {
 2. **Primera ventana** — [Quick start](getting-started/quickstart.md): el `main.cpp` mínimo y qué hace cada línea.
 3. **Primera app real** — [Tu primera app](getting-started/your-first-app.md): un contador con slider y switch controlados desde el estado del host.
 4. **Layout** — [Layout](guides/layout.md): `div()`, `row()`, `col()`, flex, block y grid sin salir de `Element`.
-5. **Componentes** — [Índice de componentes](components/README.md): los 26 componentes descubiertos por carpeta, con sus props exactas.
+5. **Componentes** — [Índice de componentes](components/README.md): los 27 componentes descubiertos por carpeta, con sus props exactas.
 
 ## Mapa de la documentación
 
@@ -52,7 +52,7 @@ int main() {
 
 | Documento | Qué cubre |
 | --- | --- |
-| [Layout](guides/layout.md) | Flex, block, grid, tamaños, espaciado, posición absoluta y capas de paint. |
+| [Layout](guides/layout.md) | Flex con shrink CSS, block, grid, tamaños y `fit_content`, espaciado, posición absoluta/relativa, relayout por subárboles sucios y diagnóstico de overflow. |
 | [Estilo y tema](guides/styling-and-theme.md) | `Theme`, tokens, `Color`, gradientes, radios, bordes y la gramática de colores string. |
 | [Texto](guides/text.md) | El nodo primitivo, el componente `text`, markdown inline, wrap/ellipsis/clamp y medición. |
 | [Markdown](components/markdown.md) | Documento completo: parser GFM + Obsidian, renderer por bloques, código resaltado, tablas, callouts, math, anclas, outline, streaming, edición por bloques y virtualización. |
@@ -65,19 +65,21 @@ int main() {
 | [Sombras](guides/shadows.md) | El sistema único de sombras: presets, dirección, dispersión por eje, intensidad y opacidad. |
 | [Overlays, menús y tooltips](guides/overlays-menus-tooltips.md) | `overlay`, `contextmenu`, `select`, `tooltip` y `Ui::show_overlay()`. |
 | [Arrastrar y soltar](guides/drag-and-drop.md) | Items, grupos, targets, `DropEvent` y `dragdrop::apply()`. |
-| [Animaciones](guides/animations.md) | Clips como datos JSON, clips de estado, transiciones de hover y el lift genérico. |
+| [Animaciones](guides/animations.md) | Clips como datos JSON, easings, canales, roles de manifiesto, hover interpolado opt-in, motion helpers y lift. |
+| [Animaciones y transiciones CSS](guides/css-animations.md) | Paridad CSS Animations/Transitions: timing functions, esquema v2, propiedades animables, composición, transiciones opt-in, convertidor CSS→JSON y límites del renderer. |
+| [Catálogo de animaciones](guides/animations-catalog.md) | Los 96 clips (13 históricos + 66 nuevos + 17 CSS v2): id, trigger, qué hace, componente que los reproduce e inspiración con enlaces; galería `examples/anim_gallery/`. |
 | [Imágenes, iconos y formas](guides/images-icons-shapes.md) | `imagecontainer`, `gifviewer`, el pack de iconos SVG, `shapes` y blur de fondo. |
 | [Embebido](guides/embedding.md) | `Embedded::offscreen/overlay/attach`, el ABI C y cuándo no usar `App::run()`. |
 | [Hot-reload](guides/hot-reload.md) | Editar la vista con la ventana abierta: módulo compartido, REPL en proceso y contrato ABI. |
 | [Porter (HTML/CSS → C++)](guides/porter.md) | El CLI `bui`: registro de equivalencias, gaps declarados y cómo ejecutar lo portado. |
-| [Devtools](guides/devtools.md) | El inspector en un segundo proceso: árbol, picker, consola y formato de cable. |
+| [Devtools](guides/devtools.md) | El inspector en un segundo proceso: árbol, picker, overlay de layout/overflow, consola y formato de cable. |
 | [Benchmarks](guides/benchmarks.md) | Warm start, fases de arranque, contadores de trabajo y cómo leer `bench.py` sin engañarte. |
 
 ### Componentes
 
 | Documento | Qué cubre |
 | --- | --- |
-| [Índice de componentes](components/README.md) | Los 24 ids de `components/*/data/component.json`, su namespace tipado y su página. |
+| [Índice de componentes](components/README.md) | Los 27 ids de `components/*/data/component.json`, su namespace tipado y su página. |
 | [Crear un componente](components/creating-a-component.md) | El contrato de carpeta `data/api/syntax/logic/ui`, el manifiesto y el entry C. |
 | Una página por componente (`components/<id>.md`) | Props exactas del manifiesto (tipo y default), API tipada mínima y ejemplo real de `examples/text/cards/`. |
 
@@ -147,6 +149,7 @@ Están en el código y en el `README.md` del repo; se repiten donde importan:
 - La ventana y el contexto GPU probados en este árbol son **Linux** (GLFW X11/Wayland + Dawn/Vulkan).
 - Sin MSAA: el anti-aliasing es analítico (SDF en los shaders), no multisampling.
 - El porter traduce **UI**, no comportamiento JS, y declara cada gap CSS en voz alta en vez de descartarlo en silencio.
+- Las animaciones CSS cubren keyframes, timing functions, composición, delays, fills, direcciones y transiciones; el renderer es 2D y axis-aligned, así que `rotate`/`skew` quedan como estado muestreado y las propiedades de layout no se animan (ver [Animaciones y transiciones CSS](guides/css-animations.md)).
 
 ## Cómo se mantiene esta documentación
 

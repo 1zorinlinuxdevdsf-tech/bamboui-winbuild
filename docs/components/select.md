@@ -61,6 +61,14 @@ Tabla generada desde `components/select/data/component.json`: tipo y default exa
 | `shadow_opacity` | number | `1` |
 | `shadow_color` | string | `""` |
 
+## Animaciones enlazadas
+
+- Rol `menu_drop` → clip `select/enter/menu_drop` (consumido por el componente/host con `ui.components().animation()`).
+- Rol `hover` → clip `select/feedback/hover_lift` (cableado automático por el registro).
+- Rol `press` → clip `select/feedback/press_sink` (cableado automático por el registro).
+
+Son datos del manifiesto: cambiarlas recarga en caliente con la ventana abierta. Catálogo completo e inspiración en [Catálogo de animaciones](../guides/animations-catalog.md) y [guía de animaciones](../guides/animations.md).
+
 ## Relacionado
 
 - [Índice de componentes](README.md)

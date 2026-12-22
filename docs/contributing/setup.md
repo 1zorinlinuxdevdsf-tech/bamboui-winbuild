@@ -2,7 +2,7 @@
 title: "Setup de desarrollo"
 group: dev
 order: 10
-summary: "Compilar el árbol, correr los tests reales de ctest (text_break, hot_reload, repl_reload) y los targets de benchmark, con las flags que importan."
+summary: "Compilar el árbol, correr los tests reales de ctest (text_break, layout, retained, hot_reload, repl_reload…) y los targets de benchmark, con las flags que importan."
 ---
 
 # Setup de desarrollo
@@ -25,23 +25,25 @@ Declarados en `CMakeLists.txt`:
 | `bamboo_border_resize_example` | Resize mínimo entre dos paneles. |
 | `bamboo_layout_system_example` | IDE de ejemplo completo, **condicional**: solo si existe `examples/layout_system/app/main.cpp` en el árbol (hoy ausente; CMake lo guarda con `if(EXISTS…)`). |
 | `bamboo_devtools` | El binario del inspector (proceso propio). |
+| `bamboo_layout_tests` | Suite dedicada del motor de layout (también vía `ctest -R layout`). |
+| `bamboo_layout_bench` | Microbench de layout (allocations/bytes/ms por pasada); ver [Layout](../guides/layout.md#medir-el-motor). |
 | `bamboo_wise_port` | Solo si `BAMBOO_HOT` y existe `BAMBOO_WISE_PAGE`: el ejemplo de porte con reload. |
 | `bamboo_bake_glyph_atlas` | Herramienta interna: hornea el atlas de glifos en tiempo de build (no es para usar a mano). |
 | `bench` | Corre `tools/bench.py` sobre los binarios construidos (si hay Python 3). |
 
 ## Tests
 
-Tres ejecutables, registrados en CTest en `CMakeLists.txt`:
+Varios ejecutables, registrados en CTest en `CMakeLists.txt`:
 
 | Test ctest | Fuente | Qué ejercita |
 | --- | --- | --- |
 | `text_break` | `tests/text_break_test.cpp` | Smoke tests de layout/texto sin ventana ni GPU: construye árboles con un Ui de test, corre el pase de layout real y comprueba rects, quiebres y componentes. |
+| `layout` | `tests/layout_test.cpp` | Motor de layout headless: shrink CSS por defecto/`shrink(0)`/scroll exento, grow+basis, min/max, porcentajes, wrap, grid, absoluto/relativo con padding box, aspect-ratio, auto-margins, `fit_content`, memo de measure con `avail_h` y relayout por subárboles sucios. |
+| `retained` | `tests/retained_test.cpp` | Escena retenida, clasificación de cambios, layout incremental de cajas fijas y bindings. |
 | `hot_reload` | `tests/hot_reload_test.cpp` | Compila módulos reales en tiempo de ejecución, edita la fuente, recompila e intercambia: el mismo camino que una ventana al guardar. |
 | `repl_reload` | `tests/repl_reload_test.cpp` | Solo con BAMBOO_HOT y REPL disponibles: abre sesión contra las fuentes reales del ejemplo, edita una declaración y comprueba que solo se re-parseó lo cambiado y que un guardado roto hace rollback. |
 
-`text_break` es el test que corre siempre. Los otros dos dependen de
-`BAMBOO_HOT` (y el tercero, del compilador en proceso): si tu build los
-omite, ctest lo dice en la lista en vez de fallar en silencio.
+`text_break`, `layout`, `retained` y los tests de efectos/cursor/markdown corren siempre. `hot_reload` y `repl_reload` dependen de `BAMBOO_HOT` (y este último, del compilador en proceso): si tu build los omite, ctest lo dice en la lista en vez de fallar en silencio.
 
 Para iterar rápido sobre texto/layout sin abrir ventana:
 

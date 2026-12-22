@@ -603,3 +603,10 @@ components/markdown/
 El componente no añade nada al core salvo dos mejoras genéricas que benefician
 a cualquier texto rico: `TextRun::font_family` (código y math monoespaciados)
 y `Element::on_link` (interceptar enlaces por subárbol, con `LinkRegion::node`).
+
+## Animaciones enlazadas
+
+- Rol `enter` → clip `markdown/enter/document_reveal` (cableado automático por el registro).
+- Rol `hover` → clip `markdown/feedback/hover_lift` (cableado automático por el registro).
+
+Son datos del manifiesto: cambiarlas recarga en caliente con la ventana abierta. Catálogo completo e inspiración en [Catálogo de animaciones](../guides/animations-catalog.md) y [guía de animaciones](../guides/animations.md).

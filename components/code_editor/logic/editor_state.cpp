@@ -13,6 +13,16 @@ std::unordered_map<std::string, std::unique_ptr<EditorState>>& registry() {
     return states;
 }
 
+// Signals live apart from the state registry: bindings may still point at a
+// closed editor's cell until the next rebuild, so closing a tab must not leave
+// dangling pointers. Reopening the same name reuses the same cell.
+std::unordered_map<std::string, std::unique_ptr<Signal<EditorCursorPosition>>>&
+cursor_signal_registry() {
+    static std::unordered_map<std::string, std::unique_ptr<Signal<EditorCursorPosition>>>
+        signals;
+    return signals;
+}
+
 float& default_zoom_store() {
     static float value = 1.0f;
     return value;
@@ -61,6 +71,48 @@ EditorState& editor_state_for(std::string_view name) {
 }
 
 void erase_editor_state(std::string_view name) { registry().erase(std::string(name)); }
+
+EditorCursorPosition compute_cursor_position(EditorState& state) {
+    EditorCursorPosition pos;
+    const uint32_t size = state.buffer.size();
+    const uint32_t caret = std::min(state.selection.focus, size);
+    pos.offset = caret;
+    pos.line_index = state.buffer.line_of_offset(caret);
+    pos.line = pos.line_index + 1;
+    pos.column_bytes = state.buffer.column_of_offset(caret);
+    // Display column: 1-based Unicode character index within the line (tabs
+    // count as one character, like editor caret positions). column_bytes
+    // keeps the exact byte coordinate used by syntax/underlines.
+    const uint32_t line_start = state.buffer.line_start(pos.line_index);
+    const std::string& text = state.buffer.text();
+    const uint32_t end = std::min(caret, uint32_t(text.size()));
+    uint32_t column = 1;
+    for (uint32_t i = line_start; i < end; ++i) {
+        const unsigned char c = static_cast<unsigned char>(text[i]);
+        if ((c & 0xC0u) != 0x80u) ++column;
+    }
+    pos.column = column;
+    pos.has_selection = state.selection.has_range();
+    pos.selection_start = state.selection.start();
+    pos.selection_end = state.selection.end();
+    return pos;
+}
+
+Signal<EditorCursorPosition>& cursor_signal_for(std::string_view name) {
+    const std::string key(name);
+    auto& signals = cursor_signal_registry();
+    auto it = signals.find(key);
+    if (it == signals.end()) {
+        it = signals
+                 .emplace(key, std::make_unique<Signal<EditorCursorPosition>>())
+                 .first;
+    }
+    return *it->second;
+}
+
+void publish_cursor_position(std::string_view name, EditorState& state) {
+    cursor_signal_for(name).set(compute_cursor_position(state));
+}
 
 namespace {
 

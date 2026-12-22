@@ -28,7 +28,7 @@ tiempo de build). Ambas listas salen de buscar los nombres en el árbol.
 | `BAMBOO_RENDER_LOG` | `src/render/renderer.cpp` | Tiempos del render por fase (snap/paint/encode/submit/total). |
 | `BAMBOO_SCROLL_TRACE` | `src/core/app.cpp`, `src/gpu/dawn/context.cpp` | Traza de wheel, pasos suaves y resumen de frame de scroll (draw/paint/blur/draws). |
 | `BAMBOO_SCROLL_DEBUG` | `src/core/embedded.cpp` | Dump de scroll en modo embebido. |
-| `BAMBOO_LAYOUT_DEBUG` | `src/layout/layout.cpp` | Avisa cuando el espacio libre es negativo en un contenedor. |
+| `BAMBOO_LAYOUT_DEBUG` | `src/layout/layout.cpp` | Diagnóstico de overflow flex: `0` lo apaga, `1` avisa `[overflow]` cuando queda desborde real tras el shrink, `2` añade detalle por ítem y overflows que resolvió el shrink. Sin variable: nivel `1` en builds debug (`!NDEBUG`) y `0` en release. Se cachea en el primer uso. |
 | `BAMBOO_INSPECT` | `src/core/embedded.cpp` | Dump del árbol colocado en modo embebido. |
 | `BAMBOO_ICON_DUMP` | `src/render/icon_atlas.cpp` | Vuelca el atlas de iconos a disco para inspeccionarlo. |
 
@@ -62,6 +62,7 @@ el checklist de seguridad están en
 | --- | --- | --- |
 | `BAMBOO_DEVTOOLS` | `src/devtools/devtools.cpp` | «1» abre el inspector al arrancar la app (lo lee App::run). |
 | `BAMBOO_DEVTOOLS_BIN` | `src/devtools/devtools.cpp` | Ruta explícita del binario bamboo_devtools (si no, junto al ejecutable de la app). |
+| `BAMBOO_DEVTOOLS_LAYOUT_OVERLAY` | `src/devtools/devtools.cpp` | Distinto de `0` activa el overlay de rects de layout y resaltado de overflow al abrir devtools; luego se puede togglear desde la API o el comando `overlay` del protocolo (ver [Devtools](../guides/devtools.md)). |
 
 ### Ejemplos / apps
 

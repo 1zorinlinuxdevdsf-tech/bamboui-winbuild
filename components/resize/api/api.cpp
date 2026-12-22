@@ -1,5 +1,6 @@
 #include <bamboo/components/resize/ResizeApi.hpp>
 
+#include <bamboo/anim/anim.hpp>
 #include <bamboo/core/app.hpp>
 #include <bamboo/core/frame.hpp>
 #include <bamboo/components/resize/ResizeLogic.hpp>
@@ -67,18 +68,25 @@ Element build(const ResizeProps& props, Ui& ui) {
     Style dots_hover = dots.style();
     dots_hover.opacity = 1.0f;
     dots.hover_style(dots_hover);
+    const std::string hover_clip(ui.components().animation("resize", "hover_dots"));
+    if (!hover_clip.empty()) dots.hover_transition(hover_clip);
+    const std::string dot_press_clip(ui.components().animation("resize", "press_dot"));
+    const std::string capsule_press_clip(
+        ui.components().animation("resize", "press_capsule"));
     for (int i = 0; i < 3; ++i) {
         Element dot = div().w(px(3.0f)).h(px(3.0f)).rounded(1.5f).bg(theme.fg_muted);
         // On press each dot collapses and fades while the capsule grows behind
         // them: the three melt into the one pill instead of being covered by
         // it. Sampling at rest is neutral (scale 1, opacity 1), and releasing
         // reverses the clip so they pop back out as the pill shrinks.
-        const AnimStep dotPress =
-            ui.anim().motion("resize", "press-dot", "resize/feedback/press", false);
+        const AnimStep dotPress = dot_press_clip.empty()
+                                      ? AnimStep(0.0f)
+                                      : ui.anim().motion("resize", "press-dot",
+                                                         dot_press_clip, false);
         if (dotPress.clip() && dot.valid()) {
             Node& node = detail::frame().node(dot.id());
             node.motion_press_key = dotPress.key();
-            node.motion_press_clip = "resize/feedback/press";
+            node.motion_press_clip = dot_press_clip;
             node.motion_on_press = true;
         }
         dots.child(dot);
@@ -101,11 +109,13 @@ Element build(const ResizeProps& props, Ui& ui) {
     // Press motion on the capsule: grow and fade in. At rest its value is 0,
     // so it stays hidden and only paints while the handle is dragged.
     const AnimStep capPress =
-        ui.anim().motion("resize", "press-capsule", "resize/feedback/press-capsule", false);
+        capsule_press_clip.empty()
+            ? AnimStep(0.0f)
+            : ui.anim().motion("resize", "press-capsule", capsule_press_clip, false);
     if (capPress.clip() && cap.valid()) {
         Node& node = detail::frame().node(cap.id());
         node.motion_press_key = capPress.key();
-        node.motion_press_clip = "resize/feedback/press-capsule";
+        node.motion_press_clip = capsule_press_clip;
         node.motion_on_press = true;
     }
 

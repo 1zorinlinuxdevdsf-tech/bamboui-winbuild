@@ -12,6 +12,7 @@
 // Components are folders discovered at build time. This umbrella stays generic:
 // include a component's public header only when you need its typed API or logic.
 
+#include <bamboo/anim/Motion.hpp>
 #include <bamboo/component/entry.hpp>
 #include <bamboo/component/manifest.hpp>
 #include <bamboo/component/props.hpp>
@@ -23,6 +24,7 @@
 #include <bamboo/core/shortcuts.hpp>
 #include <bamboo/ui/color.hpp>
 #include <bamboo/ui/element.hpp>
+#include <bamboo/ui/layout.hpp>
 #include <bamboo/ui/signal.hpp>
 #include <bamboo/ui/style.hpp>
 #include <bamboo/ui/scroll.hpp>

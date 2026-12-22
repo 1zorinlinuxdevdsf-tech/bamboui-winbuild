@@ -452,6 +452,8 @@
   },
   "animations": {
     "caret": "code_editor/state/caret",
-    "caret_line": "code_editor/state/caret_line"
+    "caret_line": "code_editor/state/caret_line",
+    "caret_loop": "code_editor/loop/caret_pulse",
+    "enter": "code_editor/enter/editor_reveal"
   }
 }

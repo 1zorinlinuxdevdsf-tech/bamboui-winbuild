@@ -103,5 +103,9 @@
     "shadow_intensity": { "type": "number", "default": 1 },
     "shadow_opacity": { "type": "number", "default": 1 },
     "shadow_color": { "type": "string", "default": "" }
+  },
+  "animations": {
+    "hover": "input/feedback/hover_lift",
+    "enter": "input/enter/slide_in"
   }
 }

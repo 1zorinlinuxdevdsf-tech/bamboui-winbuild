@@ -92,6 +92,8 @@ menu.on_click_outside([&ui] { ui.state().set_bool("open", false); });
 zone.child(menu);
 ```
 
+El hit-test desciende hacia hijos en flujo cuando un descendiente absoluto (el panel del menú) cubre el punto, aunque el contenedor intermedio no lo contenga: un menú que cuelga por debajo de una fila baja sigue recibiendo hover y clicks en toda su superficie. Los bounds por subárbol del índice de entrada incluyen los rects de los descendientes absolutos con ese propósito.
+
 El patrón de apertura es el de la card de menú del ejemplo: la zona escucha `on_right_click`, guarda la posición local y la bool de apertura en estado, y el panel se coloca absoluto recortado para no salirse de la zona. La chrome del panel (borde, radios por esquina, sombra) y la de las filas (altura, padding, hover) se configuran en el mismo struct.
 
 ## Select: el mismo menú tras un botón

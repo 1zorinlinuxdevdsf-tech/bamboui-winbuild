@@ -39,8 +39,8 @@ slider::SliderProps to_slider_props(const Props& props) {
     return out;
 }
 
-Element build_slider(Ui&, const Props& props) {
-    return slider::ui::build(to_slider_props(props));
+Element build_slider(Ui& ui, const Props& props) {
+    return slider::build(to_slider_props(props), ui);
 }
 
 } // namespace

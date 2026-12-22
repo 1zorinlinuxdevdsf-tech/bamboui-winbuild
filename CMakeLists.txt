@@ -271,8 +271,15 @@ set(BAMBOO_CORE_SOURCES
     src/icons/icon_pack.cpp
     src/anim/anim.cpp
     src/anim/clip.cpp
+    src/anim/css_animation.cpp
+    src/anim/css_effect.cpp
+    src/anim/css_parser.cpp
+    src/anim/css_properties.cpp
+    src/anim/css_transitions.cpp
     src/anim/library.cpp
     src/anim/lift.cpp
+    src/anim/timing.cpp
+    src/anim/wiring.cpp
     src/input/input.cpp
     src/input/bounds_index.cpp
     src/ui/color.cpp
@@ -556,6 +563,18 @@ add_custom_command(TARGET bamboo_deep_tree_bench_example POST_BUILD
     COMMENT "Copying BamboUI assets")
 
 # ── Snake example (playable game with public APIs) ───────────────────────
+add_executable(bamboo_dynamic_texture_example
+    examples/dynamic_texture/main.cpp
+    examples/dynamic_texture/view.cpp)
+target_link_libraries(bamboo_dynamic_texture_example PRIVATE bamboo)
+target_include_directories(bamboo_dynamic_texture_example PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/examples/dynamic_texture")
+add_custom_command(TARGET bamboo_dynamic_texture_example POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets"
+        "$<TARGET_FILE_DIR:bamboo_dynamic_texture_example>/assets"
+    COMMENT "Copying BamboUI assets")
+
 add_executable(bamboo_snake_example
     examples/snake/main.cpp
     examples/snake/view.cpp)
@@ -594,6 +613,23 @@ add_custom_command(TARGET bamboo_effects_lab_example POST_BUILD
         "${CMAKE_CURRENT_SOURCE_DIR}/assets"
         "$<TARGET_FILE_DIR:bamboo_effects_lab_example>/assets"
     COMMENT "Copying BamboUI assets")
+
+# ── Animation gallery (all clips, data-driven) ─────────────────────────────
+add_executable(bamboo_anim_gallery_example
+    examples/anim_gallery/main.cpp
+    examples/anim_gallery/view.cpp)
+target_link_libraries(bamboo_anim_gallery_example PRIVATE bamboo)
+target_include_directories(bamboo_anim_gallery_example PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/examples/anim_gallery")
+add_custom_command(TARGET bamboo_anim_gallery_example POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets"
+        "$<TARGET_FILE_DIR:bamboo_anim_gallery_example>/assets"
+    COMMENT "Copying BamboUI assets")
+
+# CSS -> schema v2 clip JSON converter (small CLI around the public API).
+add_executable(bamboo_anim_css2json tools/anim_css2json.cpp)
+target_link_libraries(bamboo_anim_css2json PRIVATE bamboo)
 
 # ── Tree-sitter runtime + C++ grammar (ported from InnertaEngine) ──────────
 set(INNERTA_DEPS /home/julian/Documentos/Proyectos/InnertaEngine/InnertaEngine-Linux/deps)
@@ -761,6 +797,20 @@ target_include_directories(bamboo_terminal_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/libvterm/include)
 add_test(NAME terminal COMMAND bamboo_terminal_tests)
 
+# Layout engine suite: CSS-compatible shrink, wrap/grid, absolute/relative
+# boxes, aspect-ratio, auto margins, fit-content, measure memo and dirty
+# subtree relayout.
+add_executable(bamboo_layout_tests tests/layout_test.cpp)
+target_link_libraries(bamboo_layout_tests PRIVATE bamboo)
+target_include_directories(bamboo_layout_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_test(NAME layout COMMAND bamboo_layout_tests)
+
+# Layout microbenchmark (P2.1): heap allocations/bytes and wall time per
+# layout::compute() pass on a deterministic container tree.
+add_executable(bamboo_layout_bench tests/layout_bench.cpp)
+target_link_libraries(bamboo_layout_bench PRIVATE bamboo)
+target_include_directories(bamboo_layout_bench PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+
 # Code editor decorations: whitespace markers and their modes.
 add_executable(bamboo_code_editor_tests tests/code_editor_test.cpp)
 target_link_libraries(bamboo_code_editor_tests PRIVATE bamboo bamboo_treesitter)
@@ -768,6 +818,21 @@ add_test(NAME code_editor COMMAND bamboo_code_editor_tests)
 
 # Compiles real modules at run time, edits the source, recompiles and swaps:
 # the same path the window takes when a view is saved.
+# Animation clips, easings, manifest wiring and deterministic playback.
+add_executable(bamboo_anim_tests tests/anim_test.cpp)
+target_link_libraries(bamboo_anim_tests PRIVATE bamboo)
+target_include_directories(bamboo_anim_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_definitions(bamboo_anim_tests PRIVATE
+    BAMBOO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME anim COMMAND bamboo_anim_tests)
+
+add_executable(bamboo_anim_css_tests tests/anim_css_test.cpp)
+target_link_libraries(bamboo_anim_css_tests PRIVATE bamboo)
+target_include_directories(bamboo_anim_css_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_definitions(bamboo_anim_css_tests PRIVATE
+    BAMBOO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME css_anim COMMAND bamboo_anim_css_tests)
+
 add_executable(bamboo_hot_tests tests/hot_reload_test.cpp)
 target_link_libraries(bamboo_hot_tests PRIVATE bamboo)
 target_include_directories(bamboo_hot_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)

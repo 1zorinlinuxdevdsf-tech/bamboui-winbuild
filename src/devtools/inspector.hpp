@@ -14,6 +14,9 @@ void set_picking(bool on);
 [[nodiscard]] NodeId selected();
 void select(NodeId id);
 
+[[nodiscard]] bool layout_overlay();
+void set_layout_overlay(bool on, bool notify_window = true);
+
 // Deepest painted element under the point, ignoring the inspector's own chrome
 // and anything scrolled out of a clipping ancestor.
 [[nodiscard]] NodeId pick(const Frame& frame, float x, float y);

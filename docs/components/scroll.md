@@ -48,6 +48,13 @@ Tabla generada desde `components/scroll/data/component.json`: tipo y default exa
 | `scrollbar_track_color` | string | `""` |
 | `scroll_key` | string | `""` |
 
+## Animaciones enlazadas
+
+- Rol `enter` → clip `scroll/enter/viewport_reveal` (cableado automático por el registro).
+- Rol `hover` → clip `scroll/feedback/hover_lift` (cableado automático por el registro).
+
+Son datos del manifiesto: cambiarlas recarga en caliente con la ventana abierta. Catálogo completo e inspiración en [Catálogo de animaciones](../guides/animations-catalog.md) y [guía de animaciones](../guides/animations.md).
+
 ## Relacionado
 
 - [Índice de componentes](README.md)

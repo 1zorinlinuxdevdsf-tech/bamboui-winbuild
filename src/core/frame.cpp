@@ -50,6 +50,13 @@ NodeId Frame::create(NodeKind kind, std::string_view text) {
     n.text.assign(text);
     n.icon_svg.clear();
     n.image_path.clear();
+    // A recycled slot must not inherit the previous tenant's raster image:
+    // its owner cleared image_path, but the dynamic buffer kept rendering.
+    n.image_rgba.reset();
+    n.image_rgba_width = 0;
+    n.image_rgba_height = 0;
+    n.image_generation = 0;
+    n.image_key.clear();
     n.image_fit = ImageFit::Stretch;
     n.icon_tint = colors::white;
     n.icon_tinted = false;
@@ -61,12 +68,22 @@ NodeId Frame::create(NodeKind kind, std::string_view text) {
     n.hover_from = 0.0f;
     n.hover_to = 0.0f;
     n.hover_start = 0.0;
+    n.transition_css.clear();
+    n.transitions.reset();
+    n.hover_transition.reset();
+    n.css_base = CssBasePaint{};
     n.motion_clip.clear();
     n.motion_key.clear();
     n.motion_on_hover = false;
     n.motion_press_clip.clear();
     n.motion_press_key.clear();
     n.motion_on_press = false;
+    n.motion_click_clip.clear();
+    n.motion_click_key.clear();
+    n.motion_on_click = false;
+    n.motion_click_toggle = false;
+    n.motion_alt_clip.clear();
+    n.motion_alt_key.clear();
     n.key.clear();
     n.scroll_key.clear();
     n.resize_key.clear();
@@ -143,6 +160,7 @@ NodeId Frame::create(NodeKind kind, std::string_view text) {
     n.measure_avail_w = -1.0f;
     n.measure_avail_h = -1.0f;
     n.measure_calls = 0;
+    n.layout_dirty = false;
     n.height_filled = false;
     n.text_layout_valid = false;
     n.text_layout_gen = 0;

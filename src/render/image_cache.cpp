@@ -292,6 +292,103 @@ void ImageCache::prefetch(std::string_view path) {
     }));
 }
 
+
+const ImageCache::Entry* ImageCache::ensure_dynamic(std::string_view key_view, const uint8_t* rgba,
+                                                    int width, int height, uint64_t generation) {
+    if (!m_device || !rgba || width <= 0 || height <= 0) return nullptr;
+    const std::string key(key_view);
+
+    // Fast path: same size and same generation means the texture already
+    // holds this exact frame. No staging copy, no upload.
+    if (auto it = m_cache.find(key); it != m_cache.end()) {
+        Entry& entry = it->second;
+        if (entry.width == width && entry.height == height && !entry.frames.empty() &&
+            entry.dynamic_generation == generation) {
+            entry.last_use = ++m_use_counter;
+            return &entry;
+        }
+    }
+
+    const uint32_t w = uint32_t(width);
+    const uint32_t h = uint32_t(height);
+    const size_t row_bytes = align_up(size_t(w) * 4u, 256);
+    std::vector<uint8_t> staging(row_bytes * size_t(h), 0);
+    for (uint32_t y = 0; y < h; ++y) {
+        std::memcpy(staging.data() + size_t(y) * row_bytes, rgba + size_t(y) * size_t(w) * 4u,
+                    size_t(w) * 4u);
+    }
+    const auto write_texture = [&](wgpu::Texture texture) {
+        wgpu::TexelCopyTextureInfo dst{};
+        dst.texture = texture;
+        dst.mipLevel = 0;
+        dst.origin = {0, 0, 0};
+        dst.aspect = wgpu::TextureAspect::All;
+        wgpu::TexelCopyBufferLayout layout{};
+        layout.rowsPerImage = h;
+        layout.bytesPerRow = uint32_t(row_bytes);
+        wgpu::Extent3D extent{w, h, 1};
+        const auto begin = std::chrono::steady_clock::now();
+        m_queue.WriteTexture(&dst, staging.data(), staging.size(), &layout, &extent);
+        bench::counters().upload_ms +=
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
+        bench::counters().gpu_bytes_uploaded += staging.size();
+    };
+    const auto create_texture = [&]() {
+        wgpu::TextureDescriptor desc{};
+        desc.label = "BamboUI dynamic image";
+        desc.usage = wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::CopyDst;
+        desc.dimension = wgpu::TextureDimension::e2D;
+        desc.size = {w, h, 1};
+        desc.format = wgpu::TextureFormat::RGBA8Unorm;
+        desc.mipLevelCount = 1;
+        desc.sampleCount = 1;
+        wgpu::Texture texture = m_device.CreateTexture(&desc);
+        if (!texture) return wgpu::Texture{};
+        ++bench::counters().gpu_textures;
+        return texture;
+    };
+
+    if (auto it = m_cache.find(key); it != m_cache.end()) {
+        Entry& entry = it->second;
+        if (entry.width != width || entry.height != height || entry.frames.empty()) {
+            wgpu::Texture texture = create_texture();
+            if (!texture) return nullptr;
+            Frame frame;
+            frame.texture = texture;
+            frame.view = texture.CreateView();
+            entry.frames.clear();
+            entry.frames.push_back(std::move(frame));
+            entry.width = width;
+            entry.height = height;
+            m_total_bytes -= entry.bytes;
+            entry.bytes = uint64_t(w) * uint64_t(h) * 4u;
+            m_total_bytes += entry.bytes;
+        }
+        write_texture(entry.frames[0].texture);
+        entry.dynamic_generation = generation;
+        entry.last_use = ++m_use_counter;
+        return &entry;
+    }
+
+    wgpu::Texture texture = create_texture();
+    if (!texture) return nullptr;
+    Entry entry;
+    entry.path = key;
+    entry.width = width;
+    entry.height = height;
+    Frame frame;
+    frame.texture = texture;
+    frame.view = texture.CreateView();
+    entry.frames.push_back(std::move(frame));
+    entry.bytes = uint64_t(w) * uint64_t(h) * 4u;
+    entry.dynamic_generation = generation;
+    entry.last_use = ++m_use_counter;
+    auto [it, inserted] = m_cache.emplace(key, std::move(entry));
+    if (!inserted) return nullptr;
+    m_total_bytes += it->second.bytes;
+    write_texture(it->second.frames[0].texture);
+    return &it->second;
+}
 const ImageCache::Entry* ImageCache::ensure(std::string_view path) {
     if (!m_device || path.empty()) return nullptr;
     const std::string key(path);

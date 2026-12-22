@@ -80,31 +80,33 @@ Element build(Ui& ui, const ColorPickerProps& props) {
         s.set_float(key + ".v", static_cast<float>(next.v));
     };
 
-    const float w = static_cast<float>(std::max(props.width, 240));
-    const float pad = 14.0f;
+    const bool compact = props.compact;
+    const float w = static_cast<float>(std::max(props.width, compact ? 220 : 240));
+    const float pad = compact ? 8.0f : 14.0f;
+    const float gap = compact ? 5.0f : 11.0f;
     const float cw = w - pad * 2.0f;
-    const float area_h = 150.0f;
-    const float track_h = 14.0f;
-    const float lane_h = 20.0f; // track plus the room the thumb needs
-    const float thumb_w = 8.0f;
-    const float handle = 13.0f;
+    const float area_h = compact ? 64.0f : 150.0f;
+    const float track_h = compact ? 10.0f : 14.0f;
+    const float lane_h = compact ? 14.0f : 20.0f; // track plus thumb room
+    const float thumb_w = compact ? 6.0f : 8.0f;
+    const float handle = compact ? 11.0f : 13.0f;
 
     // Panel
     Element root = div()
         .flex_col()
-        .gap(11.0f)
+        .gap(gap)
         .w(px(w))
         .p(pad)
         .bg(Color{27, 27, 27, 255})
         .border(1.0f, Color{46, 46, 46, 255})
-        .rounded(12.0f)
-        .shadow_md();
+        .rounded(compact ? 8.0f : 12.0f);
+    if (!compact) root.shadow_md();
 
     // ── Saturation / value square ──────────────────────────────────────────
     // Two stacked ramps: the pure hue fading into black downwards, and white
     // fading out to the right. Their blend is the usual SV field, and the whole
     // thing is two instances instead of a grid of cells.
-    Element area = div().w(pct(100.0f)).h(px(area_h)).rounded(10.0f).clip();
+    Element area = div().w(pct(100.0f)).h(px(area_h)).rounded(compact ? 6.0f : 10.0f).clip();
     area.child(div()
                    .absolute()
                    .left(0.0f)
@@ -213,22 +215,22 @@ Element build(Ui& ui, const ColorPickerProps& props) {
     Element hex_row = div()
                           .flex()
                           .items_center()
-                          .gap(8.0f)
+                          .gap(compact ? 6.0f : 8.0f)
                           .w(pct(100.0f))
-                          .h(px(40.0f))
-                          .px(10.0f)
+                          .h(px(compact ? 26.0f : 40.0f))
+                          .px(compact ? 8.0f : 10.0f)
                           .bg(Color{36, 36, 36, 255})
-                          .border(1.5f, Color{92, 92, 92, 255})
-                          .rounded(9.0f);
+                          .border(compact ? 1.0f : 1.5f, Color{92, 92, 92, 255})
+                          .rounded(compact ? 6.0f : 9.0f);
 
     Element hash = text("#");
-    hash.text_size(13.0f).text_color(Color{138, 138, 138, 255});
+    hash.text_size(compact ? 11.0f : 13.0f).text_color(Color{138, 138, 138, 255});
     hex_row.child(hash);
 
     const std::string digits = hex.size() == 7 ? hex.substr(1) : hex;
     Element value = text(digits);
     value.editable()
-        .text_size(13.0f)
+        .text_size(compact ? 11.0f : 13.0f)
         .text_color(t.fg)
         .grow(1.0f)
         .leading(1.2f)
@@ -250,7 +252,8 @@ Element build(Ui& ui, const ColorPickerProps& props) {
         });
     hex_row.child(value);
 
-    Element dropper = div().w(px(18.0f)).h(px(18.0f)).shrink(0.0f);
+    const float dropper_size = compact ? 14.0f : 18.0f;
+    Element dropper = div().w(px(dropper_size)).h(px(dropper_size)).shrink(0.0f);
     dropper.icon_svg(kDropperSvg);
     dropper.icon_tint(Color{226, 226, 226, 255});
     hex_row.child(dropper);
@@ -259,14 +262,14 @@ Element build(Ui& ui, const ColorPickerProps& props) {
     // ── Swatches ───────────────────────────────────────────────────────────
     if (props.show_presets) {
         const std::string presets[] = {"#ffffff", "#d4d4d8", "#a1a1aa", "#52525b", "#000000"};
-        Element presets_row = div().flex().gap(8.0f).w(pct(100.0f));
+        Element presets_row = div().flex().gap(compact ? 5.0f : 8.0f).w(pct(100.0f));
         for (const std::string& preset : presets) {
             const bool active = preset == hex;
             Element swatch = div()
                                  .grow(1.0f)
-                                 .h(px(40.0f))
+                                 .h(px(compact ? 20.0f : 40.0f))
                                  .bg(color_from_hex(preset))
-                                 .rounded(9.0f)
+                                 .rounded(compact ? 5.0f : 9.0f)
                                  .border(active ? 2.0f : 1.0f,
                                          active ? Color{236, 236, 236, 255}
                                                 : Color{44, 44, 44, 255});

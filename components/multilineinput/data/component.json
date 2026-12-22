@@ -89,5 +89,9 @@
     "scrollbar_track_glass_cursor_light": { "type": "boolean", "default": true },
     "scrollbar_track_glass_mirror": { "type": "number", "default": 1 },
     "scrollbar_track_glass_shadow": { "type": "number", "default": 1 }
+  },
+  "animations": {
+    "hover": "multilineinput/feedback/hover_lift",
+    "enter": "multilineinput/enter/grow_in"
   }
 }

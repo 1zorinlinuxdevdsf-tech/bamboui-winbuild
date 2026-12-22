@@ -330,8 +330,17 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         let gy = in.shadow.y + in.shadow.w;
         let s_half = max(half + vec2<f32>(gx, gy), vec2<f32>(0.0));
         let s_radius = max(in.radius + vec4<f32>(min(gx, gy)), vec4<f32>(0.0));
-        let ds = sd_rounded_box(p - vec2<f32>(in.shadow2.x, in.shadow2.y),
-                                s_half, s_radius);
+        // Specialised rounded-box SDF for the shadow core: identical to
+        // sd_rounded_box_power(power = 0), but the straight-edge and interior
+        // cases skip length()/sqrt entirely.
+        let ps = p - vec2<f32>(in.shadow2.x, in.shadow2.y);
+        let sr = select(select(s_radius.x, s_radius.w, ps.y > 0.0),
+                        select(s_radius.y, s_radius.z, ps.y > 0.0),
+                        ps.x > 0.0);
+        let rr = min(sr, min(s_half.x, s_half.y));
+        let sq = abs(ps) - s_half + vec2<f32>(rr);
+        let sm = max(sq.x, sq.y);
+        let ds = select(length(sq), sm, sq.x <= 0.0 || sq.y <= 0.0) - rr;
         let blur = max(in.shadow.x, 0.0);
         // Outside the falloff the coverage is exactly zero; skip the blend
         // entirely. Inside the core it is exactly one, so smoothstep is not

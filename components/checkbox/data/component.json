@@ -18,6 +18,8 @@
     "disabled": { "type": "boolean", "default": false }
   },
   "animations": {
-    "state": "checkbox/state/check"
+    "state": "checkbox/state/check",
+    "hover": "checkbox/feedback/hover_pop",
+    "press": "checkbox/feedback/press_squish"
   }
 }

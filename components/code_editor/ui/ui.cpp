@@ -81,6 +81,7 @@ Element build(Ui& ui, const CodeEditorProps& props_in) {
     if (props.name.empty()) props.name = "code_editor";
     EditorState& state = editor_state_for(props.name);
     sync_host_value(state, props_in.value);
+    publish_cursor_position(props.name, state);
     // Zoom scales the host's base size for everything built below (lines,
     // gutter, hit-testing, virtual row height); last_font_size tracks the
     // effective size so reveal/zoom math stays in built pixels.

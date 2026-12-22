@@ -190,6 +190,9 @@ void hash_style_full(Hasher& h, const Style& s) {
     h.shadows(s.shadows);
     h.f(s.anim_offset_x); h.f(s.anim_offset_y);
     h.f(s.anim_scale);
+    h.f(s.anim_scale_x); h.f(s.anim_scale_y);
+    h.f(s.anim_translate_pct_x); h.f(s.anim_translate_pct_y);
+    h.f(s.anim_rotate_deg); h.f(s.anim_skew_x_deg); h.f(s.anim_skew_y_deg);
     h.boolean(s.clip);
     h.boolean(s.icon_stretch);
     h.effect(s.effect);

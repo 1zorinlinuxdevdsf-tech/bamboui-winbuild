@@ -1,10 +1,12 @@
 #pragma once
+#include <bamboo/anim/CssTransitions.hpp>
 #include <bamboo/ui/cursor.hpp>
 #include <bamboo/ui/style.hpp>
 #include <bamboo/ui/text_run.hpp>
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -29,6 +31,18 @@ struct Rect {
         return px >= x && px < x + w && py >= y && py < y + h;
     }
 };
+
+// Logical-px tolerance used by overflow diagnostics (layout overlay, devtools
+// payload and textual inspector) so subpixel rounding is not reported.
+inline constexpr float kLayoutOverflowEpsilon = 0.5f;
+
+// True when a child rect extends past its parent rect by more than epsilon.
+[[nodiscard]] inline bool rect_overflows_parent(
+    const Rect& child, const Rect& parent, float epsilon = kLayoutOverflowEpsilon) {
+    return child.x < parent.x - epsilon || child.y < parent.y - epsilon ||
+           child.x + child.w > parent.x + parent.w + epsilon ||
+           child.y + child.h > parent.y + parent.h + epsilon;
+}
 
 // Clickable area of one inline link run, in window coordinates.
 struct LinkRegion {
@@ -124,6 +138,42 @@ struct PendingBinding {
     BindingSpec spec{};
 };
 
+// Paint fields a CSS schema v2 layer can overwrite. Captured once when a
+// node first takes CSS motion and restored before every sample so replace,
+// add/accumulate and fill-none see the built style as their underlying value.
+struct CssBasePaint {
+    bool valid = false;
+    float opacity = 1.0f;
+    Color bg{};
+    Color text_color{};
+    Color border_color{};
+    Radius4 radius{};
+    ShadowStack shadows{};
+    EffectKind effect_kind = EffectKind::None;
+    float effect_blur = 0.0f;
+    float anim_offset_x = 0.0f;
+    float anim_offset_y = 0.0f;
+    float anim_scale = 1.0f;
+    float anim_scale_x = 1.0f;
+    float anim_scale_y = 1.0f;
+    float anim_translate_pct_x = 0.0f;
+    float anim_translate_pct_y = 0.0f;
+    float anim_rotate_deg = 0.0f;
+    float anim_skew_x_deg = 0.0f;
+    float anim_skew_y_deg = 0.0f;
+};
+
+// Opt-in CSS transition state for a node with Element::transition(css) and a
+// hover style. Owned by the host and advanced per frame without a rebuild.
+struct CssHoverTransition {
+    Style from{};
+    Style to{};
+    Style current{};
+    double start = 0.0;
+    double duration_ms = 0.0;
+    bool active = false;
+};
+
 struct Node {
     NodeKind kind = NodeKind::Container;
     Style style{};
@@ -142,6 +192,14 @@ struct Node {
     std::vector<RectPaint> paint_rects{};
     // Raster image source. Empty for normal nodes; image components use this.
     std::string image_path{};
+    // Host-owned dynamic RGBA8 buffer (video frames, live previews). When set
+    // it wins over image_path; the renderer keeps one persistent texture per
+    // image_key and re-uploads only when image_generation changes.
+    std::shared_ptr<const std::vector<uint8_t>> image_rgba{};
+    int image_rgba_width = 0;
+    int image_rgba_height = 0;
+    uint64_t image_generation = 0;
+    std::string image_key{};
     ImageFit image_fit = ImageFit::Stretch;
     // Optional tint for icon_svg. Untinted icons keep every color from the SVG.
     Color icon_tint = colors::white;
@@ -319,16 +377,31 @@ struct Node {
     float hover_from = 0.0f;
     float hover_to = 0.0f;
     double hover_start = 0.0;
+    // Opt-in CSS transitions: declaration text + parsed list, and the running
+    // per-property hover blend (null unless the node opted in).
+    std::string transition_css{};
+    std::shared_ptr<const anim::TransitionList> transitions{};
+    std::shared_ptr<CssHoverTransition> hover_transition{};
+    // Base paint capture for schema v2 CSS keyframe layers.
+    CssBasePaint css_base{};
 
     // Paint-only action motion (the lift): the helper stores the runtime key
     // and the core samples it every frame, so the node never rebuilds to move.
     std::string motion_clip{};
     std::string motion_key{};
     bool motion_on_hover = false;
-    // Second motion slot used for press/click feedback on the same node.
+    // Second motion slot used for press feedback on the same node.
     std::string motion_press_clip{};
     std::string motion_press_key{};
     bool motion_on_press = false;
+    // Third motion slot: click/toggle feedback (pulse or target toggle).
+    std::string motion_click_clip{};
+    std::string motion_click_key{};
+    bool motion_on_click = false;
+    bool motion_click_toggle = false;
+    // Secondary general slot (enter/loop alongside a hover or another loop).
+    std::string motion_alt_clip{};
+    std::string motion_alt_key{};
 
     // Resolved during layout (inheritance from ancestors).
     uint32_t font = 0;
@@ -344,6 +417,9 @@ struct Node {
     float measure_avail_h = -1.0f;
     // How many times this node was measured in the frame (profiling aid).
     uint32_t measure_calls = 0;
+    // Marks this subtree as dirty for layout::relayout_dirty(): only marked
+    // subtrees inside a definite-size ancestor are measured/arranged again.
+    bool layout_dirty = false;
 
     // Vertical scroll state resolved by layout. offset is a content-space
     // position in logical pixels, not a normalized fraction.

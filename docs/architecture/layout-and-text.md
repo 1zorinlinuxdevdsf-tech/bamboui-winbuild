@@ -2,7 +2,7 @@
 title: "Layout y texto"
 group: architecture
 order: 30
-summary: "Los dos pases de layout (medir con memo, colocar) sobre flex/block/grid, y la pila de texto: FreeType + HarfBuzz + ICU, fuente embebida con fallback, runs y medición."
+summary: "Los dos pases de layout (medir con memo por ancho+alto, colocar con sizing compartido y arena por pase) sobre flex/block/grid, relayout por subárboles sucios y la pila de texto: FreeType + HarfBuzz + ICU, fuente embebida con fallback, runs y medición."
 ---
 
 # Layout y texto
@@ -17,20 +17,48 @@ subárbol muchas veces al mismo ancho es el coste caliente de cualquier frame.
 sobre el `Frame`:
 
 1. **Medir** — tamaños intrínsecos bottom-up. Un nodo se re-mide solo si su
-   ancho disponible cambió desde la última visita (el memo guarda generación,
-   ancho y llamantes por nodo): el wrap y el camino de filas re-miden hijos
-   varias veces al mismo ancho, y la segunda visita es un no-op.
+   par `(avail_w, avail_h)` exacto cambió desde la última visita (el memo
+   guarda generación, ancho, alto y contador `measure_calls` por nodo): el
+   wrap y el camino de filas re-miden hijos varias veces al mismo tamaño, y la
+   segunda visita es un no-op. Incluir `avail_h` endurece el memo para
+   contenedores wrap en columna (su capacidad de línea depende del alto
+   disponible); la comparación float es exacta a propósito para no pagar
+   epsilon por visita.
 2. **Colocar** — rects finales dentro del viewport, con la herencia resuelta
    (fuente, tamaño y color de texto efectivos, baseline del primer hijo en
    flujo para alinear por baseline).
 
+Medir y colocar comparten la misma pasada de sizing (`FlexItem` +
+`resolve_flex_line` en `src/layout/layout.cpp`): bases con `basis`, grow y
+shrink CSS-compatible (todos los ítems flex participan con `shrink * base`
+default 1 y piso `min_w/min_h`, con reparto iterativo si alguno se congela;
+`shrink(0)` opta por no encoger; los contenedores con scroll quedan exentos
+para conservar el tamaño natural de su contenido). Así measure y arrange no
+duplican la lógica de shrink/grow.
+
 Modos de contenedor (`Display`): **flex** (el default: row/column, wrap,
-grow/shrink/basis, gap, align/justify, orden estable, posición absoluta,
-capas de solape explícitas), **block** (flujo vertical CSS: hijos apilados a
-ancho completo) y **grid** (tracks px/fr/auto hasta 12, colocación 0-based con
-spans, y auto-fill tipo repeat(auto-fill, minmax(min, 1fr))). Los porcentajes
-se resuelven contra el espacio definido del padre; aspect-ratio deriva el
-eje auto desde el definido.
+grow/shrink/basis, gap, align/justify, orden estable, posición relativa y
+absoluta contra el padding box, capas de solape explícitas), **block** (flujo
+vertical CSS: hijos apilados a ancho completo) y **grid** (tracks px/fr/auto
+hasta 12, colocación 0-based con spans, y auto-fill tipo
+repeat(auto-fill, minmax(min, 1fr))). Los porcentajes se resuelven contra el
+espacio definido del padre; aspect-ratio deriva el eje auto desde el definido.
+`Length::Fit` / `Element::fit_content()` explicitan el ajuste al contenido sin
+stretch en el eje cruzado.
+
+El scratch de un pase vive en una arena encadenada por bloques
+(`ScratchArena`/`LayoutScratch`, thread_local y reutilizada entre pases):
+las arrays de flow, bases, crosses, rects, wrap y grid salen de ahí con
+`ScratchGuard` para reutilizar memoria entre hermanos, y el bitmap de
+ocupación de grid se conserva con capacidad; en régimen no hay allocations de
+heap en measure/arrange (medido por `bamboo_layout_bench`, ver
+[Layout](../guides/layout.md#medir-el-motor)).
+
+Para cambios localizados, `layout::relayout_dirty()`(`<bamboo/ui/layout.hpp>`)
+re-layoutea solo los subárboles marcados con `Element::layout_dirty()`
+(buscando su ancestro con ancho y alto definidos), sin re-medir hermanos no
+sucios; el camino retenido automático sigue usando `relayout_subtree()` para
+sus raíces fijas. Detalles y límites en [Layout](../guides/layout.md).
 
 El scroll **no** pasa por aquí en régimen: la rueda anima un objetivo y
 `step_scroll` desplaza los rects ya colocados de cada viewport en
@@ -103,7 +131,8 @@ El costo por frame no debe escalar con el tamaño de la ventana:
   el wrap se rehace por ancho desde avances cacheados. La búsqueda de
   fuentes es por mapa ordenado (`lower_bound`), no lineal sobre el registro.
 - **Medida**: el memo de layout reusa mediciones de una línea ya medida en
-  la misma generación; las pasadas flex no re-miden lo idéntico.
+  la misma generación y clave `(avail_w, avail_h)`; las pasadas flex no
+  re-miden lo idéntico y la arena de scratch evita alocar arrays por nodo.
 - **Scroll virtualizado**: la ventana se reconstruye al salir del overscan
   declarado (`virtual_overscan_rows`, 24 en el editor; default 12). El
   patrón de host es leer `ui.scroll_offset(key)` al construir y recortar
@@ -184,8 +213,10 @@ El costo por frame no debe escalar con el tamaño de la ventana:
 
 ## Límites
 
-- Flex es un subconjunto, suficiente para apps reales pero no CSS completo:
-  sin márgenes negativos de verdad ni alineaciones exóticas del spec.
+- Flex/block/grid son un subconjunto suficiente para apps reales pero no CSS
+  completo: sin márgenes negativos de verdad, sin `position: fixed` ni
+  alineaciones exóticas del spec; el shrink CSS cubre el eje principal de
+  flex (wrap incluido) y deja el scroll exento.
 - Un solo estilo de shaping por run (peso/cursiva del run); el color y los
   chips de fondo son pintura, no afectan a la medición.
 
