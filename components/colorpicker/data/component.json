@@ -9,6 +9,7 @@
     "width": { "type": "number", "default": 280 },
     "show_alpha": { "type": "boolean", "default": false },
     "show_presets": { "type": "boolean", "default": true },
+    "compact": { "type": "boolean", "default": false },
     "alpha": { "type": "number", "default": 1.0 },
     "state_key": { "type": "string", "default": "colorpicker" }
   },

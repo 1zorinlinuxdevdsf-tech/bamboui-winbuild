@@ -183,22 +183,30 @@ cadencia, así el loop no despierta frames de más.
 La galería `examples/anim_gallery/` (`bamboo_anim_gallery_example`) recorre
 `ui.anim().clips()` y muestra cada clip sobre **el componente real de su
 ámbito**: `build_real_component()` en `examples/anim_gallery/view.cpp`
-instancia el componente del registro (`ui.components().create(scope, ...)`)
-o la API tipada que lo requiere (select/contextmenu con filas reales,
-dynamicimage con textura viva, etc.) con props y contenido de ejemplo
-(checkbox/switch/slider con estado controlado, input/multiline editables,
-code_editor con caret/caret_line, terminal con comando real, imagecontainer/
-gifviewer con assets del repo, icon/shapes/titlebar/scroll/markdown/effects/
-containers/overlay/tooltip reales). Un clip nuevo en `animations/<scope>/`
-usa automáticamente el componente real de su scope sin tocar C++; para
-`global` se elige un componente real representativo según
-`role`/`trigger`/canales. El clip del JSON se aplica con los helpers de
-`Motion.hpp` (hover, press, click, loop, entrada) sobre una capa wrapper, o
-se consume internamente cuando el componente ya lo cablea (estado de
-checkbox/switch/slider, caret del editor, dots de resize, botones de
-titlebar, panel de select). Cada tarjeta conserva botón «Reproducir»,
-auto-play global y pestañas por ámbito; el panel superior muestra componentes
-reales con interacción. Las capturas de evidencia viven en
+instancia el componente del registro o la API tipada que lo requiere
+(select/contextmenu con filas reales, dynamicimage con textura viva, etc.)
+con props y contenido de ejemplo (checkbox/switch/slider con estado
+controlado, input/multiline editables, code_editor con caret/caret_line,
+terminal con comando real, imagecontainer/gifviewer con assets del repo,
+icon/shapes/titlebar/scroll/markdown/effects/containers/overlay/tooltip
+reales). Un clip nuevo en `animations/<scope>/` usa automáticamente el
+componente real de su scope sin tocar C++; para `global` se elige un
+componente real representativo según `role`/`trigger`/canales.
+
+La galería usa un **tema local monocromo** (`anim_gallery::theme()`, con la
+paleta negra y grises en constantes nombradas de `view.hpp`) sin tocar el
+tema global de BamboUI, y una grilla de tres columnas con tarjetas de altura
+fija (escenario de 156 px, descripción de cuatro líneas, inspiración y pie
+con metadatos + «Reproducir»). Cada tarjeta aplica el clip del JSON con los
+helpers de `Motion.hpp` sobre una capa wrapper, o lo consume internamente
+cuando el componente ya lo cablea (estado de checkbox/switch/slider, caret
+del editor, dots/cápsula de resize, botones de titlebar, panel de select).
+Los clips de salida, hover de estilo y demo interno hacen ida y vuelta para
+que «Reproducir» y el auto-play no dejen poses pegadas; el auto-play usa una
+sola cadena de ticks con generación. Las pestañas por ámbito van en una sola
+fila desplazable con flechas y barra horizontal, y el panel superior
+compacto muestra componentes reales interactivos (button, checkbox, switch,
+slider, input y code_editor). Las capturas de evidencia viven en
 `examples/anim_gallery/screenshots/`.
 
 Reglas para quien edita clips: un clip de scope switch/target switch solo puede sonar dentro del switch (todo lo demás lleva target asterisco); sin `duration_ms` la duración sale de los frames ((frames menos 1) dividido por tick_rate); y los ids son globales — si collides, renombra, no dupliques.

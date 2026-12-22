@@ -50,6 +50,13 @@ NodeId Frame::create(NodeKind kind, std::string_view text) {
     n.text.assign(text);
     n.icon_svg.clear();
     n.image_path.clear();
+    // A recycled slot must not inherit the previous tenant's raster image:
+    // its owner cleared image_path, but the dynamic buffer kept rendering.
+    n.image_rgba.reset();
+    n.image_rgba_width = 0;
+    n.image_rgba_height = 0;
+    n.image_generation = 0;
+    n.image_key.clear();
     n.image_fit = ImageFit::Stretch;
     n.icon_tint = colors::white;
     n.icon_tinted = false;

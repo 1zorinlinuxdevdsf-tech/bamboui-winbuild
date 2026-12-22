@@ -18,7 +18,7 @@ WindowOptions bamboo_app_window() {
     return options;
 }
 
-Theme bamboo_app_theme() { return Theme::dark(); }
+Theme bamboo_app_theme() { return anim_gallery::theme(); }
 
 int main() {
     return App::run(bamboo_app_window(), bamboo_app_theme(), anim_gallery::build);

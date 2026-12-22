@@ -33,6 +33,7 @@ Tabla generada desde `components/colorpicker/data/component.json`: tipo y defaul
 | `width` | number | `280` |
 | `show_alpha` | boolean | `false` |
 | `show_presets` | boolean | `true` |
+| `compact` | boolean | `false` |
 | `alpha` | number | `1.0` |
 | `state_key` | string | `"colorpicker"` |
 

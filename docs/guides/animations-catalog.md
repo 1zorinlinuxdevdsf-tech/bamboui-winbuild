@@ -21,9 +21,11 @@ ejemplo; para `global` se usan componentes reales representativos (button,
 containers, shapes, text). El clip del JSON anima ese componente real
 (wrapper con `Motion.hpp` para hover/press/click/loop/entrada, estado real en
 checkbox/switch/slider, caret real en code_editor, o geometría dirigida para
-`exit`) con «Reproducir», auto-play y pestañas por ámbito; el test
-`tests/anim_test.cpp` comprueba que cada clip existe, se parsea, está
-referenciado por su componente y se reproduce de forma determinista.
+`exit`) con «Reproducir», auto-play y pestañas por ámbito en una fila
+desplazable; la galería viste todo con un tema local monocromo (negro y
+grises) y tarjetas de altura uniforme. El test `tests/anim_test.cpp`
+comprueba que cada clip existe, se parsea, está referenciado por su
+componente y se reproduce de forma determinista.
 
 ```bash
 cmake --build build -j2 --target bamboo_anim_gallery_example bamboo_anim_tests
