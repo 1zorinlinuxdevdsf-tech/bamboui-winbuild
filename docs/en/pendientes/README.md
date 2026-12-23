@@ -1,0 +1,27 @@
+---
+title: "Pending work"
+group: pendientes
+order: 0
+summary: "Future work that is decided but not implemented yet, with its rationale and decision gate."
+---
+
+# Pending work
+
+Things investigated and **deliberately half-decided**: there is a plan, but the evidence or the moment to build them is missing. Nothing here is promised as available today.
+
+| Document | Status |
+| --- | --- |
+| [Per-component loading (dlopen)](carga-por-componente.md) | Pending — step 1 (deferred parsing + entry) is already done; this is step 2, blocked until we measure whether it pays off. |
+| [Liquid glass](liquid-glass.md) | Implemented — port of the single-lens path with real mips, mirror, cursor light, and hover; cohesion, droplets, radial/bezel bends, and non-rectangular shapes remain. |
+| [Obsidian / NSH-level Markdown](markdown.md) | Plan — phases 1–3 delivered (`markdown` component: parser, renderer, extensions, streaming); per-block virtualization and Live Preview remain. |
+| [App effects: roadmap](effects-roadmap.md) | Research + priorities: vibrancy/materials, grain/dither, shimmer, border beam, inner shadow, glow, edge fade, spotlight, mesh gradients, and the rest. No code. |
+
+## Already done on this line
+
+Efficient component loading already has two steps in the core:
+
+1. Each component's C entry is called only on its first `create(id)`.
+2. The JSON manifest is not parsed in `install` either: it is parsed on first use.
+3. The remaining manifests are pre-parsed after loading the app (`preload_parsed()` scheduled after the first frame), outside the startup path.
+
+The linked document describes the possible third step (loadable modules) and why it is not done yet.

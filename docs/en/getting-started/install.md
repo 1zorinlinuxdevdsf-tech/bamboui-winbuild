@@ -1,0 +1,175 @@
+---
+title: "Installation"
+group: start
+order: 10
+summary: "Real build requirements, Dawn modes, how to build the examples, and how to install libbamboo to link it from another app."
+---
+
+# Installation
+
+BamboUI builds with CMake and produces **one** shared library: `libbamboo.so`. Everything it needs (Dawn, GLFW, HarfBuzz, the baked glyph atlas, and the Inter font) is inside it, so a consuming app only links against that library. This is how it is declared in `CMakeLists.txt`.
+
+## Requirements
+
+| Piece | Why |
+| --- | --- |
+| CMake ≥ 3.22 | `cmake_minimum_required(VERSION 3.22)` in `CMakeLists.txt`. |
+| Ninja (recommended) | The repo README uses it; any generator works, but hot-reload directly invokes the generator's tool. |
+| C++20 compiler | `CMAKE_CXX_STANDARD 20` with `CXX_STANDARD_REQUIRED ON`. |
+| GLFW 3 | Window. It may be vendored/found at build time (see `cmake/Dependencies.cmake`). |
+| HarfBuzz + FreeType | Text shaping and rasterization. |
+| ICU (`icu-uc`, `icu-i18n`) | Unicode segmentation, line breaks, and bidi. |
+| Dawn (WebGPU) | The renderer. See "Dawn" below. |
+| Python 3 (optional) | Only for the `bench` target (`tools/bench.py`). |
+
+Optional dependencies, silently detected if present (see `cmake/Dependencies.cmake`):
+
+- **libwebp / libtiff** — extra decoders unless vendoring is forced. PNG/JPEG/SVG work with the built-in decoders.
+- **Development Clang/LLVM** — enables the in-process hot-reload REPL (`BAMBOO_HOT_REPL`). Without it, hot-reload still works through the slow path (module build + swap).
+
+## Building
+
+The repo driver selects the platform and avoids repeating CMake flags:
+
+```bash
+./build.sh --linux          # libbamboo.so nativo      -> build/
+./build.sh --windows        # bamboo.dll cross-MSVC    -> build-win-msvc/
+./build.sh --both           # las dos
+./build.sh --linux --test   # compila y corre las suites headless
+./build.sh --windows --test # compila y corre bamboo_tests.exe en Wine
+```
+
+Manual mode is still available:
+
+```bash
+cmake -S . -B build -G Ninja
+cmake --build build -j8
+```
+
+This leaves the following in `build/`, among others:
+
+| Binary | What it is |
+| --- | --- |
+| `bamboo_text_example` | The component gallery from `examples/text/` (one card per component). |
+| `bamboo_discord_example` | Discord replica in `examples/discord_example/`. |
+| `bamboo_border_resize_example` | The border between panels turned into a resize handle (`examples/border_resize/`). |
+| `bamboo_layout_system_example` | Conditional target: CMake only adds it if `examples/layout_system/app/main.cpp` exists (guarded with `if(EXISTS…)`); that folder is **not in this tree**, so a clean build does not produce it (a previous binary may be left at the repo root). |
+| `bamboo_devtools` | The inspector: just another BamboUI app (`apps/devtools/`). |
+| `libbamboo.so` | The library. |
+
+Each example copies `assets/` next to its executable in a `POST_BUILD` step, because sample images are referenced by relative path. Your app may not need assets on disk: the font and atlas are embedded in the library.
+
+### Windows from Linux
+
+`--windows` uses the MSVC cross toolchain (`clang --target=x86_64-windows-msvc`
++ xwin SDK). It requires:
+
+- `.win-deps/toolchain/LLVM-23.1.7-Linux-X64/bin/clang` and `clang++`, plus the
+  xwin SDK in `.win-deps/` (machine dependencies, not versioned).
+- Static Dawn for Windows in `third_party/dawn-win/`.
+- FreeType/zlib/ICU MSVC in `.win-deps/deps-msvc/`.
+
+The artifacts land in `build-win-msvc/bamboo.dll`, `bamboo.lib`, and
+`bamboo_treesitter.lib`. The script fails with an explicit message if the
+toolchain or Dawn for Windows is missing.
+
+## Dawn: where WebGPU comes from
+
+The cache variable `BAMBOO_DAWN_MODE` decides the source, in this order (`cmake/Dependencies.cmake`):
+
+- `local` (default) — `third_party/dawn`. If absent, CMake automatically switches to downloading.
+- `download` — downloads the pinned prebuilt (`BAMBOO_DAWN_TAG` / `BAMBOO_DAWN_URL`) on first configure.
+- `system` — system `find_package(Dawn)`.
+
+```bash
+cmake -S . -B build -DBAMBOO_DAWN_MODE=system
+cmake -S . -B build -DBAMBOO_DAWN_MODE=download
+```
+
+Dawn targets Vulkan, D3D12, Metal, and browser according to the README; in this tree the tested and present path is Linux + Vulkan.
+
+## Installing to link from another app
+
+```bash
+cmake --install build --prefix /ruta/bambo
+# tu app compila con: -I/ruta/bambo/include -L/ruta/bambo/lib -lbamboo
+```
+
+This leaves exactly the headers + `libbamboo.so` (+ the `.pc` generated from `cmake/bamboo.pc.in`). There are no assets to copy: the Inter font and glyph atlas are baked into the library (see [Renderer](../architecture/renderer.md)).
+
+If your app does not use CMake, link the library and add `include/` (and the build's generated directory, if you compile against the tree without installing).
+
+## Limits
+
+- The tree is tested on **Linux** (X11/Wayland). We do not document platforms as available that the tree does not exercise.
+
+## Windows (cross-compile from Linux)
+
+BamboUI builds and links `bamboo.dll` on Windows with the **MSVC ABI** target
+(clang in MSVC mode + `lld-link`), which is the same one consumed by an app
+built with Visual Studio. MinGW/GCC does **not** work for this path: the
+prebuilt Dawn for Windows is an MSVC static library, and its ABI (mangling
++ SEH) does not mix with GCC.
+
+Pieces required on disk (outside the tree, under `.win-deps/`):
+
+- **Windows Dawn**: same tag as the Linux one
+  (`BAMBOO_DAWN_TAG`, see `cmake/Dependencies.cmake`), asset
+  `…-windows-latest-Release.tar.gz`, extracted into `third_party/dawn-win/`.
+  It ships `lib/webgpu_dawn.lib` (static, `/MD` runtime).
+- **Windows SDK + CRT**: [xwin](https://github.com/Jake-Shadle/xwin) splat
+  (`xwin-sdk/`). Headers are consumed through a case-insensitive mirror
+  (`xwin-sdk-ci/`): the SDK uses canonical uppercase names (`Windows.h`) and
+  Linux hosts are case-sensitive, so a lowercase variant symlinked for each
+  header is needed.
+- **FreeType and zlib MSVC** in `.win-deps/deps-msvc/` (same ABI and runtime).
+- **ICU MSVC**: built with its `configure` pointing at the MSVC toolchain
+  (`--host=x86_64-windows-msvc --with-cross-build=<host-build>`),
+  with static data. It lands in `.win-deps/deps-msvc/`.
+- **LLVM ≥ 19** (current STL headers require Clang 19+ for MSVC mode; the
+  official 23.1.7 tarball was used in `.win-deps/toolchain/`).
+
+Everything is aligned to **`/MD`** (`MultiThreadedDLL`), which is the runtime
+of the prebuilt Dawn: mixing `/MT` with `/MD` breaks linking with
+`/failifmismatch: RuntimeLibrary`.
+
+Commands (from the repo root):
+
+```bash
+CL=$PWD/.win-deps/toolchain/LLVM-23.1.7-Linux-X64/bin
+export PATH=$CL:$PATH
+export PKG_CONFIG_LIBDIR=$PWD/.win-deps/deps-msvc/lib/pkgconfig:$HOME/vcpkg/installed/x64-mingw-static/lib/pkgconfig
+cmake -S . -B build-win-msvc \
+    -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/windows-msvc.cmake \
+    -DCMAKE_C_COMPILER=$CL/clang -DCMAKE_CXX_COMPILER=$CL/clang++ \
+    -DBAMBOO_DAWN_ROOT=$PWD/third_party/dawn-win -DBAMBOO_DAWN_MODE=local \
+    -DPKG_CONFIG_EXECUTABLE=/usr/bin/pkg-config
+cmake --build build-win-msvc -j4 --target bamboo bamboo_tests
+WINEPREFIX=/tmp/winepref wine build-win-msvc/bamboo_tests.exe
+```
+
+Platform notes:
+
+- The DLL **exports everything** via `bamboo_exports_msvc.def` (generated
+  from object `T` symbols). There are no `dllexport` annotations in the
+  code; when a Windows DLL is published, a public curated `.def` must be
+  provided instead of the automatic one.
+- `BAMBOO_HOT_REPL` is OFF by default in the MSVC cross build (no linked
+  clang); hot-reload works via the system build path.
+- Custom titlebar window icons come from the OS font
+  (**Segoe MDL2 Assets**: minimize E921, maximize E922, restore
+  E923, close E8BB), with no hardcoded SVGs — just like Electron/DWM.
+  On Linux that same component still uses the system theme icons
+  (`find_system_icon`) and SVGs only as a last-resort fallback.
+- Runtime required when running: `MSVCP140.dll`/`VCRUNTIME140.dll` +
+  family (on a Windows without the redistributable they must be deployed next
+  to the exe, as the scrakk package does).
+
+Verified: `bamboo_tests.exe` passes under Wine, and `scrakk-studio-n.exe`
+built against this DLL starts on the host's Windows 11 IoT LTSC VM
+(in QEMU, `~/VMs/win11-iot`).
+
+## Next steps
+
+- [Quick start](quickstart.md) — the first window.
+- [Development setup](../contributing/setup.md) — tests and benchmarks.

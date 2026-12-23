@@ -1,0 +1,75 @@
+---
+title: "Development setup"
+group: dev
+order: 10
+summary: "Build the tree, run the real ctest suites (text_break, layout, retained, hot_reload, repl_reload…) and benchmark targets, with the flags that matter."
+---
+
+# Development setup
+
+```bash
+cmake -S . -B build -G Ninja
+cmake --build build -j8
+ctest --test-dir build --output-on-failure
+```
+
+## Targets produced by the build
+
+Declared in `CMakeLists.txt`:
+
+| Target | What it is |
+| --- | --- |
+| `bamboo` (alias `BambooUI::bamboo`) | The shared library itself: `libbamboo.so` with everything inside. |
+| `bamboo_text_example` | Component gallery (the one this doc cites). With hot-reload, its view also compiles as the `bamboo_text_example_ui` module. |
+| `bamboo_discord_example` | Multi-column Discord replica. |
+| `bamboo_border_resize_example` | Minimal resize between two panels. |
+| `bamboo_layout_system_example` | Full example IDE, **conditional**: only if `examples/layout_system/app/main.cpp` exists in the tree (absent today; CMake guards it with `if(EXISTS…)`). |
+| `bamboo_devtools` | The inspector binary (its own process). |
+| `bamboo_layout_tests` | Dedicated layout engine suite (also via `ctest -R layout`). |
+| `bamboo_layout_bench` | Layout microbench (allocations/bytes/ms per pass); see [Layout](../guides/layout.md#measuring-the-engine). |
+| `bamboo_wise_port` | Only if `BAMBOO_HOT` is enabled and `BAMBOO_WISE_PAGE` exists: the port example with reload. |
+| `bamboo_bake_glyph_atlas` | Internal tool: bakes the glyph atlas at build time (not meant to be used by hand). |
+| `bench` | Runs `tools/bench.py` on the built binaries (if Python 3 is available). |
+
+## Tests
+
+Several executables, registered in CTest in `CMakeLists.txt`:
+
+| ctest test | Source | What it exercises |
+| --- | --- | --- |
+| `text_break` | `tests/text_break_test.cpp` | Layout/text smoke tests without a window or GPU: builds trees with a test Ui, runs the real layout pass, and checks rects, breaks, and components. |
+| `layout` | `tests/layout_test.cpp` | Headless layout engine: CSS shrink default/`shrink(0)`/scroll exempt, grow+basis, min/max, percentages, wrap, grid, absolute/relative with padding box, aspect-ratio, auto-margins, `fit_content`, measure memo with `avail_h`, and relayout of dirty subtrees. |
+| `retained` | `tests/retained_test.cpp` | Retained scene, change classification, incremental layout of fixed boxes, and bindings. |
+| `hot_reload` | `tests/hot_reload_test.cpp` | Compiles real modules at runtime, edits the source, recompiles, and swaps: the same path as a window on save. |
+| `repl_reload` | `tests/repl_reload_test.cpp` | Only with BAMBOO_HOT and REPL available: opens a session against the example's real sources, edits a declaration, and checks that only the changed part was re-parsed and that a broken save rolls back. |
+
+`text_break`, `layout`, `retained`, and the effects/cursor/markdown tests always run. `hot_reload` and `repl_reload` depend on `BAMBOO_HOT` (and the latter on the in-process compiler): if your build omits them, ctest says so in the list instead of failing silently.
+
+To iterate quickly on text/layout without opening a window:
+
+```bash
+cmake --build build --target bamboo_tests && ./build/bamboo_tests
+```
+
+## Flags you will want by hand
+
+- `-DBAMBOO_DAWN_MODE=system|download` — Dawn source (see [Installation](../getting-started/install.md)).
+- `-DBAMBOO_HOT=OFF` — plain binaries without a reloadable module.
+- `-DBAMBOO_HOT_REPL=OFF` — hot-reload only via module build.
+- `-DBAMBOO_CLANG_ROOT=<path>` — LLVM/Clang installation for the in-process REPL.
+- At runtime: `BAMBOO_DEVTOOLS=1`, `BAMBOO_BENCH=1`, and the traces in
+  [Environment variables](../reference/environment-variables.md).
+
+## Porter: its own build
+
+The porter is a separate CMake project inside the tree:
+
+```bash
+cmake -S port -B port/build && cmake --build port/build
+port/tests/run.sh        # diff dorado + chequeo de sintaxis en ambos modos
+```
+
+## Next steps
+
+- [Architecture rules](architecture-rules.md) — the repo invariants.
+- [Benchmarks](../guides/benchmarks.md) — measuring startup fairly.
