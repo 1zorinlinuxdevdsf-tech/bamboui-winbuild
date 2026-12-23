@@ -376,7 +376,7 @@ no contiene nodos `custom_paint`, efectos WGSL nuevos ni Canvas/Scene3D, y los
 
 - [Devtools](devtools.md) — inspeccionar el árbol que el benchmark midió.
 - [Setup de desarrollo](../contributing/setup.md) — tests y targets disponibles.
-- [BamboUI vs GPUI](../benchmarks/vs/gpui.md) — comparativa medida con apps idénticas: arranque, CPU y RAM completa.
-- [BamboUI vs egui](../benchmarks/vs/egui.md) — comparativa medida con apps idénticas: arranque, CPU en reposo y a 60 Hz, y RAM completa.
-- [BamboUI vs iced](../benchmarks/vs/iced.md) — comparativa medida con apps idénticas: arranque, CPU en reposo y a 60 Hz, y RAM completa (backend OpenGL documentado).
-- [BamboUI vs Rune](../benchmarks/vs/rune.md) — comparativa medida con apps idénticas: arranque, CPU en reposo y a 60 Hz, y RAM completa (pre-release, Vulkan).
+- [BamboUI vs GPUI](../benchmarks/vs/gpui/gpui.md) — comparativa medida con apps idénticas: arranque, CPU y RAM completa.
+- [BamboUI vs egui](../benchmarks/vs/egui/egui.md) — comparativa medida con apps idénticas: arranque, CPU en reposo y a 60 Hz, y RAM completa.
+- [BamboUI vs iced](../benchmarks/vs/iced/iced.md) — comparativa medida con apps idénticas: arranque, CPU en reposo y a 60 Hz, y RAM completa (backend OpenGL documentado).
+- [BamboUI vs Rune](../benchmarks/vs/rune/rune.md) — comparativa medida con apps idénticas: arranque, CPU en reposo y a 60 Hz, y RAM completa (pre-release, Vulkan).

@@ -22,9 +22,9 @@ Primitivas: `div()` (contenedor), `row()` (div en fila),
 
 `flex()` / `flex_row()`, `flex_col()`, `grow(v)`,
 `shrink(v)` (default 1; `shrink(0)` opt-out), `basis(len)`, `wrap()` / `nowrap()`
-`items(Align)` + items_start/center/end/stretch/baseline()`
-`justify(Justify)` + justify_start/center/end/between()`
-`gap(v)` + gap_1..gap_6()` (4 a 24 px por paso de 4)
+`items(Align)` + `items_start/center/end/stretch/baseline()`
+`justify(Justify)` + `justify_start/center/end/between()`
+`gap(v)` + `gap_1..gap_6()` (4 a 24 px por paso de 4)
 
 ## Block, grid y orden
 
@@ -40,7 +40,7 @@ Primitivas: `div()` (contenedor), `row()` (div en fila),
 `full_width()`, `fit_content()`, `fit_width()`, `fit_height()` (intención
 explícita `Length::Fit`, no se estiran en el eje cruzado), `aspect_ratio(v)`,
 `min_w/min_h(len)`, `max_w/max_h(len)`
-`p/px/py/pt/pr/pb/pl(v)` + p_1/p_2/p_3/p_4/p_5/p_6/p_8()`
+`p/px/py/pt/pr/pb/pl(v)` + `p_1/p_2/p_3/p_4/p_5/p_6/p_8()`
 `m(v)`, `mx(v)`, `my(v)`
 
 ## Posición y capas
@@ -60,7 +60,7 @@ fallback en [Layout](../guides/layout.md#relayout-incremental-por-subárboles-su
 ## Pintura
 
 `bg(color)`, `bg_gradient(from, to, angle)` (0 = izq→der, 90 = arriba→abajo)
-`opacity(v)`, `clip()`, `rounded(v)` + rounded_full/sm/md/lg/xl()`
+`opacity(v)`, `clip()`, `rounded(v)` + `rounded_full/sm/md/lg/xl()`
 `rounded_tl/tr/br/bl(v)`, `superellipse(power)`
 `border(width, color)`, `border_color(color)`
 `effect(Effect)`, `blur(sigma)`, `blur_mask(top, bottom)`, `liquid_glass(LiquidGlass)` (cristal con refracción) y `grain(Grain)` / `grain(intensity, scale, dither, speed)` (grano + dithering post-contenido) y `border_beam(BorderBeam)` (borde degradado animado con glow) y `vibrancy(sigma, Vibrancy)` (blur + saturación/brillo/contraste/tinte; ver [Effects](../components/effects.md)). Para post-procesos WGSL data-driven usa `element.effect(effects::make_post_effect(id, numbers, colors))` o el helper `effects::post_process(element, id, numbers, colors)` (ver [Efectos custom](../guides/custom-effects.md))

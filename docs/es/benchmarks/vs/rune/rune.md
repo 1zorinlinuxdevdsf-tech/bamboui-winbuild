@@ -520,15 +520,15 @@ los de la corrida anterior (loader completo) en
 
 ## Ver también
 
-- [Guía de benchmarks de BamboUI](../../guides/benchmarks.md) — fases de
+- [Guía de benchmarks de BamboUI](../../../guides/benchmarks.md) — fases de
   arranque, `BAMBOO_BENCH` y cómo interpretar el warm start.
-- [BamboUI vs GPUI](gpui/gpui.md) — comparativa medida con apps idénticas:
+- [BamboUI vs GPUI](../gpui/gpui.md) — comparativa medida con apps idénticas:
   arranque, CPU y RAM completa.
-- [BamboUI vs egui](egui/egui.md) — comparativa medida con apps idénticas:
+- [BamboUI vs egui](../egui/egui.md) — comparativa medida con apps idénticas:
   arranque, CPU y RAM completa (wgpu/Vulkan hardware).
-- [BamboUI vs iced](iced/iced.md) — comparativa medida con apps idénticas:
+- [BamboUI vs iced](../iced/iced.md) — comparativa medida con apps idénticas:
   arranque, CPU y RAM completa (backend OpenGL documentado).
-- [Arquitectura: Renderer](../../architecture/renderer.md) — pipeline GPU de
+- [Arquitectura: Renderer](../../../architecture/renderer.md) — pipeline GPU de
   BamboUI.
 - Repositorio de Rune: <https://github.com/anomalyco/rune>.
 - Ejemplos usados: `examples/random_bench/` (BamboUI) y

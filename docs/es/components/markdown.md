@@ -96,79 +96,7 @@ defaults exactos de `components/markdown/data/component.json`:
 | `code_max_height` | number | `0` | Alto máximo con scroll |
 | `gfm` | boolean | `true` | Tablas, tareas, strike, autolinks, footnotes |
 | `obsidian` | boolean | `true` | Wikilinks, embeds, callouts, `==mark==`, tags, comentarios |
-| `math` | boolean | `true` | `$…---
-title: "Markdown (markdown)"
-group: components
-order: 225
-summary: "Vista de lectura de markdown de nivel Obsidian: parser CommonMark + GFM con extensiones (wikilinks, callouts, highlights, tags, math, frontmatter, footnotes), renderer por bloques con selección, código resaltado, tablas, outline con anclas y streaming incremental."
----
-
-# Markdown — `markdown`
-
-Un documento markdown completo, con la tipografía de lectura del tema y
-selección de texto real. El parser y el renderer viven en el componente; el
-core solo aporta primitivas (`text` con runs, `div`, `grid`, scroll).
-
-- Manifiesto: `components/markdown/data/component.json` (id `markdown`)
-- API tipada: `include/bamboo/components/markdown/MarkdownApi.hpp`
-- Modelo: `MarkdownDocument.hpp` · Props y eventos: `MarkdownTypes.hpp`
-- Implementación: `components/markdown/{syntax,logic,ui,api}/`
-- Ejemplo vivo: cards **Markdown**, **Markdown streaming** y **Markdown
-  outline** de `bamboo_text_example` (`examples/text/cards/markdown.cpp`)
-
-## Qué cubre
-
-| Bloque | Render |
-| --- | --- |
-| Párrafo y título (1–6) | Nodo de texto con runs; los títulos llevan ancla `key#slug` |
-| Listas ordenadas y con viñetas, anidadas | Fila con celda de marcador (chrome) + columna de contenido |
-| Task list `- [ ]` / `- [x]` | Casilla clicable; sin handler, el estado se guarda en `Ui` |
-| Cita | Barra lateral + contenido |
-| Callout `> [!tipo]± Título` | Caja tintada por tipo, icono, título y plegado |
-| `<details><summary>` | Caja plegable con resumen |
-| Código con fence e indentado | Caja con cabecera, lenguaje, **Copy**, scroll horizontal y resaltado |
-| Tabla GFM | `grid` de columnas iguales, cabecera tintada y alineación por columna |
-| Separador `---` | Línea de 1 px |
-| Math `$$…$$` | TeX convertido a Unicode, centrado |
-| Frontmatter YAML | Caja de propiedades clave/valor |
-| HTML de bloque | Se muestra como texto mono atenuado (no se ejecuta) |
-| Footnotes | Sección al final, numerada por orden de referencia |
-
-| Inline | Render |
-| --- | --- |
-| `**strong**`, `*em*`, `***ambos***`, `~~strike~~` | Peso, cursiva, tachado |
-| `==highlight==` | Fondo de marcador |
-| `` `code` `` | Fondo + familia monoespaciada (`TextRun::font_family`) |
-| `[texto](href)`, autolinks, URLs desnudas, referencias | Run de enlace con caja de hit y apertura por el sistema |
-| `[[nota#sección\|alias]]` | Enlace wiki (evento `LinkKind::Wiki`) |
-| `![[nota]]` | Embed resuelto por el host o chip de enlace |
-| `#tag` | Chip clicable (`LinkKind::Tag`) |
-| `$tex$` | Unicode (`α²`, `ℝ`, `√x`, `a⁄b`) |
-| `<kbd>`, `<sup>`, `<sub>`, `<mark>`, `<b>`, `<i>`, `<br>` | Estilo equivalente |
-| `:rocket:` y ~90 shortcodes | Emoji Unicode |
-| `&copy;`, `&#65;` | Entidades decodificadas |
-| Saltos duros y suaves | `\n` real / espacio |
-
-## Lo más simple
-
-```cpp
-#include <bamboo/components/markdown/MarkdownApi.hpp>
-
-Element doc = markdown::view(ui, readme);
-```
-
-El parse se cachea por fuente y opciones (`parse_cached`), así que llamarlo
-en cada build no vuelve a parsear si el texto no cambió.
-
-Por el registro, con las props del manifiesto:
-
-```cpp
-Element doc = ui.components().create(
-    "markdown", ui,
-    Props{}.set("source", readme).set("scroll", true).set("key", "readme"));
-```
-
- y `$…$` |
+| `math` | boolean | `true` | `$…$` y `$$…$$` |
 | `frontmatter` | boolean | `true` | YAML inicial |
 | `emoji` | boolean | `true` | `:shortcode:` |
 | `html` | boolean | `true` | Etiquetas inline conocidas y `<details>` |
@@ -545,8 +473,6 @@ Requisitos y límites:
 
 Límites que quedan:
 
-- **Edición por bloques, no conceal**: mientras editas ves el fuente del
-  bloque. Ocultar las marcas dentro del nodo editable es la fase 4 del plan.
 - **Edición por bloques, no conceal**: mientras editas ves el fuente del
   bloque. Ocultar las marcas dentro del nodo editable es la fase 4 del plan.
 - **Código con alto de línea uniforme** (no hay líneas de alto variable).

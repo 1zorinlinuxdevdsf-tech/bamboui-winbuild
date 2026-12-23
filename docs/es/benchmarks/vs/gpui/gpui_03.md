@@ -359,10 +359,10 @@ forma secuencial (nunca en paralelo).
 
 ## Ver también
 
-- [Guía de benchmarks de BamboUI](../../guides/benchmarks.md) — fases de
+- [Guía de benchmarks de BamboUI](../../../guides/benchmarks.md) — fases de
   arranque, `BAMBOO_BENCH` y cómo interpretar el warm start.
 - [BamboUI vs GPUI](gpui.md) — comparativa v1 con la escena de dashboard plano.
 - [BamboUI vs GPUI (v2)](gpui_02.md) — comparativa v2 con paint-only y
   selección de ICD Vulkan en BamboUI.
-- [Arquitectura: Renderer](../../architecture/renderer.md) — pipeline GPU de
+- [Arquitectura: Renderer](../../../architecture/renderer.md) — pipeline GPU de
   BamboUI.

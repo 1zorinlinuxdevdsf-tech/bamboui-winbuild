@@ -144,9 +144,9 @@ BAMBOO_PARTIAL=0 BENCH_ANIM=1 ./build/bamboo_deep_tree_bench_example
 
 ## Ver también
 
-- [BamboUI v4: tres modos y escenas](v4-modos.md) — tabla resumen de las tres categorías.
+- [BamboUI v4: tres modos y escenas](../../v4-modos.md) — tabla resumen de las tres categorías.
 - [BamboUI vs iced (v3)](iced_03.md) — histórica con rebuild/layout dinámico.
 - [BamboUI vs iced (v2)](iced_02.md) y [v1](iced.md) — dashboard plano y paint-only histórico.
-- [Guía de benchmarks](../../guides/benchmarks.md) — fases, variables y categorías.
-- [Actualizaciones retenidas y bindings](../../guides/retained-updates.md) — arquitectura y API.
-- [Guía de decisión: default, bindings y paint-only manual](../../guides/paint-only-guide.md) — cuándo usar cada modo y checklist.
+- [Guía de benchmarks](../../../guides/benchmarks.md) — fases, variables y categorías.
+- [Actualizaciones retenidas y bindings](../../../guides/retained-updates.md) — arquitectura y API.
+- [Guía de decisión: default, bindings y paint-only manual](../../../guides/paint-only-guide.md) — cuándo usar cada modo y checklist.

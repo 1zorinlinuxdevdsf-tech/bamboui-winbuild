@@ -115,11 +115,11 @@ int main() {
 
 | Documento | Qué cubre |
 | --- | --- |
-| [BamboUI vs GPUI](benchmarks/vs/gpui.md) | Comparativa medida con apps idénticas: arranque, CPU, RSS/PSS y desglose completo de RAM. |
-| [BamboUI vs egui](benchmarks/vs/egui.md) | Comparativa medida con apps idénticas: arranque, CPU en reposo y a 60 Hz, RSS/PSS y desglose completo de RAM. |
-| [BamboUI vs iced](benchmarks/vs/iced.md) | Comparativa medida con apps idénticas: arranque, CPU en reposo y a 60 Hz, RSS/PSS y desglose completo de RAM. |
+| [BamboUI vs GPUI](benchmarks/vs/gpui/gpui.md) | Comparativa medida con apps idénticas: arranque, CPU, RSS/PSS y desglose completo de RAM. |
+| [BamboUI vs egui](benchmarks/vs/egui/egui.md) | Comparativa medida con apps idénticas: arranque, CPU en reposo y a 60 Hz, RSS/PSS y desglose completo de RAM. |
+| [BamboUI vs iced](benchmarks/vs/iced/iced.md) | Comparativa medida con apps idénticas: arranque, CPU en reposo y a 60 Hz, RSS/PSS y desglose completo de RAM. |
 | [BamboUI v4: tres modos y escenas](benchmarks/v4-modos.md) | Default automático (headline), paint-only manual estático (avanzado) y legacy rebuild (control/fallback): cifras por escena y límites de comparación. |
-| [BamboUI vs Rune](benchmarks/vs/rune.md) | Comparativa medida con apps idénticas: arranque, CPU en reposo y a 60 Hz, RSS/PSS y desglose completo de RAM. |
+| [BamboUI vs Rune](benchmarks/vs/rune/rune.md) | Comparativa medida con apps idénticas: arranque, CPU en reposo y a 60 Hz, RSS/PSS y desglose completo de RAM. |
 
 ### Desarrollo
 
