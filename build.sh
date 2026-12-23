@@ -9,7 +9,7 @@
 #   ./build.sh --jobs N
 #
 # The Windows path is the Linux-host MSVC cross build described in
-# docs/getting-started/install.md (clang in MSVC mode + xwin SDK + Dawn for
+# docs/en/getting-started/install.md (clang in MSVC mode + xwin SDK + Dawn for
 # Windows). It needs the .win-deps and third_party/dawn-win directories.
 set -euo pipefail
 
@@ -34,7 +34,7 @@ BamboUI build driver.
   ./build.sh --jobs N           parallel compile jobs
 
 Windows needs .win-deps and third_party/dawn-win (see
- docs/getting-started/install.md).
+ docs/en/getting-started/install.md).
 TXT
 }
 
@@ -84,7 +84,7 @@ build_windows() {
     local dir="$ROOT/build-win-msvc"
     local cl="$ROOT/.win-deps/toolchain/LLVM-23.1.7-Linux-X64/bin"
     if [[ ! -x "$cl/clang" || ! -x "$cl/clang++" ]]; then
-        echo "Windows toolchain missing: $cl (see docs/getting-started/install.md)" >&2
+        echo "Windows toolchain missing: $cl (see docs/en/getting-started/install.md)" >&2
         exit 1
     fi
     if [[ ! -d "$ROOT/third_party/dawn-win" ]]; then

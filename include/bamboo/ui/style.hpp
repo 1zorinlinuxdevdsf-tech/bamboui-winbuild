@@ -326,7 +326,7 @@ struct Style {
     float anim_translate_pct_y = 0.0f;
     // Rotation and skew are kept as sampled CSS state. The instanced rect and
     // glyph pipelines are axis-aligned, so the renderer does not paint them;
-    // components can read these fields (see docs/guides/css-animations.md).
+    // components can read these fields (see docs/en/guides/css-animations.md).
     float anim_rotate_deg = 0.0f;
     float anim_skew_x_deg = 0.0f;
     float anim_skew_y_deg = 0.0f;

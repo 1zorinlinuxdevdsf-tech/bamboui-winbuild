@@ -25,7 +25,7 @@ function(bamboo_scan_components out_sources out_table)
         foreach(layer data api syntax logic ui)
             if(NOT IS_DIRECTORY "${component_dir}/${layer}")
                 message(FATAL_ERROR
-                    "component '${folder}': missing ${layer}/ (see docs/COMPONENT.md)")
+                    "component '${folder}': missing ${layer}/ (see docs/en/components/creating-a-component.md)")
             endif()
         endforeach()
 

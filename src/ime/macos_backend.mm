@@ -14,7 +14,7 @@ namespace bamboo::ime {
 // interpretKeyEvents:. This backend attaches the host NSView to the current
 // NSTextInputContext and lets the host view call push_preedit/push_commit from
 // its NSTextInputClient methods. UNTESTED on this Linux host; compiled only on
-// macOS builds (see docs/guides/input-ime.md for the honest matrix).
+// macOS builds (see docs/en/guides/input-ime.md for the honest matrix).
 class MacosImeBackend final : public ImeBackend {
 public:
     ~MacosImeBackend() override { stop(); }

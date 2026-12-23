@@ -379,7 +379,7 @@ Element build(Ui& ui) {
     }
     root.child(ported_grid);
 
-    root.child(label("Fuentes: React Bits (David Haz) — MIT + Commons Clause License Condition v1.0 · https://reactbits.dev · ver docs/guides/porting-reactbits.md",
+    root.child(label("Fuentes: React Bits (David Haz) — MIT + Commons Clause License Condition v1.0 · https://reactbits.dev · ver docs/en/guides/porting-reactbits.md",
                      9.5f, th.fg_muted));
     return root;
 }

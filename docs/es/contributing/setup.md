@@ -1,0 +1,77 @@
+---
+title: "Setup de desarrollo"
+group: dev
+order: 10
+summary: "Compilar el árbol, correr los tests reales de ctest (text_break, layout, retained, hot_reload, repl_reload…) y los targets de benchmark, con las flags que importan."
+---
+
+> 🌐 [Read in English](../../en/contributing/setup.md)
+
+# Setup de desarrollo
+
+```bash
+cmake -S . -B build -G Ninja
+cmake --build build -j8
+ctest --test-dir build --output-on-failure
+```
+
+## Targets que produce el build
+
+Declarados en `CMakeLists.txt`:
+
+| Target | Qué es |
+| --- | --- |
+| `bamboo` (alias `BambooUI::bamboo`) | La librería compartida siempre: `libbamboo.so` con todo dentro. |
+| `bamboo_text_example` | Galería de componentes (la que esta doc cita). Con hot-reload: su vista compila además como módulo `bamboo_text_example_ui`. |
+| `bamboo_discord_example` | Réplica de Discord multi-columna. |
+| `bamboo_border_resize_example` | Resize mínimo entre dos paneles. |
+| `bamboo_layout_system_example` | IDE de ejemplo completo, **condicional**: solo si existe `examples/layout_system/app/main.cpp` en el árbol (hoy ausente; CMake lo guarda con `if(EXISTS…)`). |
+| `bamboo_devtools` | El binario del inspector (proceso propio). |
+| `bamboo_layout_tests` | Suite dedicada del motor de layout (también vía `ctest -R layout`). |
+| `bamboo_layout_bench` | Microbench de layout (allocations/bytes/ms por pasada); ver [Layout](../guides/layout.md#medir-el-motor). |
+| `bamboo_wise_port` | Solo si `BAMBOO_HOT` y existe `BAMBOO_WISE_PAGE`: el ejemplo de porte con reload. |
+| `bamboo_bake_glyph_atlas` | Herramienta interna: hornea el atlas de glifos en tiempo de build (no es para usar a mano). |
+| `bench` | Corre `tools/bench.py` sobre los binarios construidos (si hay Python 3). |
+
+## Tests
+
+Varios ejecutables, registrados en CTest en `CMakeLists.txt`:
+
+| Test ctest | Fuente | Qué ejercita |
+| --- | --- | --- |
+| `text_break` | `tests/text_break_test.cpp` | Smoke tests de layout/texto sin ventana ni GPU: construye árboles con un Ui de test, corre el pase de layout real y comprueba rects, quiebres y componentes. |
+| `layout` | `tests/layout_test.cpp` | Motor de layout headless: shrink CSS por defecto/`shrink(0)`/scroll exento, grow+basis, min/max, porcentajes, wrap, grid, absoluto/relativo con padding box, aspect-ratio, auto-margins, `fit_content`, memo de measure con `avail_h` y relayout por subárboles sucios. |
+| `retained` | `tests/retained_test.cpp` | Escena retenida, clasificación de cambios, layout incremental de cajas fijas y bindings. |
+| `hot_reload` | `tests/hot_reload_test.cpp` | Compila módulos reales en tiempo de ejecución, edita la fuente, recompila e intercambia: el mismo camino que una ventana al guardar. |
+| `repl_reload` | `tests/repl_reload_test.cpp` | Solo con BAMBOO_HOT y REPL disponibles: abre sesión contra las fuentes reales del ejemplo, edita una declaración y comprueba que solo se re-parseó lo cambiado y que un guardado roto hace rollback. |
+
+`text_break`, `layout`, `retained` y los tests de efectos/cursor/markdown corren siempre. `hot_reload` y `repl_reload` dependen de `BAMBOO_HOT` (y este último, del compilador en proceso): si tu build los omite, ctest lo dice en la lista en vez de fallar en silencio.
+
+Para iterar rápido sobre texto/layout sin abrir ventana:
+
+```bash
+cmake --build build --target bamboo_tests && ./build/bamboo_tests
+```
+
+## Flags que querrás a mano
+
+- `-DBAMBOO_DAWN_MODE=system|download` — origen de Dawn (ver [Instalación](../getting-started/install.md)).
+- `-DBAMBOO_HOT=OFF` — binarios planos sin módulo recargable.
+- `-DBAMBOO_HOT_REPL=OFF` — hot-reload solo por build de módulo.
+- `-DBAMBOO_CLANG_ROOT=<ruta>` — instalación LLVM/Clang para el REPL en proceso.
+- En ejecución: `BAMBOO_DEVTOOLS=1`, `BAMBOO_BENCH=1` y las trazas de
+  [Variables de entorno](../reference/environment-variables.md).
+
+## Porter: su propio build
+
+El porter es un proyecto CMake aparte dentro del árbol:
+
+```bash
+cmake -S port -B port/build && cmake --build port/build
+port/tests/run.sh        # diff dorado + chequeo de sintaxis en ambos modos
+```
+
+## Siguientes pasos
+
+- [Reglas de arquitectura](architecture-rules.md) — los invariantes del repo.
+- [Benchmarks](../guides/benchmarks.md) — medir el arranque con justicia.

@@ -14,7 +14,7 @@ namespace bamboo::ime {
 // prepares the window's IME context, composition/candidate windows and cursor
 // location, while the application's window procedure remains responsible for
 // translating WM_IME_STARTCOMPOSITION / WM_IME_COMPOSITION /
-// WM_IME_ENDCOMPOSITION into ImeEvents (see docs/guides/input-ime.md). The
+// WM_IME_ENDCOMPOSITION into ImeEvents (see docs/en/guides/input-ime.md). The
 // service-side contract (focus, cursor rect, commit, delete surrounding) is
 // identical to the Linux backends.
 class WindowsImeBackend final : public ImeBackend {

@@ -23,7 +23,8 @@ tests/out/
 examples/*/target/
 
 # Private local docs (API, build and Gofile runbook). Never commit.
-/docs/private/
+/docs/es/private/
+/docs/en/private/
 
 # Windows cross-build environment (large, machine-local)
 /.win-deps/

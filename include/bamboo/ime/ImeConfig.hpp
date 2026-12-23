@@ -42,7 +42,7 @@ struct ImePreeditUiConfig {
 
 // Data-driven IME configuration. Every default has a name in
 // bamboo::ime::defaults; parse/validation lives in src/ime/config.cpp and the
-// keys are documented in docs/guides/input-ime.md.
+// keys are documented in docs/en/guides/input-ime.md.
 struct ImeConfig {
     bool enabled = defaults::kEnabled;
     // Backend id. "auto" walks `auto_order`; "none" disables protocol work.

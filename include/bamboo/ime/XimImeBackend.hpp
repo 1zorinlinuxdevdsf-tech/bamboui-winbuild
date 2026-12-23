@@ -12,7 +12,7 @@ namespace bamboo::ime {
 // XIM input context (XOpenIM/XCreateIC) and forwards focus/cursor/reset, but
 // its availability is false for "auto" unless XIM is explicitly forced, and
 // key filtering requires the host to feed XEvent::filter_event(). Documented in
-// docs/guides/input-ime.md as a prepared fallback, not an automatic path.
+// docs/en/guides/input-ime.md as a prepared fallback, not an automatic path.
 class XimImeBackend final : public ImeBackend {
 public:
     XimImeBackend();

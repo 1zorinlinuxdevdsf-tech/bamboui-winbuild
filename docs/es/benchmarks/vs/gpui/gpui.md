@@ -1,0 +1,495 @@
+---
+title: "BamboUI vs GPUI"
+group: benchmarks
+order: 10
+summary: "Comparativa medida con dos apps idénticas (misma escena, mismo seed y mismo layout): inicialización, CPU en reposo y a 60 Hz, RSS/PSS y desglose completo de tipos de RAM en Linux X11, tras limitar BamboUI el loader Vulkan a los ICD de la GPU del compositor."
+---
+
+> 🌐 [Read in English](../../../../en/benchmarks/vs/gpui/gpui.md)
+
+# BamboUI vs GPUI
+
+Comparación real entre **BamboUI** (C++20, Dawn/WebGPU sobre Vulkan) y
+**GPUI** (Rust, `wgpu`/Vulkan, repo standalone de Zed Industries) corriendo
+**la misma app de escritorio** en la misma máquina y sesión X11.
+
+No es un microbenchmark del renderer aislado: mide el coste de abrir y
+mantener viva una escena de dashboard con tarjetas, texto, barras y una
+animación continua a 60 Hz, que es lo que percibe el usuario.
+
+> Fecha de la corrida: 19 de diciembre de 2026. Las cifras son relativas a
+> este entorno concreto; no deben extrapolarse como valores universales.
+> Esta corrida repite la comparativa después de que BamboUI limitara en Linux
+> el loader Vulkan a los ICD que corresponden a la GPU que conduce la pantalla
+> (ver [Selección de ICD Vulkan en BamboUI](#selección-de-icd-vulkan-en-bamboui)).
+> Los datos anteriores a ese cambio están en `/tmp/opencode/bench_gpui_results.pre-icd.json` y en el historial del documento.
+
+## Resumen ejecutivo
+
+| Aspecto | Ganador | Magnitud observada |
+| --- | --- | --- |
+| Tiempo hasta ventana visible | **BamboUI** | 214,2 ms vs 512,4 ms (~2,39× más rápido) |
+| Tiempo hasta primer render | **BamboUI** | 35,5 ms vs 371,4 ms (~10,46× más rápido) |
+| CPU de inicialización hasta visible | **BamboUI** | 0,12 s vs 0,46 s (~3,83× menos) |
+| CPU en reposo | **Empate** | 0,2 % vs 0,4 % (ambos casi nulos) |
+| CPU animando a 60 Hz | **GPUI** | 19,8–20,6 % vs 23,4–26,8 % (traza 20,0 vs 24,0 %, ~1,20× menos en GPUI) |
+| RAM residente (RSS, animada) | **BamboUI** | 39,6 MiB vs 166,2 MiB (GPUI usa 4,20× el de BamboUI) |
+| RAM real compartida (PSS, animada) | **BamboUI** | 26,8 MiB vs 100,6 MiB (GPUI usa 3,75× el de BamboUI) |
+| RAM anónima / privada sucia | **BamboUI** | 10,4 vs 44,8 MiB anónima (4,32×); 10,5 vs 44,8 MiB sucia privada (4,26×) |
+| Memoria virtual total (`VmSize`) | **BamboUI** | 723,2 vs 1.419,3 MiB (GPUI 1,96×) |
+| Tamaño en disco (app + librería) | **BamboUI** | ~27,6 MiB vs ~163,1 MiB en GPUI (GPUI ~5,9× más; incluye debug info) |
+| Hilos del proceso | **BamboUI** | 8 vs 14 |
+
+BamboUI arranca mucho antes, consume bastante menos CPU de inicialización
+y ahora usa mucho menos RAM que GPUI (~4,2× menos RSS, ~3,8× menos PSS y
+~4,3× menos memoria anónima); GPUI todavía sostiene la animación con algo
+menos de CPU en esta escena (~20 % frente a ~24 % de mediana de traza en BamboUI),
+a costa de más memoria y un binario de 163,1 MiB con debug info.
+
+## Selección de ICD Vulkan en BamboUI
+
+La corrida anterior atribuía la diferencia de RAM a que las apps Rust son
+binarios estáticos más ligeros y BamboUI arrastra `libbamboo.so`, `libicu`,
+`libssl` y librerías del sistema. El desglose por mapeos de
+`/proc/<pid>/smaps` mostró otra causa principal: al crear la instancia
+Vulkan, el loader precargaba **todos** los ICD instalados en el sistema
+aunque la app acabe renderizando en la Intel HD 2500. En esta máquina eso
+incluía `libLLVM.so.20.1` (~45 MiB RSS, dependencia de lavapipe/llvmpipe),
+la pila de NVIDIA (~35 MiB) y otros ICD Vulkan (~15 MiB).
+
+Rune evitaba ese coste cargando directamente solo el driver Vulkan de la GPU
+del compositor. BamboUI incorpora ahora el mismo comportamiento
+(`src/gpu/dawn/vulkan_icd.{hpp,cpp}`) mediante el loader estándar:
+
+- Detecta las tarjetas DRM con algún conector `connected` en
+  `/sys/class/drm` y resuelve su driver del kernel (`i915`, `xe`, `amdgpu`,
+  `nvidia`, `nouveau`, `msm`, `panfrost`, `v3d`, `asahi`, `virtio_gpu`, …).
+- Busca los manifiestos ICD cuyo nombre coincide con ese driver en los
+  directorios estándar de Vulkan (incluidos NixOS y Flatpak) y fija
+  temporalmente `VK_DRIVER_FILES` y `VK_ICD_FILENAMES` solo con ellos durante
+  la creación de la instancia y la petición de adapter de Dawn.
+- Restaura el entorno al terminar y verifica que el adapter sea realmente
+  Vulkan; si no lo es, destruye la instancia restringida y reintenta con el
+  loader completo.
+- Respeta cualquier override estándar del usuario (`VK_DRIVER_FILES`,
+  `VK_ICD_FILENAMES`, `VK_ADD_DRIVER_FILES`, `VK_LOADER_DRIVERS_SELECT`,
+  `VK_LOADER_DRIVERS_DISABLE`, `VK_INSTANCE_LAYERS`, etc.), ofrece
+  `BAMBOO_VULKAN_ICD=0` para desactivar la selección y permite forzar una
+  lista explícita con `BAMBOO_VULKAN_ICD=/ruta/icd.json[:...]`.
+- Si no hay conectores conectados, el driver es desconocido, falta el
+  manifiesto o falla el adapter restringido, cae al loader completo de antes.
+
+| Métrica (BamboUI animada) | Antes (loader completo) | Ahora (ICD de la GPU del compositor) |
+| --- | ---: | ---: |
+| RSS (`VmRSS`) | 132,0 MiB | **39,6 MiB** |
+| PSS | 121,9 MiB | **26,8 MiB** |
+| RssAnon / anónima | 28,5 MiB | **10,4 MiB** |
+| Dirty privada | 28,6 MiB | **10,5 MiB** |
+| `VmSize` | 1.034,9 MiB | **723,2 MiB** |
+| Primer render (mediana) | 126,6 ms | **35,5 ms** |
+| Ventana visible (mediana) | 435,1 ms | **214,2 ms** |
+
+En esta GPU solo se mapean ya `libvulkan_intel_hasvk.so` (~3,5 MiB RSS) y
+`libvulkan_intel.so` (~2,5 MiB), en vez de los 9 ICD instalados. El gran
+ahorro es no cargar drivers ajenos; el detalle completo de la causa y del
+mecanismo está en [BamboUI vs Rune](../rune/rune.md#selección-de-icd-vulkan-en-bamboui).
+
+GPUI usa `wgpu` sobre el loader Vulkan completo: en esta máquina sigue precargando lavapipe/libLLVM y la pila NVIDIA (~90 MiB de RSS), lo que explica buena parte de su `RssFile` y de la diferencia de RSS/PSS frente a BamboUI.
+
+## Entorno de pruebas
+
+| Componente | Detalle |
+| --- | --- |
+| CPU | Intel Core i3-3240 @ 3.40 GHz (4 hilos) |
+| GPU | Intel HD Graphics 2500 (IVB GT1, Ivy Bridge, integrada) |
+| Driver gráfico | Mesa 25.2.8-0ubuntu0.24.04.4; Vulkan `hasvk` con aviso `MESA-INTEL: warning: Ivy Bridge Vulkan support is incomplete` |
+| RAM del sistema | 15 GiB |
+| Kernel | Linux 6.8.0-134-generic x86_64 |
+| Sesión | X11 (`DISPLAY=:1`), escritorio con Mutter, 1920×1080 |
+| Compilador C++ | GCC 13.3.0 (`-O3`, CMake `Release`) |
+| Compilador Rust | rustc 1.100.0 (0ef1bc386 2026-11-09) / cargo 1.100.0 (3acc79c0c 2026-11-05) |
+| Build BamboUI | CMake `Release`, target `bamboo_random_bench_example` (commit `404f626` + cambio local de selección de ICD Vulkan) |
+| Build GPUI | `cargo build --release -p gpui --example random_bench` (commit `edf25d5`) |
+| Backend gráfico | Vulkan vía Dawn/WebGPU en BamboUI (loader restringido al ICD de Intel); Vulkan vía `wgpu` en GPUI |
+| Afinidad de CPU | Sin `taskset` en la corrida reportada |
+| Carga de fondo | `loadavg` 1,26/1,48/1,26 → 1,76/1,58/1,32 (1/5/15 min) |
+
+La máquina es un escritorio activo (Xorg, Mutter y aplicaciones de fondo).
+Las dos apps se midieron de forma secuencial en la misma sesión; los datos
+sirven para comparar **BamboUI contra GPUI** en estas condiciones,
+no como valores absolutos de una máquina aislada.
+
+GPUI se midió sobre el mismo adaptador Vulkan hardware (Intel HD Graphics 2500)
+que BamboUI. No se mezclan PSS absolutos con páginas medidas en otras sesiones.
+
+## Apps comparadas
+
+Las dos apps renderizan la **misma escena determinista**:
+
+- Ventana de **1080×760**.
+- Semilla `0x5EED1234`.
+- **25 tarjetas** (5×5) generadas con el mismo xorshift32 en C++ y Rust:
+  valor `000..999`, progreso `000..100`, código `1000..9999` y color de una
+  paleta de 8 tonos.
+- **32 barras** en el pie con alturas calculadas por la misma fórmula
+  entera a partir del frame.
+- Mismos colores, radios, gaps, paddings, textos y layout flex.
+- Animación a **60 Hz** (`BENCH_ANIM=1`, por defecto); `BENCH_ANIM=0`
+  desactiva el temporizador/suscripción para medir reposo y arranque.
+- Impresión única de `FIRST_RENDER_US <microsegundos>` al entrar en el primer
+  frame/render.
+
+| App | Código | Build | Binario / librería |
+| --- | --- | --- | --- |
+| BamboUI | `examples/random_bench/{main.cpp,view.cpp,view.hpp}` | C++20, CMake `Release`, target `bamboo_random_bench_example` | 27,4 KB + `libbamboo.so` 28.278 KB (27,6 MiB) |
+| GPUI | `crates/gpui/examples/random_bench.rs` | Rust release, `cargo build --release -p gpui --example random_bench` | 166.988 KB (163,1 MiB), enlazado estáticamente (incluye debug info del perfil release) |
+
+- **BamboUI** se midió sobre el commit `404f626` con el ejemplo local
+  `examples/random_bench` añadido y el cambio local de selección de ICD
+  Vulkan. **GPUI** se midió en el commit `edf25d5`, el mismo repo
+  `https://github.com/zed-industries/gpui.git`; el ejemplo vive en
+  `crates/gpui/examples/random_bench.rs`.
+- **GPU y rasterizado:** la GPU dibuja la misma geometría y los mismos
+  colores, pero cada motor usa su propio rasterizador de texto y su propia
+  fuente por defecto (BamboUI usa Inter embebida; GPUI usa la fuente del
+  sistema), por lo que puede haber pequeñas diferencias de tipografía, no de
+  contenido ni de layout.
+- **Backend:** ambos usan Vulkan hardware; BamboUI vía Dawn/WebGPU y GPUI vía
+  `wgpu`. La escena de GPUI se reconstruye con su modelo retenido de GPUI y
+  el mismo temporizador de 60 Hz que en las demás apps.
+
+## Metodología
+
+1. **Arranque (`BENCH_ANIM=0`):** 5 lanzamientos por app con caché de
+   shaders/discos caliente. Se mide:
+   - **Spawn → ventana visible:** tiempo de reloj desde antes de `exec` hasta
+     que aparece por X11 una ventana `IsViewable` con el título esperado.
+     Incluye loader dinámico, creación de ventana, X11/WM y primer frame.
+   - **Primer render (`FIRST_RENDER_US`):** marca que imprime cada app al
+     entrar por primera vez en su función de render/construcción de vista
+     En BamboUI se imprime en la construcción de la vista (`build`); en GPUI al entrar
+     en su función de render/construcción de vista. No equivale al `present` de GPU, pero es
+     comparable como marca de entrada al render.
+   - **CPU hasta visible:** ticks de proceso (`utime + stime`) consumidos
+     hasta que la ventana aparece.
+2. **Reposo (`BENCH_ANIM=0`):** tras 3 s de asentamiento, muestra de 5 s sin
+   animación, dos corridas por app. La app no programa repintados periódicos.
+   Además se tomó una traza de 12 muestras de 1 s y capturas de la ventana al
+   inicio y al final para comprobar que el contenido no cambiaba.
+3. **Animación (`BENCH_ANIM=1`):** 60 ticks por segundo; 3 s de asentamiento,
+   dos muestras de CPU de 5 s por app y una traza continua de 12 muestras de
+   1 s. Se repitió la verificación de capturas animadas (tres capturas por
+   app, separadas ~1,04–1,05 s) para confirmar que ambas apps siguen
+   avanzando.
+4. **Memoria:** lectura de `/proc/<pid>/status`, `/proc/<pid>/smaps_rollup`
+   y `/proc/<pid>/statm` con la app animada en régimen estable (tras 3 s de
+   settle + 5 s de muestra). `MiB = kB / 1024`. La tabla completa usa la
+   corrida 1; se documenta la variación de la corrida 2. También se midió
+   memoria en reposo (`BENCH_ANIM=0`). PSS reparte la memoria compartida entre
+   procesos y depende de cuántos procesos compartan cada página en ese
+   momento.
+5. **CPU:** porcentaje de **un núcleo** calculado con los ticks de
+   `/proc/<pid>/stat` sobre el intervalo exacto de la muestra. Incluye
+   todos los hilos del proceso (render, driver, worker, runtime, temporizador,
+   etc.).
+6. **VRAM dedicada:** no hay una medición separada por proceso en esta GPU
+   integrada; la memoria del driver que aparece en buffers mapeados queda
+   incluida en RSS/PSS/RssFile, pero no se puede aislar VRAM dedicada.
+
+## Inicialización
+
+### Resumen
+
+| Métrica | BamboUI | GPUI | Relación |
+| --- | ---: | ---: | ---: |
+| Spawn → ventana X visible (mediana) | 214,2 ms | 512,4 ms | GPUI 2,39× |
+| Rango de 5 arranques | 182,0–227,1 ms | 475,6–586,8 ms | — |
+| Primer render reportado (mediana) | 35,5 ms | 371,4 ms | GPUI 10,46× |
+| Rango de primer render | 25,6–45,1 ms | 367,4–462,7 ms | — |
+| CPU hasta ventana visible (mediana) | 0,12 s | 0,46 s | 3,83× |
+| Rango CPU hasta visible | 0,11–0,13 s | 0,44–0,48 s | — |
+
+### Muestras individuales
+
+| Run | BamboUI visible | BamboUI primer render | BamboUI CPU | GPUI visible | GPUI primer render | GPUI CPU |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 201,1 ms | 25,6 ms | 0,11 s | 586,8 ms | 462,7 ms | 0,47 s |
+| 2 | 214,2 ms | 36,5 ms | 0,12 s | 512,4 ms | 371,4 ms | 0,48 s |
+| 3 | 227,1 ms | 35,5 ms | 0,12 s | 475,6 ms | 368,3 ms | 0,44 s |
+| 4 | 182,0 ms | 32,0 ms | 0,12 s | 518,7 ms | 388,5 ms | 0,46 s |
+| 5 | 223,2 ms | 45,1 ms | 0,13 s | 485,6 ms | 367,4 ms | 0,45 s |
+
+En esta escena y máquina, BamboUI mostró la ventana visible ~298 ms antes
+(~2,39×) y entró al primer render ~336 ms antes (~10,46×), consumiendo ~3,83×
+menos CPU hasta visible (0,12 s frente a 0,46 s). BamboUI también tiene menos
+dispersión en esta muestra (visible 182,0–227,1 ms frente a 475,6–586,8 ms de
+GPUI, y primer render 25,6–45,1 ms frente a 367,4–462,7 ms). En GPUI el coste
+extra está repartido entre la carga del binario más grande (163,1 MiB con debug
+info), el runtime de Rust y la creación del renderer `wgpu`.
+
+## CPU
+
+| Modo | BamboUI | GPUI |
+| --- | ---: | ---: |
+| Reposo, muestra de 5 s (corrida 1) | **0,2 %** (0,01 s CPU) | **0,4 %** (0,02 s CPU) |
+| Reposo, muestra de 5 s (corrida 2) | **0,2 %** (0,01 s CPU) | **0,4 %** (0,02 s CPU) |
+| CPU total desde el lanzamiento en reposo (corrida 1 / 2) | 0,12 / 0,13 s | 0,51 / 0,54 s |
+| Animación 60 Hz, muestra de 5 s (corrida 1) | 26,8 % (1,34 s CPU) | **20,6 %** (1,03 s CPU) |
+| Animación 60 Hz, muestra de 5 s (corrida 2) | 23,4 % (1,17 s CPU) | **19,8 %** (0,99 s CPU) |
+| CPU total desde el lanzamiento en animación (corrida 1 / 2) | 2,26 / 2,03 s | 2,15 / 2,07 s |
+| Hilos del proceso (reposo / animación) | **8 / 8** | 14 / 14 |
+
+### Traza continua de 12 s a 60 Hz
+
+Valores en % de un núcleo, una muestra por segundo:
+
+- **BamboUI:** `25,00, 21,99, 25,99, 23,99, 23,99, 24,99, 23,99, 24,99, 23,99, 23,99, 25,99, 23,99`
+  → rango 22,0–26,0 %, mediana 24,0 %.
+- **GPUI:** `20,00, 17,99, 20,99, 18,99, 19,99, 18,99, 19,99, 19,99, 19,99, 19,99, 17,99, 19,99`
+  → rango 18,0–21,0 %, mediana 20,0 %.
+
+En esta corrida GPUI consumió algo menos de CPU sostenida que BamboUI:
+mediana de traza 20,0 % vs 24,0 % (~1,20× menos), con muestras de 5 s
+19,8–20,6 % frente a 23,4–26,8 %. En la traza larga BamboUI varió 22,0–26,0 %
+y GPUI 18,0–21,0 %, con más dispersión entre corridas en BamboUI. El mayor
+consumo de CPU de BamboUI en animación es coherente con reconstruir el árbol
+de la vista en cada tick; GPUI retiene más estado entre frames. GPUI usa 14
+hilos frente a 8 de BamboUI.
+
+En reposo ambas quedan en ~0 %: en la verificación de 12 muestras de 1 s la mediana fue 0,0 % en ambas; GPUI tuvo 4 muestras positivas de 12 (máximo 2,0 %) y BamboUI 2 (máximo 1,0 %). Las capturas al inicio y al final de esos 12 s fueron **idénticas byte a byte** en ambas apps (sí), confirmando que no hay repintados periódicos en modo 0.
+
+## Memoria RAM completa
+
+Todos los valores están en **kB** y en **MiB** (`kB / 1024`) para la app
+animada en régimen estable (corrida 1). La columna de relación es
+`GPUI / BamboUI`.
+
+### `/proc/<pid>/status`
+
+| Métrica | BamboUI | GPUI | Relación | Qué mide |
+| --- | ---: | ---: | ---: | --- |
+| `VmPeak` | 735,9 MiB (753.608 kB) | 1.428,8 MiB (1.463.088 kB) | 1,94× | Pico de memoria virtual del proceso |
+| `VmSize` | 723,2 MiB (740.580 kB) | 1.419,3 MiB (1.453.324 kB) | 1,96× | Tamaño actual de memoria virtual |
+| `VmLck` | 0 kB | 0 kB | — | Páginas bloqueadas en RAM |
+| `VmPin` | 0 kB | 0 kB | — | Páginas pinneadas |
+| `VmHWM` | 39,6 MiB (40.548 kB) | 166,2 MiB (170.196 kB) | 4,20× | Pico de memoria residente (high-water mark) |
+| `VmRSS` | 39,6 MiB (40.548 kB) | 166,2 MiB (170.196 kB) | 4,20× | Memoria residente actual |
+| `RssAnon` | 10,4 MiB (10.632 kB) | 44,8 MiB (45.896 kB) | 4,32× | Páginas anónimas residentes (heap/stack) |
+| `RssFile` | 28,0 MiB (28.656 kB) | 121,4 MiB (124.296 kB) | 4,34× | Páginas de archivos mapeados (código, libs, datos) |
+| `RssShmem` | 1,2 MiB (1.260 kB) | 0,0 MiB (4 kB) | 0,00× | Páginas de memoria compartida (shmem) |
+| `VmData` | 90,7 MiB (92.916 kB) | 80,5 MiB (82.416 kB) | 0,89× | Segmento de datos + heap + stack virtual |
+| `VmStk` | 0,1 MiB (132 kB) | 0,2 MiB (168 kB) | 1,27× | Stack mapeado |
+| `VmExe` | 12 kB | 16.612 kB | ≈1.384× | Segmento de texto ejecutable del binario |
+| `VmLib` | 42,0 MiB (42.980 kB) | 303,0 MiB (310.292 kB) | 7,22× | Código de librerías compartidas mapeadas |
+| `VmPTE` | 0,3 MiB (308 kB) | 1,0 MiB (988 kB) | 3,21× | Page table entries |
+| `VmSwap` | 0 kB | 0 kB | — | Memoria en swap |
+| `HugetlbPages` | 0 kB | 0 kB | — | Páginas huge de hugetlbfs |
+
+### `/proc/<pid>/smaps_rollup`
+
+| Métrica | BamboUI | GPUI | Relación | Qué mide |
+| --- | ---: | ---: | ---: | --- |
+| `Rss` | 39,6 MiB (40.548 kB) | 166,2 MiB (170.196 kB) | 4,20× | Residente total |
+| `Pss` | 26,8 MiB (27.480 kB) | 100,6 MiB (103.044 kB) | 3,75× | Residente proporcional (RAM real compartida) |
+| `Pss_Dirty` | 10,6 MiB (10.820 kB) | 44,8 MiB (45.898 kB) | 4,24× | PSS de páginas sucias |
+| `Pss_Anon` | 10,4 MiB (10.632 kB) | 44,8 MiB (45.896 kB) | 4,32× | PSS de memoria anónima |
+| `Pss_File` | 15,4 MiB (15.800 kB) | 55,8 MiB (57.146 kB) | 3,62× | PSS de páginas de archivo |
+| `Pss_Shmem` | 1,0 MiB (1.047 kB) | 0,0 MiB (2 kB) | 0,00× | PSS de memoria compartida |
+| `Shared_Clean` | 15.684 kB | 106.796 kB | 6,81× | Páginas compartidas limpias |
+| `Shared_Dirty` | 108 kB | 4 kB | 0,04× | Páginas compartidas sucias |
+| `Private_Clean` | 13.980 kB | 17.500 kB | 1,25× | Páginas privadas limpias |
+| `Private_Dirty` | 10.776 kB | 45.896 kB | 4,26× | Páginas privadas sucias |
+| `Referenced` | 39,6 MiB (40.548 kB) | 166,2 MiB (170.196 kB) | 4,20× | Páginas referenciadas por la MMU |
+| `Anonymous` | 10,4 MiB (10.632 kB) | 44,8 MiB (45.896 kB) | 4,32× | Memoria anónima residente |
+| `KSM` | 0 kB | 0 kB | — | Páginas deduplicadas por KSM |
+| `LazyFree` | 0 kB | 0 kB | — | Páginas marcadas para liberación perezosa |
+| `AnonHugePages` | 0 kB | 0 kB | — | Hugepages anónimas (THP) |
+| `ShmemPmdMapped` | 0 kB | 0 kB | — | PMD mapeados de shmem |
+| `FilePmdMapped` | 0 kB | 0 kB | — | PMD mapeados de archivos |
+| `Shared_Hugetlb` | 0 kB | 0 kB | — | Hugepages compartidas (hugetlbfs) |
+| `Private_Hugetlb` | 0 kB | 0 kB | — | Hugepages privadas (hugetlbfs) |
+| `Swap` | 0 kB | 0 kB | — | Memoria en swap |
+| `SwapPss` | 0 kB | 0 kB | — | PSS de páginas en swap |
+| `Locked` | 0 kB | 0 kB | — | Páginas bloqueadas (mlock) |
+
+### `/proc/<pid>/statm`
+
+| Campo | BamboUI | GPUI | Relación | Qué mide |
+| --- | ---: | ---: | ---: | --- |
+| `size` | 723,2 MiB (740.580 kB) | 1.419,3 MiB (1.453.324 kB) | 1,96× | Tamaño virtual total |
+| `resident` | 39,6 MiB (40.552 kB) | 166,2 MiB (170.196 kB) | 4,20× | Residente |
+| `shared` | 29,2 MiB (29.916 kB) | 121,4 MiB (124.300 kB) | 4,15× | Compartido |
+| `text` | 0,0 MiB (12 kB) | 16,2 MiB (16.612 kB) | ≈1.384× | Texto ejecutable |
+| `lib` | 0 kB | 0 kB | — | Librerías |
+| `data` | 90,9 MiB (93.048 kB) | 80,6 MiB (82.584 kB) | 0,89× | Datos + stack |
+| `dt` | 0 kB | 0 kB | — | Páginas sucias |
+
+**Variación entre las dos corridas animadas:** en la corrida 2, BamboUI movió `VmRSS` -8 kB, `Pss` +2 kB, `RssAnon` +12 kB y `Private_Dirty` +12 kB respecto a la corrida 1; GPUI movió `VmRSS` +272 kB, `Pss` +69 kB, `RssAnon` +44 kB y `Private_Dirty` +44 kB. La memoria es estable entre corridas.
+
+### Memoria en reposo
+
+Medición con `BENCH_ANIM=0` tras 3 s de asentamiento:
+
+| Métrica | BamboUI | GPUI |
+| --- | ---: | ---: |
+| `VmRSS` (corrida 1) | 36,2 MiB (37.064 kB) | 166,8 MiB (170.804 kB) |
+| `Pss` (corrida 1) | 23,4 MiB (23.999 kB) | 101,0 MiB (103.450 kB) |
+| `RssAnon` (corrida 1) | 7,0 MiB (7.148 kB) | 44,9 MiB (45.976 kB) |
+| `Private_Dirty` (corrida 1) | 7,1 MiB (7.296 kB) | 44,9 MiB (45.976 kB) |
+| Repetición `VmRSS` (corrida 2) | 36,2 MiB (37.080 kB) | 166,6 MiB (170.604 kB) |
+| Repetición `Pss` (corrida 2) | 23,4 MiB (24.000 kB) | 100,8 MiB (103.233 kB) |
+| Repetición `RssAnon` (corrida 2) | 7,0 MiB (7.156 kB) | 44,9 MiB (45.968 kB) |
+| Repetición `Private_Dirty` (corrida 2) | 7,1 MiB (7.304 kB) | 44,9 MiB (45.968 kB) |
+| Hilos (reposo) | 8 | 14 |
+
+En reposo GPUI usa 4,61× el `VmRSS` de BamboUI (166,8 vs 36,2 MiB), 4,31× el `Pss` (101,0 vs 23,4 MiB) y 6,43× la memoria anónima (44,9 vs 7,0 MiB).
+
+### Tamaño en disco y otros datos
+
+| Dato | BamboUI | GPUI |
+| --- | ---: | ---: |
+| Ejecutable de la app | 27,4 KB (0,0 MiB) | 166.988 KB (163,1 MiB) |
+| Librería principal | `libbamboo.so` 28.278 KB (27,6 MiB) | Enlazada estáticamente en el binario |
+| App + librería principal | ~28.306 KB (27,6 MiB) | 166.988 KB (163,1 MiB) |
+| Dependencias dinámicas (`ldd`) | `libbamboo.so`, `libstdc++`, `libssl`, `libcrypto`, `libicuuc`, `libicudata`, `libc` | `libgcc_s`, `libm`, `libc` (Vulkan se carga desde `wgpu`) |
+| ICD Vulkan mapeados en ejecución | `libvulkan_intel.so`, `libvulkan_intel_hasvk.so` (~6 MiB RSS) | Loader Vulkan completo vía `wgpu` (todos los ICD, incluidos libLLVM/lavapipe y NVIDIA: ~90 MiB RSS) |
+| Hilos (`Threads`) | 8 en reposo, 8 animando | 14 (incluye runtime/workers de renderer y fuentes) |
+
+El binario de 163,1 MiB de GPUI incluye debug info del perfil release; eso
+aumenta páginas de archivo mapeadas y puede afectar `RssFile`/`Private_Clean`.
+Un build sin debug info sería más pequeño, pero se midió el comportamiento
+por defecto.
+
+## Lectura de los resultados
+
+- **Inicialización:** BamboUI abrió la ventana ~2,39× antes y alcanzó el primer
+  render ~10,46× antes, con ~3,83× menos CPU de arranque (0,12 s vs 0,46 s).
+  En GPUI el coste extra está repartido entre la carga del binario más grande
+  (163,1 MiB con debug info), el runtime de Rust y la creación del renderer
+  `wgpu`.
+- **Reposo:** las dos apps son event-driven cuando la animación está
+  apagada; ambas quedaron en ~0 % de CPU en la traza de verificación
+  (GPUI con ticks aislados de 1–2 %, mediana 0,0 %; BamboUI con dos ticks de
+  1 %). La diferencia de 0,4 % en las muestras de 5 s de GPUI equivale a
+  0,02 s en una ventana de 5 s. Las capturas a 12 s fueron idénticas byte a
+  byte en ambos casos.
+- **Animación 60 Hz:** en esta corrida GPUI consumió ~20 % menos CPU en la
+  traza (mediana 20,0 % vs 24,0 %) y menos en las muestras de 5 s
+  (19,8–20,6 % vs 23,4–26,8 %). El mayor consumo de CPU de BamboUI en
+  animación es coherente con reconstruir el árbol de la vista en cada tick;
+  GPUI retiene más estado entre frames. GPUI usa 14 hilos frente a 8 de
+  BamboUI.
+- **RAM:** BamboUI usa **~4,2× menos RSS** (39,6 vs 166,2 MiB),
+  **~3,8× menos PSS** (26,8 vs 100,6 MiB), **~4,3× menos memoria anónima**
+  (10,4 vs 44,8 MiB) y **~4,3× menos `Private_Dirty`** (10,5 vs 44,8 MiB).
+  La diferencia más marcada está en memoria anónima/privada sucia, la parte
+  realmente atribuible al runtime de cada app. La memoria de archivos
+  mapeados también es mucho mayor en GPUI (121,4 vs 28,0 MiB), influida por
+  un binario de 163,1 MiB frente a 27,4 KB + `libbamboo.so` de 27,6 MiB.
+- **Memoria virtual:** GPUI reservó ~1,96× más `VmSize` (1.419,3 vs
+  723,2 MiB) y ~1,94× más `VmPeak` (1.428,8 vs 735,9 MiB). BamboUI tiene
+  menos `VmData` virtual (90,7 vs 80,5 MiB) y mucho menos `VmLib` (42,0 vs
+  303,0 MiB); su virtual total bajó al no mapear todos los ICD.
+- **Puntos en común:** ambos terminaron sin swap, sin hugepages, sin páginas
+  bloqueadas y con 0 kB en KSM/LazyFree. La diferencia está en páginas
+  anónimas y privadas, no en mecanismos de compresión o swapping.
+- **Tamaño en disco:** BamboUI ocupa ~27,6 MiB frente a ~163,1 MiB de GPUI
+  (~5,9× menos), aunque el binario de GPUI incluye debug info del perfil
+  release; aun así BamboUI también gana en RSS/PSS en ejecución.
+- **Hilos:** BamboUI usa 8 hilos; GPUI usa 14 (incluye su runtime y
+  workers de renderer/fuentes). El porcentaje de CPU incluye todos ellos.
+
+## Limitaciones y honestidad sobre la medición
+
+- **Caché caliente:** los datos son warm start; la primera ejecución en frío de cada binario puede ser más lenta
+  (compilación inicial de shaders, carga de libs desde disco). En BamboUI la
+  primera apertura manual llegó a ~1,2 s de log de startup; en GPUI la primera
+  apertura manual mostró `FIRST_RENDER_US` de ~2,5 s. Las tablas usan las
+  5 corridas de arranque y las muestras posteriores con caché caliente.
+- **Carga de fondo y PSS compartido:** el escritorio tenía Xorg, Mutter y
+  apps de fondo; el `loadavg` fue 1,26/1,48/1,26 → 1,76/1,58/1,32. No se usó entorno aislado ni
+  `taskset`. No compares PSS absolutos entre páginas medidas en sesiones
+  distintas; dentro de esta sesión la comparación relativa es válida.
+- **Selección de ICD Vulkan:** la heurística de BamboUI usa el driver DRM de
+  las tarjetas con un conector `connected`. En portátiles híbridos eso puede
+  limitar Vulkan a la GPU del compositor (normalmente la integrada) aunque la
+  app pida `HighPerformance`; para forzar la dGPU el usuario puede definir
+  `VK_DRIVER_FILES`/`VK_ICD_FILENAMES` o `BAMBOO_VULKAN_ICD`. Si no hay
+  conectores conectados, el driver es desconocido o falta el manifiesto, se
+  usa el loader completo (comportamiento anterior). La mutación de entorno es
+  breve, está serializada con un mutex y se restaura tras pedir el adapter.
+- **Tipografía:** BamboUI renderiza con Inter embebida y GPUI con la fuente
+  del sistema; la escena es idéntica en contenido, layout y colores, pero
+  no es una comparación píxel a píxel del mismo rasterizador de texto.
+- **GPUI release con debuginfo:** el binario de 163,1 MiB incluye debug info
+  del perfil release; eso aumenta páginas de archivo mapeadas y puede
+  afectar `RssFile`/`Private_Clean`. Aun así, la memoria anónima (heap y
+  runtime) sigue siendo ~4,3× mayor en GPUI.
+- **Picos y variaciones:** memoria y CPU son instantáneas de régimen; el
+  pico `VmHWM` se incluye en la tabla, pero la carga de trabajo no incluía
+  efectos pesados (blur, glass, sombras) ni contenido externo.
+- **Verificación de animación:** se repitieron las capturas de la ventana
+  animada (tres por app, separadas ~1,04–1,05 s) y se comprobó que ambas
+  avanzan; no se releyó manualmente el contador de frame en esta corrida.
+  Las cifras de CPU de animación son estables en las dos muestras de 5 s y
+  en la traza de 12 s.
+- **Memoria y CPU instantáneas:** las cifras son muestras de régimen; se
+  incluyen dos corridas animadas y dos en reposo, con variación pequeña (kB
+  en RAM; décimas de punto porcentual en CPU de animación). El campo `code`
+  de cada tarjeta se genera con el mismo xorshift32 pero no se dibuja, igual
+  que en las otras apps. No hay interacción de usuario ni contenido externo.
+- **VRAM:** no se midió memoria de GPU dedicada por proceso; en esta máquina
+  Intel integrada no hay una métrica tipo `nvidia-smi`. El coste del driver
+  que vive en buffers mapeados está dentro de RSS/PSS.
+- **Renders distintos:** BamboUI y GPUI tienen modelos de pintado,
+  rasterizadores y runtimes distintos; esta comparativa mide el **coste de la
+  misma app** en cada motor, no afirma cuál es universalmente mejor.
+
+## Reproducir
+
+```bash
+# BamboUI
+cd /home/julian/Documentos/Proyectos/BamboUI
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target bamboo_random_bench_example -j"$(nproc)"
+BENCH_ANIM=1 ./build/bamboo_random_bench_example
+BENCH_ANIM=0 ./build/bamboo_random_bench_example
+
+# Ver el efecto de un ICD manualmente (equivale a la selección automática)
+BAMBOO_VULKAN_ICD=/usr/share/vulkan/icd.d/intel_hasvk_icd.json \
+BENCH_ANIM=1 ./build/bamboo_random_bench_example
+# Desactivar la selección automática y usar el loader completo
+BAMBOO_VULKAN_ICD=0 BENCH_ANIM=1 ./build/bamboo_random_bench_example
+
+# GPUI
+git clone https://github.com/zed-industries/gpui.git
+cd gpui
+cargo build --release -p gpui --example random_bench
+BENCH_ANIM=1 ./target/release/examples/random_bench
+BENCH_ANIM=0 ./target/release/examples/random_bench
+```
+
+En esta corrida GPUI se verificó en el commit `edf25d5`. Si la distribución
+no trae el enlace de desarrollo de `libxkbcommon-x11`, el crate `xkbcommon`
+necesita poder enlazar `libxkbcommon-x11.so` (por ejemplo, un symlink local
+hacia `libxkbcommon-x11.so.0` y `RUSTFLAGS="-L native=<ruta>"`). Los datos crudos de esta corrida están en
+`/tmp/opencode/bench_gpui_results.json` y
+`/tmp/opencode/bench_gpui_verify.json`; los de la corrida anterior (loader
+completo) en `/tmp/opencode/bench_gpui_results.pre-icd.json`.
+
+## Ver también
+
+- [Guía de benchmarks de BamboUI](../../../guides/benchmarks.md) — fases de
+  arranque, `BAMBOO_BENCH` y cómo interpretar el warm start.
+- [BamboUI vs GPUI](gpui.md) — comparativa medida con apps idénticas:
+  arranque, CPU y RAM completa.
+- [BamboUI vs egui](../egui/egui.md) — comparativa medida con apps idénticas:
+  arranque, CPU y RAM completa (wgpu/Vulkan hardware).
+- [BamboUI vs iced](../iced/iced.md) — comparativa medida con apps idénticas:
+  arranque, CPU y RAM completa (backend OpenGL documentado).
+- [BamboUI vs Rune](../rune/rune.md) — comparativa medida con apps idénticas:
+  arranque, CPU y RAM completa (Vulkan hardware, selección de ICD documentada).
+- [Arquitectura: Renderer](../../../architecture/renderer.md) — pipeline GPU de
+  BamboUI.
+- Repositorio de GPUI: <https://github.com/zed-industries/gpui>.
+- Ejemplos usados: `examples/random_bench/` (BamboUI) y `crates/gpui/examples/random_bench.rs` (GPUI).
