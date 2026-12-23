@@ -20,6 +20,7 @@ Element build(const InputProps& props) {
     Element editor = text(placeholder ? values.placeholder : values.value);
     syntax::apply(root, editor, values);
     editor.editable();
+    editor.ime_enabled(values.ime_enabled);
     if (placeholder) editor.text_placeholder(true);
     const std::string key = values.name.empty()
                                 ? "input_" + std::to_string(root.id())

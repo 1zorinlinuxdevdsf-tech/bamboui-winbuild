@@ -23,6 +23,7 @@ Element build(const MultilineInputProps& props) {
     syntax::apply(root, editor, grip, values);
 
     if (!values.disabled) editor.editable();
+    editor.ime_enabled(values.ime_enabled);
     editor.multiline();
     if (placeholder) editor.text_placeholder();
     editor.key(key + "::text");

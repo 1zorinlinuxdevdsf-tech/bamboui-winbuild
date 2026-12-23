@@ -98,6 +98,22 @@ NodeId Frame::create(NodeKind kind, std::string_view text) {
     n.scroll_key.clear();
     n.resize_key.clear();
     n.editable = false;
+    n.ime_enabled = true;
+    if (n.ime_state) {
+        NodeImeState& ims = *n.ime_state;
+        ims.preedit_text.clear();
+        ims.preedit_cursor = 0;
+        ims.preedit_has_selection = false;
+        ims.preedit_selection_start = 0;
+        ims.preedit_selection_end = 0;
+        ims.preedit_visible = false;
+        ims.preedit_underline = false;
+        ims.on_commit = {};
+        ims.on_delete_surrounding = {};
+        ims.on_reset = {};
+        ims.on_cursor_rect = {};
+        ims.on_surrounding_text = {};
+    }
     n.draggable = false;
     n.drag_vertical = false;
     n.drag_item = false;

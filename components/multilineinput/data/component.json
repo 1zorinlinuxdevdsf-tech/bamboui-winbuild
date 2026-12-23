@@ -28,6 +28,7 @@
     "enable_copy": { "type": "boolean", "default": true },
     "enable_cut": { "type": "boolean", "default": true },
     "enable_paste": { "type": "boolean", "default": true },
+    "ime_enabled": { "type": "boolean", "default": true },
     "scroll": { "type": "boolean", "default": true },
     "scrollbar": { "type": "string", "default": "auto" },
     "scrollbar_side": { "type": "string", "default": "right" },

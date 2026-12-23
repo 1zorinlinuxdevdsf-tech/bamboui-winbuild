@@ -316,6 +316,15 @@ set(BAMBOO_CORE_SOURCES
     src/anim/wiring.cpp
     src/input/input.cpp
     src/input/bounds_index.cpp
+    src/ime/config.cpp
+    src/ime/text.cpp
+    src/ime/keymap.cpp
+    src/ime/service.cpp
+    src/ime/backend_registry.cpp
+    src/ime/fake_backend.cpp
+    src/ime/ibus_backend.cpp
+    src/ime/xim_backend.cpp
+    src/ime/windows_backend.cpp
     src/ui/clip_path.cpp
     src/ui/color.cpp
     src/ui/filter.cpp
@@ -331,6 +340,9 @@ set(BAMBOO_CORE_SOURCES
 
 # ── Components (discovered from components/<id>/data/component.json) ────────
 bamboo_scan_components(BAMBOO_COMPONENT_SOURCES BAMBOO_COMPONENT_TABLE)
+if(APPLE)
+    list(APPEND BAMBOO_CORE_SOURCES src/ime/macos_backend.mm)
+endif()
 
 # ── Animations (clips embedded from assets/anim and components/*/anim) ──────
 bamboo_scan_anims(BAMBOO_ANIM_TABLE)
@@ -432,6 +444,27 @@ target_link_libraries(bamboo
         Threads::Threads
         ${CMAKE_DL_LIBS}
 )
+
+# Optional IBus backend dependency: gio-2.0 provides GDBus. Without it the
+# rest of the IME module still compiles and the IBus backend reports
+# "unavailable" with a clear error at start().
+option(BAMBOO_IME_IBUS "Build the Linux IBus D-Bus backend when gio-2.0 is available" ON)
+if(BAMBOO_IME_IBUS)
+    pkg_check_modules(BAMBOO_GIO QUIET IMPORTED_TARGET gio-2.0)
+    if(BAMBOO_GIO_FOUND)
+        target_link_libraries(bamboo PRIVATE PkgConfig::BAMBOO_GIO)
+        target_compile_definitions(bamboo PRIVATE BAMBOO_HAVE_IBUS=1)
+        message(STATUS "IME: IBus backend enabled (gio-2.0)")
+    else()
+        message(STATUS "IME: IBus backend disabled (gio-2.0 not found)")
+    endif()
+else()
+    message(STATUS "IME: IBus backend disabled (BAMBOO_IME_IBUS=OFF)")
+endif()
+if(WIN32)
+    # IMM32 symbols used by src/ime/windows_backend.cpp.
+    target_link_libraries(bamboo PRIVATE imm32)
+endif()
 if(BAMBOO_VENDOR_DEPS)
     target_include_directories(bamboo PRIVATE ${WEBP_INCLUDE_DIRS} ${TIFF_INCLUDE_DIRS})
 endif()
@@ -996,6 +1029,15 @@ target_include_directories(bamboo_ported_components_tests PRIVATE ${CMAKE_CURREN
 target_compile_definitions(bamboo_ported_components_tests PRIVATE
     BAMBOO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME ported_components COMMAND bamboo_ported_components_tests)
+
+# IME: config/registry, fake backend contract, state machine, text helpers,
+# editable node integration, IBus smoke (skips when no bus) and code editor.
+add_executable(bamboo_ime_tests tests/ime_test.cpp)
+target_link_libraries(bamboo_ime_tests PRIVATE bamboo bamboo_treesitter)
+target_include_directories(bamboo_ime_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_definitions(bamboo_ime_tests PRIVATE
+    BAMBOO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME ime COMMAND bamboo_ime_tests)
 
 # ── Install ─────────────────────────────────────────────────────────────────
 # `cmake --install build --prefix <dir>` produces one folder with exactly what

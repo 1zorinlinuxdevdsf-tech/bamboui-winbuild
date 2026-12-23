@@ -9,6 +9,8 @@
 
 #include <bamboo/components/scroll/ScrollApi.hpp>
 #include <bamboo/core/app.hpp>
+#include <bamboo/ime/ImeService.hpp>
+#include <bamboo/ime/ImeText.hpp>
 #include <bamboo/ui/theme.hpp>
 
 #include <algorithm>
@@ -38,6 +40,7 @@ CodeEditorProps copy_props_without_value(const CodeEditorProps& in) {
     out.on_pointer_down = in.on_pointer_down;
     out.on_context_menu = in.on_context_menu;
     out.auto_pair = in.auto_pair;
+    out.ime_enabled = in.ime_enabled;
     out.selectable = in.selectable;
     out.selection_bezier = in.selection_bezier;
     out.radius = in.radius;
@@ -178,6 +181,7 @@ Element build(Ui& ui, const CodeEditorProps& props_in) {
         if (changed) ui.request_repaint();
     });
     root.focusable();
+    root.ime_enabled(props.ime_enabled);
     root.clip();
     input::attach_pointer(root, state, ui, props);
     root.on_hover_leave([&state, &ui, props]() {
@@ -193,6 +197,72 @@ Element build(Ui& ui, const CodeEditorProps& props_in) {
         const bool handled = input::handle_char(state, ui, props, codepoint);
         if (handled) input::reveal_caret(ui, props, state);
         return handled;
+    });
+    root.on_ime_commit([&state, &ui, props](std::string_view text) {
+        if (props.read_only || !props.ime_enabled || text.empty()) return;
+        const uint32_t start = state.selection.start();
+        const uint32_t len = state.selection.end() - start;
+        const std::string inserted(text);
+        const EditRecord record = state.buffer.replace(start, len, inserted);
+        state.undo.push(record);
+        state.selection.collapse(start + uint32_t(inserted.size()));
+        state.motion.goal_valid = false;
+        input::touch(ui, props, state, true);
+        input::reveal_caret(ui, props, state);
+    });
+    root.on_ime_delete_surrounding([&state, &ui, props](int offset_chars,
+                                                       int n_chars) -> bool {
+        if (props.read_only || !props.ime_enabled || n_chars <= 0) return false;
+        const std::string& text = state.buffer.text();
+        const uint32_t caret = std::min(state.selection.caret(), uint32_t(text.size()));
+        const int caret_chars = int(ime::utf8_byte_to_char(text, caret));
+        const int total_chars = int(ime::utf8_char_count(text));
+        int begin_char = caret_chars + offset_chars;
+        if (begin_char < 0) begin_char = 0;
+        int end_char = begin_char + n_chars;
+        if (end_char > total_chars) end_char = total_chars;
+        if (end_char <= begin_char) return false;
+        const uint32_t begin_byte = ime::utf8_char_to_byte(text, uint32_t(begin_char));
+        const uint32_t end_byte = ime::utf8_char_to_byte(text, uint32_t(end_char));
+        if (end_byte <= begin_byte) return false;
+        const EditRecord record = state.buffer.erase(begin_byte, end_byte - begin_byte);
+        state.undo.push(record);
+        const uint32_t removed = end_byte - begin_byte;
+        uint32_t next_caret = state.selection.focus;
+        if (next_caret > end_byte) next_caret -= removed;
+        else if (next_caret >= begin_byte) next_caret = begin_byte;
+        state.selection.collapse(next_caret);
+        state.motion.goal_valid = false;
+        input::touch(ui, props, state, true);
+        input::reveal_caret(ui, props, state);
+        return true;
+    });
+    root.on_ime_reset([&ui] { ui.request_repaint(); });
+    root.on_ime_cursor_rect([&state, &ui, props](float& x, float& y, float& w,
+                                                 float& h) -> bool {
+        if (!state.editor_rect_valid) return false;
+        const uint32_t offset = std::min(state.selection.focus, state.buffer.size());
+        const uint32_t line = state.buffer.line_of_offset(offset);
+        const uint32_t column = state.buffer.column_of_offset(offset);
+        const std::string line_text = state.buffer.line_text(line);
+        const float line_height = viewport::line_height_for(state.last_font_size);
+        const float scroll_y = ui.scroll_offset(props.name + "::scroll");
+        const float scroll_x = ui.scroll_offset_x(props.name + "::scroll");
+        x = state.editor_x + state.gutter_width + state.pad_x +
+            viewport::measure_prefix(line_text, column, state.last_font_size,
+                                     state.effective_font_family) -
+            scroll_x;
+        y = state.editor_y + viewport::kTopPad + float(line) * line_height - scroll_y;
+        w = 1.0f;
+        h = line_height;
+        return true;
+    });
+    root.on_ime_surrounding_text([&state](std::string& text, uint32_t& cursor,
+                                          uint32_t& anchor) -> bool {
+        text = state.buffer.text();
+        cursor = std::min(state.selection.focus, uint32_t(text.size()));
+        anchor = std::min(state.selection.anchor, uint32_t(text.size()));
+        return true;
     });
 
     auto [gutter, lines] = viewport::build_columns(ui, props, state, theme);

@@ -56,6 +56,8 @@ struct Props {
     CursorStyle cursor = CursorStyle::Block;
     bool copy_on_select = false;
     bool mouse = true;
+    // When false the terminal surface ignores host IME composition/commit.
+    bool ime_enabled = true;
 
     // A host-owned process (build task, test run). When null the component
     // spawns and owns a shell under `name`.

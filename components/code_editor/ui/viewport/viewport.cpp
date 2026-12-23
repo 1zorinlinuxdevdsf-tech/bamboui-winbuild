@@ -5,6 +5,8 @@
 #include <bamboo/anim/Motion.hpp>
 #include <bamboo/components/text/TextApi.hpp>
 #include <bamboo/core/app.hpp>
+#include <bamboo/ime/ImeService.hpp>
+#include <bamboo/ime/ImeText.hpp>
 #include <bamboo/ui/theme.hpp>
 
 #include <algorithm>
@@ -72,6 +74,77 @@ float measure_prefix_runs(std::string_view line, uint32_t byte_col,
         width += measure_prefix(line.substr(off), byte_col - off, font_size, font_family);
     }
     return width;
+}
+
+// Rendered line + runs with an inline IME preedit inserted at `local` byte
+// offset. The preedit run carries Theme::ime_preedit color, underline and
+// background so the code editor matches editable fields.
+struct RenderLine {
+    std::string text{};
+    std::vector<TextRun> runs{};
+    uint32_t preedit_begin = 0;
+    uint32_t preedit_end = 0;
+    bool has_preedit = false;
+};
+
+RenderLine render_line_with_preedit(std::string_view line,
+                                    const std::vector<TextRun>& base, uint32_t local,
+                                    const ime::ImePreedit& preedit,
+                                    const Theme& theme) {
+    RenderLine out;
+    local = std::min(local, uint32_t(line.size()));
+    out.text.reserve(line.size() + preedit.text.size());
+    out.text.append(line.data(), local);
+    out.preedit_begin = uint32_t(out.text.size());
+    out.text += preedit.text;
+    out.preedit_end = uint32_t(out.text.size());
+    out.text.append(line.data() + local, line.size() - local);
+    out.has_preedit = true;
+
+    std::vector<TextRun> base_runs = base;
+    bool covered = false;
+    if (!base_runs.empty()) {
+        size_t total = 0;
+        for (const TextRun& r : base_runs) total += r.text.size();
+        covered = total == line.size();
+    }
+    if (!covered) {
+        base_runs.clear();
+        if (!line.empty()) {
+            TextRun plain;
+            plain.text = std::string(line);
+            base_runs.push_back(std::move(plain));
+        }
+    }
+    auto append_range = [&](uint32_t a, uint32_t b) {
+        uint32_t off = 0;
+        for (const TextRun& r : base_runs) {
+            const uint32_t r_end = off + uint32_t(r.text.size());
+            if (r_end > a && off < b) {
+                const uint32_t s = std::max(a, off) - off;
+                const uint32_t e = std::min(b, r_end) - off;
+                if (e > s) {
+                    TextRun part = r;
+                    part.text = r.text.substr(s, e - s);
+                    out.runs.push_back(std::move(part));
+                }
+            }
+            off = r_end;
+            if (off >= b) break;
+        }
+    };
+    append_range(0, local);
+    TextRun pr;
+    pr.text = preedit.text;
+    pr.underline = true;
+    pr.color = theme.ime_preedit.visible() ? theme.ime_preedit : theme.fg;
+    if (theme.ime_preedit_background.visible()) {
+        pr.background = theme.ime_preedit_background;
+        pr.background_radius = 2.0f;
+    }
+    out.runs.push_back(std::move(pr));
+    append_range(local, line.size());
+    return out;
 }
 
 // Widest line of the whole document, independent of which virtual rows are
@@ -156,6 +229,10 @@ std::pair<Element, Element> build_columns(Ui& ui, const CodeEditorProps& props,
     const uint32_t caret = state.selection.caret();
     const uint32_t caret_line = state.buffer.line_of_offset(caret);
     const bool focused = ui.surface_focused(props.name);
+    const ime::ImePreedit* ime_preedit =
+        (focused && ui.ime()) ? ui.ime()->preedit_for(props.name) : nullptr;
+    const bool show_preedit =
+        ime_preedit && ime_preedit->visible && !ime_preedit->text.empty();
     // Caret motion is data: the clip ids come from the component manifest's
     // "caret" and "caret_line" roles, so retuning them is editing the JSON.
     const bool caret_anim_on = props.caret_animation == CaretAnimation::Slide;
@@ -292,6 +369,28 @@ std::pair<Element, Element> build_columns(Ui& ui, const CodeEditorProps& props,
         row.style().position = PositionMode::Relative;
 
         const logic::LineDecor& decor = decors[i - first];
+        std::string rendered_line{};
+        std::vector<TextRun> rendered_runs{};
+        std::string_view render_text = line_text;
+        const std::vector<TextRun>* render_runs = &decor.runs;
+        bool line_preedit = false;
+        uint32_t preedit_local = 0;
+        if (show_preedit && i == caret_line) {
+            preedit_local = std::min(caret - line_start, uint32_t(line_text.size()));
+            RenderLine rendered =
+                render_line_with_preedit(line_text, decor.runs, preedit_local,
+                                         *ime_preedit, theme);
+            rendered_line = std::move(rendered.text);
+            rendered_runs = std::move(rendered.runs);
+            render_text = rendered_line;
+            render_runs = &rendered_runs;
+            line_preedit = true;
+        }
+        auto map_render_offset = [&](uint32_t original_local) -> uint32_t {
+            if (!line_preedit) return original_local;
+            if (original_local <= preedit_local) return original_local;
+            return original_local + uint32_t(ime_preedit->text.size());
+        };
         for (const auto& vline : decor.vlines) {
             Element guide = div().absolute().left(vline.x).top(0.0f)
                                  .w(px(1.0f)).h(px(line_height)).bg(vline.color);
@@ -307,9 +406,13 @@ std::pair<Element, Element> build_columns(Ui& ui, const CodeEditorProps& props,
             const uint32_t os = std::max(sel_start, line_start);
             const uint32_t oe = std::min(sel_end, line_end);
             if (oe > os) {
-                const float bx = measure_prefix_runs(line_text, os - line_start, decor.runs,
+                const uint32_t os_local =
+                    map_render_offset(os - line_start);
+                const uint32_t oe_local =
+                    map_render_offset(oe - line_start);
+                const float bx = measure_prefix_runs(render_text, os_local, *render_runs,
                                                      props.size, props.font_family);
-                const float bw = measure_prefix_runs(line_text, oe - line_start, decor.runs,
+                const float bw = measure_prefix_runs(render_text, oe_local, *render_runs,
                                                      props.size, props.font_family) -
                                  bx;
                 if (bw > 0.0f) {
@@ -320,14 +423,14 @@ std::pair<Element, Element> build_columns(Ui& ui, const CodeEditorProps& props,
             }
         }
 
-        Element glyphs = text(line_text.empty() ? " " : line_text);
+        Element glyphs = text(render_text.empty() ? std::string(" ") : std::string(render_text));
         if (!props.font_family.empty()) glyphs.font_family(props.font_family);
         glyphs.text_size(props.size)
             .leading(kLeading)
             .text_wrap(TextWrap::NoWrap)
             .text_color(theme.fg)
             .text_selectable(false);
-        if (!decor.runs.empty()) glyphs.text_runs(decor.runs);
+        if (!render_runs->empty()) glyphs.text_runs(*render_runs);
         row.child(glyphs);
 
         // Whitespace markers come from WhitespaceDecoration as data; the
@@ -389,8 +492,19 @@ std::pair<Element, Element> build_columns(Ui& ui, const CodeEditorProps& props,
         const std::string caret_text = state.buffer.line_text(caret_line);
         const uint32_t caret_start = state.buffer.line_start(caret_line);
         const auto& caret_runs = decors[caret_line - first].runs;
-        float cx = measure_prefix_runs(caret_text, caret - caret_start, caret_runs,
+        uint32_t caret_column = caret - caret_start;
+        float cx = measure_prefix_runs(caret_text, caret_column, caret_runs,
                                        props.size, props.font_family);
+        if (show_preedit) {
+            const uint32_t caret_local =
+                std::min(caret - caret_start, uint32_t(caret_text.size()));
+            const uint32_t pcursor = std::min(
+                ime_preedit->cursor, uint32_t(ime_preedit->text.size()));
+            cx = measure_prefix_runs(caret_text, caret_local, caret_runs,
+                                     props.size, props.font_family) +
+                 measure_prefix(ime_preedit->text, pcursor, props.size,
+                                props.font_family);
+        }
         const bool had_caret = state.caret_anim_valid;
         const bool same_line = had_caret && state.caret_anim_line == caret_line;
         const bool line_slide = caret_line_anim_on && !caret_line_clip.empty();

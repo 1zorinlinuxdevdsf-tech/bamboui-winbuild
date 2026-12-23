@@ -423,7 +423,7 @@ Element build(Ui& ui, const Props& props_in) {
     const auto grid = impl.parser.grid();
 
     Element root = div().flex_col().size_full().bg(props.palette.bg).clip();
-    root.key(props.name).focusable();
+    root.key(props.name).focusable().ime_enabled(props.ime_enabled);
     if (padding > 0.0f) root.p(padding);
 
     Element content = div().flex_col().w(px(float(cols) * cell_w)).h(px(float(rows) * line_h));
@@ -508,6 +508,40 @@ Element build(Ui& ui, const Props& props_in) {
     root.on_char([&ui, session](unsigned int codepoint) {
         return handle_char(ui, session->impl(), codepoint);
     });
+    root.on_ime_commit([&ui, session](std::string_view text) {
+        Session::Impl& state = session->impl();
+        state.last_mods = 0;
+        size_t i = 0;
+        while (i < text.size()) {
+            const unsigned char c = static_cast<unsigned char>(text[i]);
+            uint32_t cp = 0;
+            size_t len = 1;
+            if (c < 0x80) {
+                cp = c;
+            } else if ((c & 0xE0) == 0xC0 && i + 1 < text.size()) {
+                cp = ((c & 0x1F) << 6) | (static_cast<unsigned char>(text[i + 1]) & 0x3F);
+                len = 2;
+            } else if ((c & 0xF0) == 0xE0 && i + 2 < text.size()) {
+                cp = ((c & 0x0F) << 12) |
+                     ((static_cast<unsigned char>(text[i + 1]) & 0x3F) << 6) |
+                     (static_cast<unsigned char>(text[i + 2]) & 0x3F);
+                len = 3;
+            } else if ((c & 0xF8) == 0xF0 && i + 3 < text.size()) {
+                cp = ((c & 0x07) << 18) |
+                     ((static_cast<unsigned char>(text[i + 1]) & 0x3F) << 12) |
+                     ((static_cast<unsigned char>(text[i + 2]) & 0x3F) << 6) |
+                     (static_cast<unsigned char>(text[i + 3]) & 0x3F);
+                len = 4;
+            } else {
+                cp = 0xFFFD;
+            }
+            i += len;
+            if (cp >= 0x20) handle_char(ui, state, cp);
+        }
+        flush_input(state);
+        ui.request_repaint();
+    });
+    root.on_ime_delete_surrounding([](int, int) { return false; });
 
     root.on_wheel([&ui, session, props](float, float dy) {
         if (dy == 0.0f) return false;

@@ -448,6 +448,10 @@
     "minimap_punctuation_color": {
       "type": "string",
       "default": ""
+    },
+    "ime_enabled": {
+      "type": "boolean",
+      "default": true
     }
   },
   "animations": {

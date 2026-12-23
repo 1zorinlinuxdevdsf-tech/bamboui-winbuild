@@ -15,6 +15,10 @@
 
 namespace bamboo {
 
+namespace ime {
+class ImeService;
+}
+
 struct PointerPosition {
     float x = 0.0f;
     float y = 0.0f;
@@ -210,6 +214,11 @@ public:
     // and tests stay deterministic.
     Anim& anim() { return m_anim; }
     [[nodiscard]] const Anim& anim() const { return m_anim; }
+
+    // Host IME service (IBus/XIM/fake backend, preedit/commit/candidates).
+    // Null in headless TestUi implementations that do not opt in.
+    [[nodiscard]] virtual ime::ImeService* ime() { return nullptr; }
+    [[nodiscard]] virtual const ime::ImeService* ime() const { return nullptr; }
 
 private:
     State m_state{};

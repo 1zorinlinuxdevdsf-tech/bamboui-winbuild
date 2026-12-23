@@ -43,6 +43,7 @@ struct MultilineInputProps {
     bool enable_copy = true;
     bool enable_cut = true;
     bool enable_paste = true;
+    bool ime_enabled = true;
 };
 
 } // namespace bamboo::multilineinput

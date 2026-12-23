@@ -1,0 +1,215 @@
+#include <bamboo/ime/XimImeBackend.hpp>
+
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#if defined(__linux__)
+#include <dlfcn.h>
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+#endif
+
+namespace bamboo::ime {
+
+// XIM is event-driven. GLFW owns X11's event queue and only hands out already
+// translated key/char callbacks, so XFilterEvent cannot be inserted before
+// GLFW without forking/patching GLFW. This backend prepares the IM/IC and
+// exposes filter_x11_event()/lookup_utf8() for hosts that do own the event
+// pump, and stays out of "auto" unless BAMBOO_IME_XIM_FORCE is set.
+
+struct XimImeBackend::Impl {
+#if defined(__linux__)
+    void* lib = nullptr;
+    using OpenIMFn = void* (*)(void*, void*, const char*, const char*);
+    using CloseIMFn = void (*)(void*);
+    using CreateICFn = void* (*)(void*, ...);
+    using DestroyICFn = void (*)(void*);
+    using SetICFocusFn = void (*)(void*);
+    using UnsetICFocusFn = void (*)(void*);
+    using FilterEventFn = int (*)(void*, void*);
+    using Utf8LookupFn = int (*)(void*, void*, char*, int, void*, int*);
+
+    OpenIMFn open_im = nullptr;
+    CloseIMFn close_im = nullptr;
+    CreateICFn create_ic = nullptr;
+    DestroyICFn destroy_ic = nullptr;
+    SetICFocusFn set_ic_focus = nullptr;
+    UnsetICFocusFn unset_ic_focus = nullptr;
+    FilterEventFn filter_event = nullptr;
+    Utf8LookupFn utf8_lookup = nullptr;
+
+    void* display = nullptr;
+    void* im = nullptr;
+    void* ic = nullptr;
+    ImeKeyEvent last_key{};
+#endif
+    bool started = false;
+    ImeBackendState state = ImeBackendState::Stopped;
+    ImeCapabilities caps{};
+    std::vector<ImeEvent> events{};
+};
+
+XimImeBackend::XimImeBackend() : m_impl(std::make_unique<Impl>()) {}
+XimImeBackend::~XimImeBackend() { stop(); }
+
+bool XimImeBackend::available() const {
+#if defined(__linux__)
+    if (!std::getenv("DISPLAY")) return false;
+    if (!std::getenv("BAMBOO_IME_XIM_FORCE")) return false;
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool XimImeBackend::start(const ImeConfig& config, const ImeHostContext& host,
+                          std::string* error) {
+    (void)config;
+#if defined(__linux__)
+    if (!host.x11_display) {
+        if (error) *error = "XIM requires an X11 display handle";
+        return false;
+    }
+    Impl& impl = *m_impl;
+    auto load = [&](const char* name) { return dlsym(impl.lib, name); };
+    if (!impl.lib) {
+        impl.lib = dlopen("libX11.so.6", RTLD_NOW | RTLD_LOCAL);
+        if (!impl.lib) impl.lib = dlopen("libX11.so", RTLD_NOW | RTLD_LOCAL);
+    }
+    if (!impl.lib) {
+        if (error) *error = "XIM: libX11 not found";
+        return false;
+    }
+    impl.open_im = reinterpret_cast<Impl::OpenIMFn>(load("XOpenIM"));
+    impl.close_im = reinterpret_cast<Impl::CloseIMFn>(load("XCloseIM"));
+    impl.create_ic = reinterpret_cast<Impl::CreateICFn>(load("XCreateIC"));
+    impl.destroy_ic = reinterpret_cast<Impl::DestroyICFn>(load("XDestroyIC"));
+    impl.set_ic_focus = reinterpret_cast<Impl::SetICFocusFn>(load("XSetICFocus"));
+    impl.unset_ic_focus = reinterpret_cast<Impl::UnsetICFocusFn>(load("XUnsetICFocus"));
+    impl.filter_event = reinterpret_cast<Impl::FilterEventFn>(load("XFilterEvent"));
+    impl.utf8_lookup = reinterpret_cast<Impl::Utf8LookupFn>(load("Xutf8LookupString"));
+    if (!impl.open_im || !impl.create_ic || !impl.destroy_ic) {
+        if (error) *error = "XIM: Xlib XIM symbols unavailable";
+        return false;
+    }
+    impl.display = host.x11_display;
+    impl.im = impl.open_im(impl.display, nullptr, nullptr, nullptr);
+    if (!impl.im) {
+        if (error) *error = "XIM: XOpenIM failed";
+        return false;
+    }
+    const unsigned long style = XIMPreeditNothing | XIMStatusNothing;
+    impl.ic = impl.create_ic(impl.im, XNInputStyle, style, XNClientWindow,
+                             static_cast<unsigned long>(host.x11_window),
+                             XNFocusWindow,
+                             static_cast<unsigned long>(host.x11_window),
+                             static_cast<void*>(nullptr));
+    if (!impl.ic) {
+        if (impl.close_im) impl.close_im(impl.im);
+        impl.im = nullptr;
+        if (error) *error = "XIM: XCreateIC failed";
+        return false;
+    }
+    impl.started = true;
+    impl.state = ImeBackendState::Active;
+    impl.caps = ImeCapabilities{};
+    impl.caps.preedit = true;
+    impl.caps.commit = true;
+    impl.caps.focus = true;
+    impl.caps.cursor_rect = true;
+    return true;
+#else
+    (void)host;
+    if (error) *error = "XIM is only available on X11/Linux";
+    return false;
+#endif
+}
+
+void XimImeBackend::stop() {
+#if defined(__linux__)
+    Impl& impl = *m_impl;
+    if (impl.destroy_ic && impl.ic) impl.destroy_ic(impl.ic);
+    if (impl.close_im && impl.im) impl.close_im(impl.im);
+    impl.ic = nullptr;
+    impl.im = nullptr;
+    impl.display = nullptr;
+    impl.events.clear();
+#endif
+    m_impl->started = false;
+    m_impl->state = ImeBackendState::Stopped;
+}
+
+bool XimImeBackend::started() const { return m_impl->started; }
+ImeBackendState XimImeBackend::state() const { return m_impl->state; }
+ImeCapabilities XimImeBackend::capabilities() const { return m_impl->caps; }
+
+void XimImeBackend::focus_in() {
+#if defined(__linux__)
+    if (m_impl->set_ic_focus && m_impl->ic) m_impl->set_ic_focus(m_impl->ic);
+#endif
+}
+
+void XimImeBackend::focus_out() {
+#if defined(__linux__)
+    if (m_impl->unset_ic_focus && m_impl->ic) m_impl->unset_ic_focus(m_impl->ic);
+#endif
+}
+
+void XimImeBackend::reset() {
+    // XIM has no D-Bus reset method; committed/preedit state is tied to the
+    // XIC. Kept as a no-op so the contract is complete.
+}
+
+bool XimImeBackend::process_key_event(const ImeKeyEvent& event) {
+    m_impl->last_key = event;
+    // Key translation requires an XKeyEvent fed to XFilterEvent/Xutf8LookupString
+    // by the owner of the X11 event stream; without that hook we cannot consume.
+    return false;
+}
+
+void XimImeBackend::set_cursor_rect(const ImeRect& rect) { (void)rect; }
+void XimImeBackend::set_surrounding_text(const ImeSurroundingText& text) {
+    (void)text;
+}
+void XimImeBackend::set_capabilities(const ImeCapabilities& capabilities) {
+    m_impl->caps = capabilities;
+}
+
+void XimImeBackend::poll(std::vector<ImeEvent>& out) {
+    out.insert(out.end(), std::make_move_iterator(m_impl->events.begin()),
+               std::make_move_iterator(m_impl->events.end()));
+    m_impl->events.clear();
+}
+
+bool XimImeBackend::filter_x11_event(void* x11_event) {
+#if defined(__linux__)
+    if (!m_impl->filter_event || !m_impl->ic || !x11_event) return false;
+    return m_impl->filter_event(x11_event, nullptr) != 0;
+#else
+    (void)x11_event;
+    return false;
+#endif
+}
+
+bool XimImeBackend::lookup_utf8(void* x11_event, std::string& out) {
+#if defined(__linux__)
+    if (!m_impl->utf8_lookup || !m_impl->ic || !x11_event) return false;
+    char buffer[128];
+    void* keysym = nullptr;
+    int status = 0;
+    const int len = m_impl->utf8_lookup(m_impl->ic, x11_event, buffer,
+                                        int(sizeof(buffer)), &keysym, &status);
+    if (len <= 0) return false;
+    out.assign(buffer, size_t(len));
+    m_impl->events.push_back(ImeEvent::commit(out));
+    return true;
+#else
+    (void)x11_event;
+    (void)out;
+    return false;
+#endif
+}
+
+} // namespace bamboo::ime

@@ -42,6 +42,7 @@ P0 — skeleton + renderer + text.
 | Components | 38 folders discovered by `data/component.json`: base, text, inputs, editors, effects, shapes, dynamicimage, plus `shader_surface` (WGSL con estado multipase, eventos, muelles y tiempo), `canvas`, `scene3d`, five 1:1 React Bits components (`aurora`, `tilted_card`, `shiny_text`, `count_up`, `spotlight_card`) and three Canvas2D React Bits backgrounds (`dot_grid`, `particles`, `waves`) |
 | GPU layer | `include/bamboo/gpu/`: public Dawn wrapper (resources, WGSL error diagnostics, `PipelineCache` by content hash, data-driven `GpuLimits`, custom render passes, offscreen targets and instanced analytic-AA shapes via `InstancedShapes`) |
 | GPU surfaces | 1:1 React Bits WGSL presets (`aurora`, `plasma`, `orb`, `galaxy`, `ripple_grid` in `shaders/surfaces/*.json + *.wgsl`), native `Canvas2D` compiled to existing SDF/triangle/glyph/image batches, `Scene3D` offscreen renderer (depth, lights, unlit/lit/custom WGSL, instancing) and data-driven WGSL post effects (`shaders/effects/*/effect.json`) |
+| IME | Modular `bamboo::ime` service/backend contract (`include/bamboo/ime/`), data-driven `ImeConfig` (JSON/`BAMBOO_IME*`), real Linux IBus backend over D-Bus/GIO (optional `gio-2.0`, real context/focus/cursor/surrounding smoke), XIM/Windows/macOS scaffolded behind platform guards, deterministic `fake` backend, inline theme-token preedit in `input`/`multilineinput`/`code_editor`, commit-only terminal, undo/redo and surrounding text. See [IME guide](docs/guides/input-ime.md). |
 
 Known gaps: `clip()` is parsed but not enforced, draw order is rects-then-glyphs
 per frame, no MSAA (analytic AA only). The retained scene reuses geometry and
@@ -132,7 +133,7 @@ Animations are data too: 116 JSON clips live in `animations/` (79 legacy v1 stat
 
 GPU, 1:1 React Bits backgrounds (WGSL + Canvas2D), Canvas 2D, Scene 3D, post effects and the five ported components are demonstrated in `examples/gpu_showcase` (`bamboo_gpu_showcase_example`). Guides: [GPU layer](docs/guides/gpu-layer.md), [Shader surfaces](docs/guides/shader-surfaces.md), [Instancing con AA analítico](docs/guides/instanced-aa.md), [Canvas 2D](docs/guides/canvas-2d.md), [Scene 3D](docs/guides/scene-3d.md), [Custom effects](docs/guides/custom-effects.md) and [Porting React Bits](docs/guides/porting-reactbits.md).
 
-See the [official documentation](docs/README.md) — start with [Creating a component](docs/components/creating-a-component.md) for the folder and manifest contract, and the [component index](docs/components/README.md) for every component and its props.
+See the [official documentation](docs/README.md) — start with [Creating a component](docs/components/creating-a-component.md) for the folder and manifest contract, and the [component index](docs/components/README.md) for every component and its props. For keyboard composition, see the [IME guide](docs/guides/input-ime.md).
 
 ## License
 

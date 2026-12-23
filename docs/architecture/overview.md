@@ -110,6 +110,27 @@ para devtools/inspector y `BAMBOO_DAMAGE_DEBUG`. El escape hatch manual
 firmas retenidas. Detalle en
 [Actualizaciones retenidas y bindings](../guides/retained-updates.md).
 
+## Entrada IME
+
+`App::run` instancia un `bamboo::ime::ImeService` en `AppState` y lo expone
+como `Ui::ime()`. La configuración se carga al arrancar desde
+`BAMBOO_IME_CONFIG`/`BAMBOO_IME*` (`bamboo::ime::ImeConfig::load_from_env`) y
+selecciona un backend del registro (`ImeBackendRegistry`: `ibus` real por
+D-Bus/GIO, `xim` preparado, `fake`, `windows`/`macos` en su plataforma o
+`none`), con fallback a `auto`/`none` registrado en log. El hilo worker de IBus
+solo enlaza eventos en una cola y despierta el bucle con
+`glfwPostEmptyEvent`; `ImeService::poll()` los despacha en el hilo de UI.
+
+La integración con el host (`src/core/app.cpp`) mantiene el cliente IME
+enfocado (`focus_client`/`blur_client`) al cambiar el foco editable o de
+superficie, enruta las teclas antes de atajos globales/superficies/editores,
+calcula `set_cursor_rect`/`set_surrounding_text`, y espeja el preedit en
+`NodeImeState`. El renderer compone el preedit inline en nodos editables
+(`src/render/renderer.cpp`) y el `code_editor` lo inserta como run en la línea
+del caret. Los editables guardan su buffer/undo/redo en `ImeEditableState`
+(`include/bamboo/ime/ImeText.hpp`). Detalle completo en
+[Entrada IME](../guides/input-ime.md).
+
 ## Lo que corre en paralelo
 
 El arranque solapa el worker de GPU (device, surface y pipelines de Dawn) con

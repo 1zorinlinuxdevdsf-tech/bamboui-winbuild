@@ -754,6 +754,7 @@ Element build_code_editor(Ui& ui, const Props& props) {
     out.selectable = props.boolean("selectable", out.selectable);
     out.selection_bezier = props.boolean("selection_bezier", out.selection_bezier);
     out.auto_pair = props.boolean("auto_pair", out.auto_pair);
+    out.ime_enabled = props.boolean("ime_enabled", out.ime_enabled);
     out.whitespace = whitespace_mode_from(props.string("whitespace", "selection"));
     // The manifest declares a number (0 off, 1 slide), but hosts may also pass
     // the named form ("slide") through create(); both reach the same enum.

@@ -33,6 +33,8 @@ En una vista recibes el tema por `ui.theme()`. En helpers que no reciben `Ui` (u
 | `primary` / `primary_fg` | Acción principal y su texto encima |
 | `danger` / `success` | Estados destructivos y de éxito |
 | `shadow_color` + blur/dy por preset | El sistema de sombras (ver [Sombras](shadows.md)) |
+| `ime_preedit` / `ime_preedit_underline` / `ime_preedit_background` / `ime_preedit_selection` | Texto, subrayado, fondo y selección del preedit IME inline (ver [Entrada IME](input-ime.md)) |
+| `ime_candidate_background` / `ime_candidate_text` / `ime_candidate_selected` | Paleta de la lista de candidatos expuesta por `ImeService` |
 
 Radios del tema: `radius_xs/sm/md/lg/xl` (4/6/10/14/20), más dos radii con nombre propio — `radius_panel` (slots de layout) y `radius_input` (campos de texto y selects) — porque visualmente no son el mismo md. Tipografía base: `font_size = 15`, `line_height = 1.35`, y el paso de espaciado `space = 4` (el helper `space(step)` devuelve step por 4 px lógicos).
 
