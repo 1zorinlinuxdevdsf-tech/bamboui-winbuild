@@ -16,7 +16,9 @@
 #include <iterator>
 #include <sstream>
 #include <string_view>
+#include <set>
 #include <cstring>
+#include <atomic>
 
 #if defined(__unix__) || defined(__APPLE__)
 #include <unistd.h>
@@ -214,6 +216,13 @@ std::optional<ShaderSurfaceManifest> parse_manifest(std::string_view json_text,
             }
             m.pointer_interaction = v->boolean;
         }
+        if (const json::Value* mode = pointer->get("mode")) {
+            if (mode->kind != json::Value::Kind::String ||
+                (mode->string != "ease" && mode->string != "spring")) {
+                return fail("surface manifest: pointer.mode must be ease|spring");
+            }
+            m.pointer.spring = mode->string == "spring";
+        }
         auto read_ease = [&](std::string_view key, float& out) -> bool {
             const json::Value* v = pointer->get(key);
             if (!v) return true;
@@ -224,13 +233,234 @@ std::optional<ShaderSurfaceManifest> parse_manifest(std::string_view json_text,
             out = float(v->number);
             return true;
         };
-        if (!read_ease("ease", m.pointer_ease) ||
-            !read_ease("enter_ease", m.pointer_enter_ease) ||
-            !read_ease("leave_ease", m.pointer_leave_ease)) {
+        if (!read_ease("ease", m.pointer.ease) ||
+            !read_ease("enter_ease", m.pointer.enter_ease) ||
+            !read_ease("leave_ease", m.pointer.leave_ease)) {
             return std::nullopt;
         }
-        if (m.pointer_enter_ease <= 0.0f) m.pointer_enter_ease = m.pointer_ease;
-        if (m.pointer_leave_ease <= 0.0f) m.pointer_leave_ease = m.pointer_ease;
+        if (m.pointer.enter_ease <= 0.0f) m.pointer.enter_ease = m.pointer.ease;
+        if (m.pointer.leave_ease <= 0.0f) m.pointer.leave_ease = m.pointer.ease;
+        if (m.pointer.spring) {
+            const json::Value* k = pointer->get("stiffness");
+            const json::Value* c = pointer->get("damping");
+            if (!k || k->kind != json::Value::Kind::Number || k->number <= 0.0) {
+                return fail("surface manifest: pointer.stiffness must be > 0 in spring mode");
+            }
+            if (!c || c->kind != json::Value::Kind::Number || c->number < 0.0) {
+                return fail("surface manifest: pointer.damping must be >= 0 in spring mode");
+            }
+            m.pointer.stiffness = float(k->number);
+            m.pointer.damping = float(c->number);
+            if (const json::Value* sub = pointer->get("substeps")) {
+                if (sub->kind != json::Value::Kind::Number || sub->number < 1.0 ||
+                    sub->number > double(kSurfaceMaxPointerSubsteps) ||
+                    std::floor(sub->number) != sub->number) {
+                    return fail("surface manifest: pointer.substeps must be an integer in [1, 16]");
+                }
+                m.pointer.substeps = uint32_t(sub->number);
+            }
+        }
+    }
+    if (const json::Value* time = root->get("time")) {
+        if (time->kind != json::Value::Kind::Object) {
+            return fail("surface manifest: time must be an object");
+        }
+        if (const json::Value* v = time->get("speed")) {
+            if (v->kind != json::Value::Kind::Number || v->number < 0.0 || v->number > 16.0) {
+                return fail("surface manifest: time.speed must be in [0, 16]");
+            }
+            m.time.speed = float(v->number);
+        }
+        if (const json::Value* v = time->get("offset")) {
+            if (v->kind != json::Value::Kind::Number) {
+                return fail("surface manifest: time.offset must be a number");
+            }
+            m.time.offset = v->number;
+        }
+        if (const json::Value* v = time->get("intro_ms")) {
+            if (v->kind != json::Value::Kind::Number || v->number < 0.0 || v->number > 600000.0) {
+                return fail("surface manifest: time.intro_ms must be in [0, 600000]");
+            }
+            m.time.intro_ms = v->number;
+        }
+    }
+    if (const json::Value* state = root->get("state")) {
+        if (state->kind != json::Value::Kind::Object) {
+            return fail("surface manifest: state must be an object");
+        }
+        const json::Value* textures = state->get("textures");
+        if (!textures || textures->kind != json::Value::Kind::Array || textures->array.empty()) {
+            return fail("surface manifest: state.textures must be a non-empty array");
+        }
+        if (int(textures->array.size()) > kSurfaceMaxStateTextures) {
+            return fail("surface manifest: at most 4 state textures are supported");
+        }
+        for (const json::Value& t : textures->array) {
+            if (t.kind != json::Value::Kind::Object) {
+                return fail("surface manifest: each state texture must be an object");
+            }
+            SurfaceStateTextureSpec spec;
+            const json::Value* name = t.get("name");
+            if (!name || name->kind != json::Value::Kind::String || name->string.empty()) {
+                return fail("surface manifest: state texture needs a name");
+            }
+            spec.name = name->string;
+            if (spec.name[0] < 'a' || spec.name[0] > 'z') {
+                return fail("surface manifest: invalid state texture name '" + spec.name + "'");
+            }
+            for (char c : spec.name) {
+                if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) {
+                    return fail("surface manifest: invalid state texture name '" + spec.name + "'");
+                }
+            }
+            if (m.find_state(spec.name)) {
+                return fail("surface manifest: duplicate state texture '" + spec.name + "'");
+            }
+            if (const json::Value* v = t.get("format")) {
+                if (v->kind != json::Value::Kind::String ||
+                    (v->string != "rgba8" && v->string != "rgba16float")) {
+                    return fail("surface manifest: state texture '" + spec.name +
+                                "' format must be rgba8|rgba16float");
+                }
+                spec.format = v->string == "rgba8" ? StateTextureFormat::Rgba8Unorm
+                                                   : StateTextureFormat::Rgba16Float;
+            }
+            if (const json::Value* v = t.get("filter")) {
+                if (v->kind != json::Value::Kind::String ||
+                    (v->string != "nearest" && v->string != "linear")) {
+                    return fail("surface manifest: state texture '" + spec.name +
+                                "' filter must be nearest|linear");
+                }
+                spec.filter = v->string == "linear" ? StateFilter::Linear : StateFilter::Nearest;
+            }
+            if (const json::Value* v = t.get("wrap")) {
+                if (v->kind != json::Value::Kind::String ||
+                    (v->string != "clamp" && v->string != "repeat" && v->string != "mirror")) {
+                    return fail("surface manifest: state texture '" + spec.name +
+                                "' wrap must be clamp|repeat|mirror");
+                }
+                spec.wrap = v->string == "repeat"  ? StateWrap::Repeat
+                            : v->string == "mirror" ? StateWrap::Mirror
+                                                    : StateWrap::Clamp;
+            }
+            if (const json::Value* v = t.get("init")) {
+                if (v->kind != json::Value::Kind::String ||
+                    (v->string != "zero" && v->string != "one")) {
+                    return fail("surface manifest: state texture '" + spec.name +
+                                "' init must be zero|one");
+                }
+                spec.init_one = v->string == "one";
+            }
+            const json::Value* w = t.get("width");
+            const json::Value* h = t.get("height");
+            if (w || h) {
+                if (!w || !h || w->kind != json::Value::Kind::Number ||
+                    h->kind != json::Value::Kind::Number || w->number < 1.0 ||
+                    h->number < 1.0 || w->number > double(kSurfaceMaxStateDimension) ||
+                    h->number > double(kSurfaceMaxStateDimension) ||
+                    std::floor(w->number) != w->number || std::floor(h->number) != h->number) {
+                    return fail("surface manifest: state texture '" + spec.name +
+                                "' width/height must be integers in [1, 2048]");
+                }
+                if (t.get("width_scale") || t.get("height_scale")) {
+                    return fail("surface manifest: state texture '" + spec.name +
+                                "' cannot mix fixed width/height with width_scale/height_scale");
+                }
+                spec.width = uint32_t(w->number);
+                spec.height = uint32_t(h->number);
+            }
+            for (const char* key : {"width_scale", "height_scale"}) {
+                const json::Value* v = t.get(key);
+                if (!v) continue;
+                if (v->kind != json::Value::Kind::Number || v->number <= 0.0 ||
+                    v->number > 4.0) {
+                    return fail("surface manifest: state texture '" + spec.name + "' " +
+                                std::string(key) + " must be in (0, 4]");
+                }
+                if (std::string_view(key) == "width_scale") spec.width_scale = float(v->number);
+                else spec.height_scale = float(v->number);
+            }
+            m.state_textures.push_back(std::move(spec));
+        }
+        std::set<std::string> pass_ids;
+        if (const json::Value* passes = root->get("passes")) {
+            if (passes->kind != json::Value::Kind::Array) {
+                return fail("surface manifest: passes must be an array");
+            }
+            if (passes->array.size() > kSurfaceMaxStatePasses) {
+                return fail("surface manifest: at most 8 state passes are supported");
+            }
+            for (const json::Value& pv : passes->array) {
+                if (pv.kind != json::Value::Kind::Object) {
+                    return fail("surface manifest: each pass must be an object");
+                }
+                SurfacePassSpec pass;
+                const json::Value* id = pv.get("id");
+                if (!id || id->kind != json::Value::Kind::String || id->string.empty()) {
+                    return fail("surface manifest: pass needs a non-empty id");
+                }
+                pass.id = id->string;
+                if (!pass_ids.insert(pass.id).second) {
+                    return fail("surface manifest: duplicate pass id '" + pass.id + "'");
+                }
+                const json::Value* target = pv.get("target");
+                if (!target || target->kind != json::Value::Kind::String ||
+                    !m.find_state(target->string)) {
+                    return fail("surface manifest: pass '" + pass.id +
+                                "' target must name a declared state texture");
+                }
+                pass.target = target->string;
+                if (const json::Value* entry = pv.get("entry")) {
+                    if (entry->kind != json::Value::Kind::Object) {
+                        return fail("surface manifest: pass '" + pass.id +
+                                    "' entry must be an object");
+                    }
+                    if (const json::Value* v = entry->get("vertex")) {
+                        if (v->kind != json::Value::Kind::String || v->string.empty()) {
+                            return fail("surface manifest: pass '" + pass.id +
+                                        "' entry.vertex must be a string");
+                        }
+                        pass.vertex_entry = v->string;
+                    }
+                    const json::Value* frag = entry->get("fragment");
+                    if (!frag || frag->kind != json::Value::Kind::String || frag->string.empty()) {
+                        return fail("surface manifest: pass '" + pass.id +
+                                    "' needs entry.fragment");
+                    }
+                    pass.fragment_entry = frag->string;
+                } else {
+                    return fail("surface manifest: pass '" + pass.id + "' needs entry object");
+                }
+                if (const json::Value* blend = pv.get("blend")) {
+                    if (blend->kind != json::Value::Kind::String) {
+                        return fail("surface manifest: pass '" + pass.id + "' blend must be a string");
+                    }
+                    if (blend->string == "none") pass.blend = SurfacePassBlend::None;
+                    else if (blend->string == "alpha") pass.blend = SurfacePassBlend::Alpha;
+                    else if (blend->string == "premultiplied")
+                        pass.blend = SurfacePassBlend::Premultiplied;
+                    else if (blend->string == "additive") pass.blend = SurfacePassBlend::Additive;
+                    else {
+                        return fail("surface manifest: pass '" + pass.id +
+                                    "' blend must be none|alpha|premultiplied|additive");
+                    }
+                }
+                if (const json::Value* clear = pv.get("clear")) {
+                    if (clear->kind != json::Value::Kind::Bool) {
+                        return fail("surface manifest: pass '" + pass.id + "' clear must be boolean");
+                    }
+                    pass.clear = clear->boolean;
+                }
+                m.passes.push_back(std::move(pass));
+            }
+        }
+    } else if (const json::Value* passes = root->get("passes")) {
+        if (passes->kind != json::Value::Kind::Array && passes->array.empty()) {
+            return fail("surface manifest: passes requires a state declaration");
+        }
+        if (passes->kind == json::Value::Kind::Array && !passes->array.empty()) {
+            return fail("surface manifest: passes requires a state declaration");
+        }
     }
     if (const json::Value* entry = root->get("entry")) {
         if (entry->kind == json::Value::Kind::Object) {
@@ -319,6 +549,13 @@ std::optional<ShaderSurfaceManifest> parse_manifest(std::string_view json_text,
     if (m.wgsl.find("fn " + m.vertex_entry + "(") == std::string::npos ||
         m.wgsl.find("fn " + m.fragment_entry + "(") == std::string::npos) {
         return fail("surface manifest '" + m.id + "': WGSL lacks entry function(s)");
+    }
+    for (const SurfacePassSpec& pass : m.passes) {
+        if (m.wgsl.find("fn " + pass.vertex_entry + "(") == std::string::npos ||
+            m.wgsl.find("fn " + pass.fragment_entry + "(") == std::string::npos) {
+            return fail("surface manifest '" + m.id + "': pass '" + pass.id +
+                        "' WGSL lacks entry function(s)");
+        }
     }
     m.asset_hash = hash_text(json_text, hash_text(wgsl));
     m.valid = true;
@@ -504,7 +741,110 @@ uint64_t ShaderSurfaceState::content_signature(double now_seconds) const {
     if (m_animated && m_paint_hz > 0.0f) {
         mix(uint64_t(std::floor(std::max(0.0, now_seconds) * double(m_paint_hz))));
     }
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        mix(uint64_t(m_controls.reset_generation));
+        mix(uint64_t(m_controls.intro_generation));
+        if (m_controls.has_time_override) {
+            mix(1u);
+            uint64_t bits = 0;
+            std::memcpy(&bits, &m_controls.time_override, sizeof(bits));
+            mix(bits);
+        }
+        uint64_t off = 0;
+        std::memcpy(&off, &m_controls.time_offset, sizeof(off));
+        mix(off);
+        mix(uint64_t(std::lround(m_controls.time_speed * 1000.0f)));
+        mix(m_controls.paused ? 7u : 3u);
+    }
+    mix(m_event_serial.load(std::memory_order_relaxed));
     return h;
+}
+
+bool ShaderSurfaceState::animated() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_animated && !m_controls.paused;
+}
+void ShaderSurfaceState::set_paused(bool paused) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_controls.paused = paused;
+}
+bool ShaderSurfaceState::paused() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_controls.paused;
+}
+
+void ShaderSurfaceState::push_event(const SurfaceEvent& event) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_event_serial.fetch_add(1, std::memory_order_relaxed);
+    m_events.push_back(event);
+    if (m_events.size() > 256u) m_events.pop_front();
+}
+void ShaderSurfaceState::pointer_move(float x, float y, float strength) {
+    push_event(SurfaceEvent{SurfaceEventKind::PointerMove, x, y, strength, -1.0});
+}
+void ShaderSurfaceState::pointer_down(float x, float y) {
+    push_event(SurfaceEvent{SurfaceEventKind::PointerDown, x, y, 1.0f, -1.0});
+}
+void ShaderSurfaceState::pointer_up(float x, float y) {
+    push_event(SurfaceEvent{SurfaceEventKind::PointerUp, x, y, 1.0f, -1.0});
+}
+void ShaderSurfaceState::click(float x, float y, float strength) {
+    push_event(SurfaceEvent{SurfaceEventKind::Click, x, y, strength, -1.0});
+}
+void ShaderSurfaceState::drag(float x, float y) {
+    push_event(SurfaceEvent{SurfaceEventKind::Drag, x, y, 1.0f, -1.0});
+}
+void ShaderSurfaceState::cancel_pointer() {
+    push_event(SurfaceEvent{SurfaceEventKind::Cancel, 0.5f, 0.5f, 0.0f, -1.0});
+}
+void ShaderSurfaceState::set_pointer_hint(float x, float y, bool inside) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_hint_x = std::clamp(x, 0.0f, 1.0f);
+    m_hint_y = std::clamp(y, 0.0f, 1.0f);
+    m_hint_inside = inside;
+}
+bool ShaderSurfaceState::pointer_hint(float& x, float& y) const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    x = m_hint_x;
+    y = m_hint_y;
+    return m_hint_inside;
+}
+void ShaderSurfaceState::set_time_override(double seconds) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_controls.has_time_override = true;
+    m_controls.time_override = seconds;
+}
+void ShaderSurfaceState::clear_time_override() {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_controls.has_time_override = false;
+    m_controls.time_override = 0.0;
+}
+void ShaderSurfaceState::set_time_offset(double seconds) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_controls.time_offset = seconds;
+}
+void ShaderSurfaceState::set_time_speed(float speed) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_controls.time_speed = std::clamp(speed, 0.0f, 16.0f);
+}
+void ShaderSurfaceState::restart_intro() {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    ++m_controls.intro_generation;
+}
+void ShaderSurfaceState::reset_state() {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    ++m_controls.reset_generation;
+}
+ShaderSurfaceControls ShaderSurfaceState::runtime_controls() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_controls;
+}
+std::vector<SurfaceEvent> ShaderSurfaceState::take_events() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    std::vector<SurfaceEvent> out(m_events.begin(), m_events.end());
+    m_events.clear();
+    return out;
 }
 
 std::shared_ptr<ShaderSurfaceState> make_state(const ShaderSurfaceProps& props,
@@ -525,7 +865,18 @@ std::shared_ptr<ShaderSurfaceState> make_state(const ShaderSurfaceProps& props,
     }
     state->m_manifest = manifest;
     state->m_manifest_hash = manifest->asset_hash;
-    state->m_uses_pointer = props.pointer_follow || manifest->pointer_interaction;
+    static std::atomic<uint64_t> next_instance{1};
+    state->m_instance_id = next_instance.fetch_add(1, std::memory_order_relaxed);
+    state->m_uses_pointer = props.pointer_follow || manifest->pointer_interaction ||
+                            manifest->pointer.spring || !manifest->state_textures.empty();
+    if (props.time_override >= 0.0) {
+        state->m_controls.has_time_override = true;
+        state->m_controls.time_override = props.time_override;
+    }
+    state->m_controls.time_offset = props.time_offset;
+    state->m_controls.time_speed =
+        std::clamp(props.time_speed, 0.0f, 16.0f);
+    state->m_controls.paused = props.paused;
     state->m_params = manifest->default_params;
     const float res = props.resolution_scale > 0.0f ? props.resolution_scale
                                                     : manifest->resolution_scale;
@@ -533,7 +884,7 @@ std::shared_ptr<ShaderSurfaceState> make_state(const ShaderSurfaceProps& props,
                                            kSurfaceResolutionScaleMax);
     const float hz = props.paint_hz >= 0.0f ? props.paint_hz : manifest->paint_hz;
     state->m_paint_hz = std::max(0.0f, hz);
-    state->m_animated = state->m_paint_hz > 0.0f && !props.paused;
+    state->m_animated = state->m_paint_hz > 0.0f;
 
     for (const auto& [name, value] : props.numbers) {
         const UniformSpec* spec = manifest->find_uniform(name);

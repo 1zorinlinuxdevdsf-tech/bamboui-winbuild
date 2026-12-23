@@ -2,6 +2,7 @@
 #include "paint_bounds.hpp"
 
 #include "bamboo_shaders.hpp"
+#include "assets/embedded_assets.hpp"
 #include "gpu/bridge.hpp"
 #include <bamboo/canvas/Canvas2D.hpp>
 #include "bamboo_shaders_spirv.hpp"
@@ -579,6 +580,7 @@ void cluster_damage_rects(std::vector<Rect>& rects, const Rect& bounds,
 
 void Renderer::invalidate_frame_bind_groups() {
     m_rect_bind_group = wgpu::BindGroup();
+    m_aa_bind_group = wgpu::BindGroup();
     m_text_bind_group = wgpu::BindGroup();
     m_image_bind_group = wgpu::BindGroup();
     m_tri_bind_group = wgpu::BindGroup();
@@ -729,6 +731,55 @@ bool Renderer::init(wgpu::Device device, wgpu::Queue queue, wgpu::TextureFormat 
     tri_pl.bindGroupLayouts = &m_tri_layout;
     m_tri_pipeline_layout = device.CreatePipelineLayout(&tri_pl);
 
+    // Instanced analytic-AA shapes: shared WGSL contract (uniforms + storage).
+    m_aa_shader = make_wgsl(device, bamboo::assets::builtin_instanced_shapes_wgsl().data(),
+                            "bamboo instanced shapes");
+    {
+        wgpu::BindGroupLayoutEntry aa_entries[2]{};
+        aa_entries[0].binding = 0;
+        aa_entries[0].visibility = stages(wgpu::ShaderStage::Vertex, wgpu::ShaderStage::Fragment);
+        aa_entries[0].buffer.type = wgpu::BufferBindingType::Uniform;
+        aa_entries[0].buffer.minBindingSize = 16;
+        aa_entries[1].binding = 1;
+        aa_entries[1].visibility = stages(wgpu::ShaderStage::Vertex, wgpu::ShaderStage::Fragment);
+        aa_entries[1].buffer.type = wgpu::BufferBindingType::ReadOnlyStorage;
+        wgpu::BindGroupLayoutDescriptor aa_layout_desc{};
+        aa_layout_desc.entryCount = 2;
+        aa_layout_desc.entries = aa_entries;
+        m_aa_layout = device.CreateBindGroupLayout(&aa_layout_desc);
+        wgpu::PipelineLayoutDescriptor aa_pl{};
+        aa_pl.bindGroupLayoutCount = 1;
+        aa_pl.bindGroupLayouts = &m_aa_layout;
+        wgpu::PipelineLayoutDescriptor keep{aa_pl};
+        m_aa_pipeline_layout = device.CreatePipelineLayout(&keep);
+        wgpu::BlendState aa_blend{};
+        aa_blend.color.operation = wgpu::BlendOperation::Add;
+        aa_blend.color.srcFactor = wgpu::BlendFactor::One;
+        aa_blend.color.dstFactor = wgpu::BlendFactor::OneMinusSrcAlpha;
+        aa_blend.alpha.operation = wgpu::BlendOperation::Add;
+        aa_blend.alpha.srcFactor = wgpu::BlendFactor::One;
+        aa_blend.alpha.dstFactor = wgpu::BlendFactor::OneMinusSrcAlpha;
+        wgpu::ColorTargetState aa_target{};
+        aa_target.format = format;
+        aa_target.blend = &aa_blend;
+        aa_target.writeMask = wgpu::ColorWriteMask::All;
+        wgpu::FragmentState aa_fs{};
+        aa_fs.module = m_aa_shader;
+        aa_fs.entryPoint = "fs_main";
+        aa_fs.targetCount = 1;
+        aa_fs.targets = &aa_target;
+        wgpu::RenderPipelineDescriptor aa_desc{};
+        aa_desc.label = "bamboo instanced shapes pipeline";
+        aa_desc.layout = m_aa_pipeline_layout;
+        aa_desc.vertex.module = m_aa_shader;
+        aa_desc.vertex.entryPoint = "vs_main";
+        aa_desc.vertex.bufferCount = 0;
+        aa_desc.primitive.topology = wgpu::PrimitiveTopology::TriangleList;
+        aa_desc.multisample.count = 1;
+        aa_desc.fragment = &aa_fs;
+        m_aa_pipeline = device.CreateRenderPipeline(&aa_desc);
+    }
+
     // tri pipeline (vertex buffer: pos float2 + color float4)
     {
         wgpu::VertexAttribute attrs[3]{};
@@ -850,7 +901,7 @@ bool Renderer::init(wgpu::Device device, wgpu::Queue queue, wgpu::TextureFormat 
     // created lazily by ensure_effect_pipelines() on the first effect or
     // partial-blit fallback, so a plain app start does not compile them.
     return bool(m_rect_pipeline) && bool(m_rect_opaque_pipeline) && bool(m_text_pipeline) &&
-           bool(m_image_pipeline) && bool(m_tri_pipeline);
+           bool(m_image_pipeline) && bool(m_tri_pipeline) && bool(m_aa_pipeline);
 }
 
 bool Renderer::ensure_icon_atlas() {
@@ -867,7 +918,8 @@ bool Renderer::ensure_icon_atlas() {
     return m_icon_atlas_ready;
 }
 
-void Renderer::ensure_buffers(size_t rect_count, size_t glyph_count, size_t image_count, size_t tri_vertex_count) {
+void Renderer::ensure_buffers(size_t rect_count, size_t glyph_count, size_t image_count,
+                              size_t tri_vertex_count, size_t aa_instance_count) {
     const uint64_t rect_bytes = std::max<uint64_t>(kRectStride, rect_count * kRectStride);
     if (rect_bytes > m_rect_capacity) {
         uint64_t size = m_rect_capacity;
@@ -922,6 +974,21 @@ void Renderer::ensure_buffers(size_t rect_count, size_t glyph_count, size_t imag
         desc.usage = buffer_usage(wgpu::BufferUsage::Vertex, wgpu::BufferUsage::CopyDst);
         m_tri_buffer = m_device.CreateBuffer(&desc);
         m_tri_capacity = size;
+    }
+
+    const uint64_t aa_bytes = std::max<uint64_t>(
+        bamboo::gpu::kAaInstanceBytes,
+        uint64_t(aa_instance_count) * bamboo::gpu::kAaInstanceBytes);
+    if (aa_instance_count > 0 && aa_bytes > m_aa_capacity) {
+        uint64_t size = m_aa_capacity ? m_aa_capacity : 64u * bamboo::gpu::kAaInstanceBytes;
+        while (size < aa_bytes) size *= 2;
+        wgpu::BufferDescriptor desc{};
+        desc.label = "bamboo instanced shapes";
+        desc.size = size;
+        desc.usage = buffer_usage(wgpu::BufferUsage::Storage, wgpu::BufferUsage::CopyDst);
+        m_aa_buffer = m_device.CreateBuffer(&desc);
+        m_aa_capacity = size;
+        m_aa_bind_group = wgpu::BindGroup();
     }
 }
 
@@ -1197,6 +1264,7 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
     auto& glyphs = slot < 0 ? m_glyphs : m_layers[slot].glyphs;
     auto& images = slot < 0 ? m_images : m_layers[slot].images;
     auto& tris = slot < 0 ? m_tris : m_layers[slot].tris;
+    auto& aa = slot < 0 ? m_aa_instances : m_layers[slot].aa;
     auto& rasters = slot < 0 ? m_rasters : m_layers[slot].rasters;
     auto& raster_images = slot < 0 ? m_raster_images : m_layers[slot].raster_images;
     auto& blurs = slot < 0 ? m_base_blurs : m_layers[slot].blurs;
@@ -1343,6 +1411,7 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
             split.images = images.size();
             split.rasters = rasters.size();
             split.tris = tris.size() / 9;
+            split.aa = aa.size();
             blurs.push_back(split);
             pending = false;
             area = Rect{};
@@ -1410,6 +1479,7 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
             op.images = images.size();
             op.rasters = rasters.size();
             op.tris = tris.size() / 9;
+            op.aa = aa.size();
             op.node_id = id;
             bench::counters().blur_ops += 1;
             blurs.push_back(op);
@@ -1448,6 +1518,7 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
             op.images = images.size();
             op.rasters = rasters.size();
             op.tris = tris.size() / 9;
+            op.aa = aa.size();
             op.node_id = id;
             bench::counters().blur_ops += 1;
             blurs.push_back(op);
@@ -2207,7 +2278,7 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
                     static_cast<const canvas::Canvas2D&>(*node.custom_paint), box, node.rect,
                     paint_style, opacity * paint_style.opacity, any_xform, node_xform, clip,
                     has_clip, scale, now_seconds, rects, glyphs, images, rasters,
-                    raster_images, tris);
+                    raster_images, tris, aa);
             } else if (node.custom_paint->failed()) {
                 Color fill_c = theme.danger;
                 fill_c.a = 80;
@@ -2257,6 +2328,7 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
                 op.images = images.size();
                 op.rasters = rasters.size();
                 op.tris = tris.size() / 9;
+                op.aa = aa.size();
                 op.node_id = id;
                 bench::counters().blur_ops += 1;
                 blurs.push_back(op);
@@ -2358,6 +2430,7 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
             op.images = images.size();
             op.rasters = rasters.size();
             op.tris = tris.size() / 9;
+            op.aa = aa.size();
             op.node_id = id;
             bench::counters().blur_ops += 1;
             blurs.push_back(op);
@@ -2408,6 +2481,7 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
             op.images = images.size();
             op.rasters = rasters.size();
             op.tris = tris.size() / 9;
+            op.aa = aa.size();
             op.node_id = id;
             bench::counters().blur_ops += 1;
             blurs.push_back(op);
@@ -2463,6 +2537,7 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
             op.images = images.size();
             op.rasters = rasters.size();
             op.tris = tris.size() / 9;
+            op.aa = aa.size();
             op.node_id = id;
             bench::counters().blur_ops += 1;
             blurs.push_back(op);
@@ -2507,6 +2582,7 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
             op.images = images.size();
             op.rasters = rasters.size();
             op.tris = tris.size() / 9;
+            op.aa = aa.size();
             op.node_id = id;
             bench::counters().blur_ops += 1;
             blurs.push_back(op);
@@ -2610,6 +2686,7 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
                     glass_op.images = images.size();
                     glass_op.rasters = rasters.size();
                     glass_op.tris = tris.size() / 9;
+                    glass_op.aa = aa.size();
                     glass_op.node_id = id;
                     if (glass_op.glass.cursor_light) m_pointer_effects = true;
                     bench::counters().blur_ops += 1;
@@ -2748,6 +2825,9 @@ void Renderer::trim_memory() {
     recreate(m_glyph_buffer, m_glyph_capacity, kGlyphStride, wgpu::BufferUsage::Storage);
     recreate(m_image_buffer, m_image_capacity, kImageStride, wgpu::BufferUsage::Storage);
     recreate(m_tri_buffer, m_tri_capacity, 24 * 1024, wgpu::BufferUsage::Vertex);
+    recreate(m_aa_buffer, m_aa_capacity, 64u * bamboo::gpu::kAaInstanceBytes,
+             wgpu::BufferUsage::Storage);
+    m_aa_bind_group = wgpu::BindGroup();
 
     m_prev_snapshot.clear();
     m_prev_arena.clear();
@@ -4334,6 +4414,7 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
     m_text_gradients.clear();
     m_text_gradient_stops.clear();
     m_tris.clear();
+    m_aa_instances.clear();
     m_images.clear();
     m_rasters.clear();
     m_raster_images.clear();
@@ -4365,16 +4446,18 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
     size_t total_glyphs = m_glyphs.size();
     size_t total_images = m_images.size() + m_rasters.size();
     size_t total_tri_vertices = m_tris.size() / 9;
+    size_t total_aa = m_aa_instances.size();
     for (const Layer& layer : m_layers) {
         total_rects += layer.rects.size();
         total_glyphs += layer.glyphs.size();
         total_images += layer.images.size() + layer.rasters.size();
         total_tri_vertices += layer.tris.size() / 9;
+        total_aa += layer.aa.size();
     }
     bench::counters().rects = total_rects;
     bench::counters().glyphs = total_glyphs;
     bench::counters().images = total_images;
-    ensure_buffers(total_rects, total_glyphs, total_images, total_tri_vertices);
+    ensure_buffers(total_rects, total_glyphs, total_images, total_tri_vertices, total_aa);
 
     const float globals[4] = {frame.viewport().w, frame.viewport().h, 0.0f, 0.0f};
     m_queue.WriteBuffer(m_uniform, 0, globals, sizeof(globals));
@@ -4395,11 +4478,12 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
         size_t icon_offset = 0, icon_count = 0;
         size_t raster_offset = 0, raster_count = 0;
         size_t tri_offset = 0, tri_count = 0;
+        size_t aa_offset = 0, aa_count = 0;
         std::vector<BlurOp> blurs;
         std::vector<RectRun> runs;
         [[nodiscard]] bool empty() const {
             return rect_count == 0 && glyph_count == 0 && icon_count == 0 &&
-                   raster_count == 0 && tri_count == 0;
+                   raster_count == 0 && tri_count == 0 && aa_count == 0;
         }
     };
     std::vector<Group> groups;
@@ -4425,12 +4509,14 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
     size_t glyph_offset = 0;
     size_t image_offset = 0;
     size_t tri_offset = 0;
+    size_t aa_offset = 0;
     auto upload_group = [&](const std::vector<RectInstance>& rects,
                             const std::vector<GlyphInstance>& glyphs,
                             const std::vector<ImageInstance>& images,
                             const std::vector<ImageInstance>& rasters,
                             const std::vector<const ImageCache::Frame*>& raster_images,
                             const std::vector<float>& tris,
+                            const bamboo::gpu::AaInstanceList& aa,
                             const std::vector<BlurOp>& blurs) {
         Group group{};
         group.blurs = blurs;
@@ -4475,21 +4561,28 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
             m_queue.WriteBuffer(m_tri_buffer, tri_offset * 9 * sizeof(float),
                                 tris.data(), tris.size() * sizeof(float));
         }
+        group.aa_offset = aa_offset;
+        group.aa_count = aa.size();
+        if (!aa.empty()) {
+            m_queue.WriteBuffer(m_aa_buffer, aa_offset * bamboo::gpu::kAaInstanceBytes,
+                                aa.data(), aa.size() * bamboo::gpu::kAaInstanceBytes);
+        }
         rect_offset += rects.size();
         glyph_offset += glyphs.size();
         image_offset += images.size() + rasters.size();
         tri_offset += tris.size() / 9;
+        aa_offset += aa.size();
         groups.push_back(std::move(group));
         group_rasters.push_back(&rasters);
         group_raster_images.push_back(&raster_images);
     };
 
     upload_group(m_rects, m_glyphs, m_images, m_rasters, m_raster_images, m_tris,
-                 m_base_blurs);
+                 m_aa_instances, m_base_blurs);
     for (const size_t slot : order) {
         const Layer& layer = m_layers[slot];
         upload_group(layer.rects, layer.glyphs, layer.images, layer.rasters,
-                     layer.raster_images, layer.tris, layer.blurs);
+                     layer.raster_images, layer.tris, layer.aa, layer.blurs);
     }
 
     // Persistent pipeline bind groups: recreate only after a backing buffer
@@ -4508,6 +4601,21 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
         desc.entries = rect_entries;
         m_rect_bind_group = m_device.CreateBindGroup(&desc);
         m_rect_bg_capacity = m_rect_capacity;
+    }
+    if (m_aa_capacity > 0 && (!m_aa_bind_group || m_aa_bg_capacity != m_aa_capacity)) {
+        wgpu::BindGroupEntry aa_entries[2]{};
+        aa_entries[0].binding = 0;
+        aa_entries[0].buffer = m_uniform;
+        aa_entries[0].size = 16;
+        aa_entries[1].binding = 1;
+        aa_entries[1].buffer = m_aa_buffer;
+        aa_entries[1].size = m_aa_capacity;
+        wgpu::BindGroupDescriptor desc{};
+        desc.layout = m_aa_layout;
+        desc.entryCount = 2;
+        desc.entries = aa_entries;
+        m_aa_bind_group = m_device.CreateBindGroup(&desc);
+        m_aa_bg_capacity = m_aa_capacity;
     }
 
     const uint64_t grad_bytes = std::max<uint64_t>(8192, m_text_gradients.size() * sizeof(float));
@@ -4612,6 +4720,7 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
     const wgpu::BindGroup& rect_bg = m_rect_bind_group;
     const wgpu::BindGroup& text_bg = m_text_bind_group;
     const wgpu::BindGroup& tri_bg = m_tri_bind_group;
+    const wgpu::BindGroup& aa_bg = m_aa_bind_group;
     const wgpu::BindGroup& image_bg = m_image_bind_group;
 
     auto raster_bind_group = [&](const ImageCache::Frame& frame) {
@@ -4870,6 +4979,8 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
         const size_t i1 = group.icon_offset + (to ? to->images : group.icon_count);
         const size_t t0 = group.tri_offset + (from ? from->tris : 0);
         const size_t t1 = group.tri_offset + (to ? to->tris : group.tri_count);
+        const size_t a0 = group.aa_offset + (from ? from->aa : 0);
+        const size_t a1 = group.aa_offset + (to ? to->aa : group.aa_count);
 
         if (r1 > r0) {
             pass.SetBindGroup(0, rect_bg);
@@ -4888,6 +4999,12 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
             pass.SetVertexBuffer(0, m_tri_buffer, t0 * 9 * sizeof(float));
             ++bench::counters().draw_calls;
             pass.Draw(uint32_t(t1 - t0), 1, 0, 0);
+        }
+        if (a1 > a0) {
+            pass.SetPipeline(m_aa_pipeline);
+            pass.SetBindGroup(0, aa_bg);
+            ++bench::counters().draw_calls;
+            pass.Draw(6, uint32_t(a1 - a0), 0, uint32_t(a0));
         }
         if (g1 > g0) {
             pass.SetPipeline(m_text_pipeline);
@@ -4931,7 +5048,9 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                 const size_t s1 = to ? to->rasters : group.raster_count;
                 const size_t t0 = from ? from->tris : 0;
                 const size_t t1 = to ? to->tris : group.tri_count;
-                has_draw = r1 > r0 || g1 > g0 || i1 > i0 || s1 > s0 || t1 > t0;
+                const size_t a0 = from ? from->aa : 0;
+                const size_t a1 = to ? to->aa : group.aa_count;
+                has_draw = r1 > r0 || g1 > g0 || i1 > i0 || s1 > s0 || t1 > t0 || a1 > a0;
             }
             // The very first pass always runs (even empty) to clear the target
             // before a blur can read it.

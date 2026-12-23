@@ -4,6 +4,7 @@
 
 #include <bamboo/gpu/Device.hpp>
 #include <bamboo/gpu/Resources.hpp>
+#include <bamboo/gpu/CommandEncoder.hpp>
 
 #include <dawn/webgpu_cpp.h>
 
@@ -30,6 +31,7 @@ wgpu::ShaderModule shader(const ShaderModule& s);
 wgpu::BindGroupLayout layout(const BindGroupLayout& l);
 wgpu::BindGroup bind_group(const BindGroup& b);
 wgpu::RenderPipeline pipeline(const Pipeline& p);
+wgpu::CommandEncoder encoder(CommandEncoder& e);
 
 // Creates a public Texture wrapper over an existing Dawn texture (renderer
 // offscreen targets exposed to the GPU layer for shared readback/views).

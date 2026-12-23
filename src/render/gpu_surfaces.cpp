@@ -7,6 +7,8 @@
 
 #include "assets/embedded_assets.hpp"
 #include "gpu/bridge.hpp"
+#include "shader_surface_gpu.hpp"
+#include "shader_surface_runtime.hpp"
 
 #include <bamboo/components/shader_surface/ShaderSurfaceApi.hpp>
 #include <bamboo/components/scene3d/Scene3DApi.hpp>
@@ -329,99 +331,59 @@ void Renderer::execute_custom_surface_op(const BlurOp& op, wgpu::CommandEncoder&
             entry.composite_bg_generation = 0;
         }
 
-        if (!entry.shader_module.valid() && !entry.failed) {
-            bamboo::gpu::ShaderDesc sd;
-            sd.label = "surface:" + manifest->id;
-            sd.wgsl = manifest->wgsl;
-            entry.shader_module = m_gpu->compile_shader(sd);
-            if (!entry.shader_module.valid()) {
+        if (!entry.surface_plan && !entry.failed) {
+            entry.surface_plan = std::make_shared<ShaderSurfaceGpuPlan>();
+            std::string plan_error;
+            if (!entry.surface_plan->init(*m_gpu, *m_gpu_pipelines, *manifest, &plan_error)) {
                 entry.failed = true;
                 if (!entry.logged_error) {
                     entry.logged_error = true;
-                    BAMBOO_ERROR("shader_surface '%s' WGSL error:\n%s", manifest->id.c_str(),
-                                 entry.shader_module.diagnostics().c_str());
+                    BAMBOO_ERROR("shader_surface '%s' init error: %s", manifest->id.c_str(),
+                                 plan_error.c_str());
                 }
             } else {
-                bamboo::gpu::PipelineDesc pd;
-                pd.label = "surface:" + manifest->id;
-                pd.shader = entry.shader_module;
-                pd.vertex_entry = manifest->vertex_entry;
-                pd.fragment_entry = manifest->fragment_entry;
-                pd.layouts = {m_shader_surface_layout};
-                pd.color_format = bamboo::gpu::TextureFormat::RGBA8Unorm;
-                pd.blend = bamboo::gpu::BlendMode::None;
-                entry.pipeline = m_gpu_pipelines->get_or_create(pd);
-                if (!entry.pipeline.valid()) {
-                    entry.failed = true;
-                    if (!entry.logged_error) {
-                        entry.logged_error = true;
-                        BAMBOO_ERROR("shader_surface '%s' pipeline error: %s",
-                                     manifest->id.c_str(), entry.pipeline.diagnostics().c_str());
+                entry.surface_runtime = std::make_shared<SurfaceRuntime>();
+                entry.surface_runtime->configure(manifest, ss.instance_id());
+                entry.surface_instance_id = ss.instance_id();
+            }
+        }
+
+        if (!entry.failed && entry.surface_plan && entry.surface_runtime) {
+            std::string resize_error;
+            if (!entry.surface_plan->resize(target_w, target_h, &resize_error)) {
+                entry.failed = true;
+                if (!entry.logged_error) {
+                    entry.logged_error = true;
+                    BAMBOO_ERROR("shader_surface '%s': %s", manifest->id.c_str(),
+                                 resize_error.c_str());
+                }
+            } else {
+                SurfaceRuntimeInputs inputs;
+                inputs.manifest = manifest;
+                inputs.controls = ss.runtime_controls();
+                inputs.events = ss.take_events();
+                const auto& params = ss.params();
+                for (int si = 0; si < shadersurface::kSurfaceParamSlots; ++si) {
+                    for (int c = 0; c < 4; ++c) {
+                        inputs.packed_params[size_t(si * 4 + c)] =
+                            params[size_t(si)][size_t(c)];
                     }
                 }
-            }
-        }
+                for (int i = 0; i < 4; ++i) inputs.theme_colors[size_t(i)] = op.custom_theme[i];
+                inputs.box_w = box.w;
+                inputs.box_h = box.h;
+                inputs.pointer_inside = op.custom_pointer.inside;
+                inputs.pointer_x = op.custom_pointer.x - box.x;
+                inputs.pointer_y = op.custom_pointer.y - box.y;
+                inputs.scale = scale;
+                inputs.target_w = target_w;
+                inputs.target_h = target_h;
+                inputs.host_time = op.custom_time;
 
-        if (manifest->pointer_interaction || ss.uses_pointer()) {
-            const bool inside = op.custom_pointer.inside;
-            const float inv_w = 1.0f / std::max(1.0f, box.w);
-            const float inv_h = 1.0f / std::max(1.0f, box.h);
-            const float tx = inside ? std::clamp((op.custom_pointer.x - box.x) * inv_w, 0.0f, 1.0f)
-                                    : entry.pointer_x;
-            const float ty = inside ? std::clamp((op.custom_pointer.y - box.y) * inv_h, 0.0f, 1.0f)
-                                    : entry.pointer_y;
-            double dt = op.custom_time - entry.pointer_last_time;
-            dt = std::clamp(dt, 0.0, 0.05);
-            if (!entry.pointer_initialized) {
-                entry.pointer_x = tx;
-                entry.pointer_y = ty;
-                entry.pointer_initialized = true;
-                dt = 0.0;
-            }
-            if (inside && dt > 0.0 && manifest->pointer_ease > 0.0f) {
-                const float k = float(1.0 - std::exp(-dt / double(manifest->pointer_ease)));
-                entry.pointer_x += (tx - entry.pointer_x) * k;
-                entry.pointer_y += (ty - entry.pointer_y) * k;
-            } else if (inside && manifest->pointer_ease <= 0.0f) {
-                entry.pointer_x = tx;
-                entry.pointer_y = ty;
-            }
-            const float target = inside ? 1.0f : 0.0f;
-            float ease = inside ? manifest->pointer_enter_ease : manifest->pointer_leave_ease;
-            if (ease <= 0.0f) ease = manifest->pointer_ease;
-            if (dt > 0.0 && ease > 0.0f) {
-                const float k = float(1.0 - std::exp(-dt / double(ease)));
-                entry.pointer_presence += (target - entry.pointer_presence) * k;
-            } else if (ease <= 0.0f) {
-                entry.pointer_presence = target;
-            }
-            entry.pointer_last_time = op.custom_time;
-        }
+                SurfaceRuntimeFrame frame;
+                entry.surface_runtime->update(inputs, frame);
+                if (frame.reset_state) entry.surface_plan->request_state_clear();
 
-        wgpu::RenderPassColorAttachment color{};
-        color.view = entry.raw_view;
-        color.loadOp = wgpu::LoadOp::Clear;
-        color.storeOp = wgpu::StoreOp::Store;
-        if (entry.failed) {
-            color.clearValue = {float(op.custom_error_color.r) / 255.0f,
-                                float(op.custom_error_color.g) / 255.0f,
-                                float(op.custom_error_color.b) / 255.0f, 0.55f};
-        } else {
-            color.clearValue = {0.0f, 0.0f, 0.0f, 0.0f};
-        }
-        wgpu::RenderPassDescriptor rp{};
-        rp.colorAttachmentCount = 1;
-        rp.colorAttachments = &color;
-        wgpu::RenderPassEncoder pass = encoder.BeginRenderPass(&rp);
-        if (!entry.failed) {
-            if (!entry.uniform_buffer.valid()) {
-                bamboo::gpu::BufferDesc ud;
-                ud.size = kSurfaceUniformBytes;
-                ud.usage = bamboo::gpu::BufferUsage::Uniform | bamboo::gpu::BufferUsage::CopyDst;
-                ud.label = "bamboo surface uniform";
-                entry.uniform_buffer = m_gpu->create_buffer(ud);
-            }
-            if (entry.uniform_buffer.valid()) {
                 wgpu::TextureView tex_view = gpubridge::view(m_surface_white_view);
                 if (!ss.texture_path().empty()) {
                     const ImageCache::Entry* img = m_image_cache.ensure(ss.texture_path());
@@ -436,59 +398,34 @@ void Renderer::execute_custom_surface_op(const BlurOp& op, wgpu::CommandEncoder&
                         }
                     }
                 }
-                if (!entry.uniform_bg || entry.uniform_bound_view.Get() != tex_view.Get()) {
-                    wgpu::BindGroupEntry entries[3]{};
-                    entries[0].binding = 0;
-                    entries[0].buffer = gpubridge::buffer(entry.uniform_buffer);
-                    entries[0].size = kSurfaceUniformBytes;
-                    entries[1].binding = 1;
-                    entries[1].textureView = tex_view;
-                    entries[2].binding = 2;
-                    entries[2].sampler = gpubridge::sampler(m_surface_sampler);
-                    wgpu::BindGroupDescriptor bgd{};
-                    bgd.label = "bamboo shader surface bg";
-                    bgd.layout = gpubridge::layout(m_shader_surface_layout);
-                    bgd.entryCount = 3;
-                    bgd.entries = entries;
-                    entry.uniform_bg = m_device.CreateBindGroup(&bgd);
-                    entry.uniform_bound_view = tex_view;
+                const wgpu::Color clear{0.0, 0.0, 0.0, 0.0};
+                if (!entry.surface_plan->render(encoder, entry.raw_view, tex_view,
+                                                frame.uniforms, true, clear)) {
+                    entry.failed = true;
+                    if (!entry.logged_error) {
+                        entry.logged_error = true;
+                        BAMBOO_ERROR("shader_surface '%s': render failed (%s)",
+                                     manifest->id.c_str(),
+                                     entry.surface_plan->error().c_str());
+                    }
                 }
-            }
-            if (entry.uniform_buffer.valid() && bool(entry.uniform_bg)) {
-                std::array<float, kSurfaceUniformFloats> data{};
-                data[0] = float(target_w);
-                data[1] = float(target_h);
-                data[2] = box.w;
-                data[3] = box.h;
-                data[4] = float(op.custom_time);
-                data[5] = scale;
-                if (op.custom_pointer.inside) {
-                    data[6] = op.custom_pointer.x - box.x;
-                    data[7] = op.custom_pointer.y - box.y;
-                } else {
-                    data[6] = kOffscreenPointer;
-                    data[7] = kOffscreenPointer;
-                }
-                for (int i = 0; i < 4; ++i) color_to_vec4(op.custom_theme[i], &data[8 + i * 4]);
-                const auto& params = ss.params();
-                for (int s = 0; s < shadersurface::kSurfaceParamSlots; ++s) {
-                    for (int c = 0; c < 4; ++c) data[24 + s * 4 + c] = params[s][c];
-                }
-                data[24 + shadersurface::kSurfaceParamSlots * 4 + 0] = entry.pointer_x;
-                data[24 + shadersurface::kSurfaceParamSlots * 4 + 1] = entry.pointer_y;
-                data[24 + shadersurface::kSurfaceParamSlots * 4 + 2] = entry.pointer_presence;
-                data[24 + shadersurface::kSurfaceParamSlots * 4 + 3] =
-                    op.custom_pointer.inside ? 1.0f : 0.0f;
-                const auto bytes = std::span<const uint8_t>(
-                    reinterpret_cast<const uint8_t*>(data.data()), data.size() * sizeof(float));
-                m_gpu->write_buffer(entry.uniform_buffer, 0, bytes);
-                pass.SetPipeline(gpubridge::pipeline(entry.pipeline));
-                pass.SetBindGroup(0, entry.uniform_bg);
-                pass.Draw(3);
-                ++bench::counters().draw_calls;
             }
         }
-        pass.End();
+
+        if (entry.failed) {
+            wgpu::RenderPassColorAttachment color{};
+            color.view = entry.raw_view;
+            color.loadOp = wgpu::LoadOp::Clear;
+            color.storeOp = wgpu::StoreOp::Store;
+            color.clearValue = {float(op.custom_error_color.r) / 255.0f,
+                                float(op.custom_error_color.g) / 255.0f,
+                                float(op.custom_error_color.b) / 255.0f, 0.55f};
+            wgpu::RenderPassDescriptor rp{};
+            rp.colorAttachmentCount = 1;
+            rp.colorAttachments = &color;
+            wgpu::RenderPassEncoder pass = encoder.BeginRenderPass(&rp);
+            pass.End();
+        }
     } else if (source->kind() == CustomPaintKind::Scene3D) {
         const auto& sc = static_cast<const scene3d::Scene3DState&>(*source);
         if (!sc.has_scene()) return;

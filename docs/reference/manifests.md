@@ -110,9 +110,12 @@ v2 toma el campo superior o, si falta, `true` cuando `iteration_count` es
 | `entry` | object | Sí | `{"vertex":"vs_main","fragment":"fs_main"}`; ambas funciones deben existir en el WGSL. |
 | `resolution_scale` | number | No | `[0.125, 4]` (default 1). |
 | `alpha_mode` | string | No | `straight` (default) o `premultiplied`; los shaders React Bits emiten RGB premultiplicado y el compositor no lo multiplica dos veces. |
-| `pointer` | object | No | `{interactive: bool, ease?: s, enter_ease?: s, leave_ease?: s}`; activa el repintado por puntero y el estado genérico `pointer_smooth` (constantes de easing en segundos, >=0). |
+| `pointer` | object | No | `{interactive: bool, mode?: "ease"|"spring", ease?: s, enter_ease?: s, leave_ease?: s, stiffness?: number, damping?: number, substeps?: int}`. `ease`/`enter_ease`/`leave_ease` >= 0; en modo `spring` `stiffness > 0`, `damping >= 0`, `substeps` entero 1..16 (default 4). Activa el repintado por puntero y el estado genérico `pointer_smooth`/`pointer_vel`. |
+| `time` | object | No | `{speed?: [0,16], offset?: number, intro_ms?: [0,600000]}`. Reloj local desde el montaje; `u.time = clock * time.speed * time_speed + offset + time_offset`, `timing.z` es el progreso de intro. |
+| `state` | object | No | `{textures: [ {name, format?: "rgba16float"|"rgba8", filter?: "nearest"|"linear", wrap?: "clamp"|"repeat"|"mirror", width?/height? (1..2048) XOR width_scale?/height_scale? ((0,4]), init?: "zero"|"one"} ]}`; 1..4 texturas únicas. |
+| `passes` | array | No | Máximo 8; exige `state`. Cada pase `{id único, target (textura declarada), blend?: "none"|"alpha"|"premultiplied"|"additive", clear?: bool, entry: {vertex?, fragment}}`; el WGSL debe definir las funciones de entrada. Se ejecutan antes del pase final (`entry`). |
 | `paint_hz` | number | No | `>= 0` (default 0 = estático; >0 cadencia de frames). |
-| `uniforms` | object | Sí | Clave → `{type: number\|color, default, min?, max?, slot 0..15, component 0..3}`; sin solapes slot/componente; colores hex con component 0; `min<=max`. Los números se clampan a `[min,max]`; los colores aceptan hex o token de tema al sobreescribir. El bloque WGSL estándar tiene `params: array<vec4<f32>,16>` y `pointer_smooth: vec4<f32>`. |
+| `uniforms` | object | Sí | Clave → `{type: number\|color, default, min?, max?, slot 0..15, component 0..3}`; sin solapes slot/componente; colores hex con component 0; `min<=max`. Los números se clampan a `[min,max]`; los colores aceptan hex o token de tema al sobreescribir. El bloque WGSL estándar (`@group(0) @binding(0)`, 448 bytes/112 floats; prefijo retrocompatible de 368/92) tiene `resolution/rect_size/time/scale/pointer/colors[4]/params[16]/pointer_smooth` más `pointer_vel`, `event`, `event_state`, `drag` y `timing`. `surface_tex`/`surface_sampler` están en bindings 1/2 y las texturas de estado en `3..3+N-1` en el orden de `state.textures`. Ver [Shader Surfaces](../guides/shader-surfaces.md). |
 
 ### Post effect — `shaders/effects/<id>/effect.json` + pases WGSL
 
@@ -159,3 +162,8 @@ Los manifiestos `components/<id>/data/component.json` pueden incluir los campos 
 - [Animaciones de layout, auto y FLIP](../guides/css-layout-animations.md) — canales de layout, `auto` y transiciones de layout paint-only.
 - [Transiciones generales, eventos y timelines de scroll](../guides/css-timelines-events.md) — runtime general, callbacks y `scroll()/view()`.
 - [Efectos de renderer CSS](../guides/css-render-effects.md) — transform 3D, filtros, clip-path y gradientes.
+
+
+### Shader instanciado con AA analítico — `shaders/instanced_shapes.wgsl`
+
+Shader embebido por `cmake/BambooShaders.cmake` (`assets::builtin_instanced_shapes_wgsl()`) para `bamboo::gpu::InstancedShapes` y el batch AA del renderer (`m_aa_instances`). El layout de instancia (`AaGpuInstance`, 240 bytes = 60 floats) y el contrato de cobertura están en `include/bamboo/gpu/InstancedShapes.hpp`; bindings: `0` uniform de resolución (16 bytes), `1` storage read `array<AaInstance>`. Ver [Instancing con AA analítico](../guides/instanced-aa.md).

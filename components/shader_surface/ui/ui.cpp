@@ -26,6 +26,9 @@ shadersurface::ShaderSurfaceProps to_props(const Props& props) {
     out.paint_hz = float(props.number("paint_hz", out.paint_hz));
     out.paused = props.boolean("paused", out.paused);
     out.pointer_follow = props.boolean("pointer_follow", out.pointer_follow);
+    out.time_override = props.number("time_override", out.time_override);
+    out.time_offset = props.number("time_offset", out.time_offset);
+    out.time_speed = float(props.number("time_speed", double(out.time_speed)));
     const std::string params = props.string("params", "");
     if (!params.empty()) {
         std::string error;

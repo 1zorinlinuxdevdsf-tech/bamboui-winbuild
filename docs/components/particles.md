@@ -44,6 +44,10 @@ Element el = p.element;
 // p.state->set_now(t); p.state->step(dt); p.state->project();
 ```
 
+## Rasterizado AA
+
+Las partículas (círculos/elipses/estrellas) y las conexiones (líneas) se emiten al batch instanciado con AA analítico (`InstancedShapes`) mediante cápsulas y elipses SDF; los halos de `glow` usan el gradiente radial de 3 paradas por SDF existente. Ver [Instancing con AA analítico](../guides/instanced-aa.md).
+
 ## Fuente y licencia
 
 Port de **React Bits Particles** — https://reactbits.dev/backgrounds/particles · MIT + Commons Clause License Condition v1.0, Copyright (c) 2026 David Haz. El original usa instancing WebGL2 con sprites SDF y un shader de líneas; aquí se conserva la simulación y se rasteriza con primitivas Canvas2D (el shimmer tiene variación temporal por partícula en vez de espacial por píxel y el blur de profundidad se aproxima por tamaño/alpha). Ver [Portar React Bits](../guides/porting-reactbits.md).

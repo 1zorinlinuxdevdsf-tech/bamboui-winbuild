@@ -266,6 +266,7 @@ set(BAMBOO_CORE_SOURCES
     src/gpu/pipeline_cache.cpp
     src/gpu/command.cpp
     src/gpu/bridge.cpp
+    src/gpu/instanced_shapes.cpp
     src/render/renderer.cpp
     src/render/effects/effect_backend.cpp
     src/render/effects/blur/blur_effect.cpp
@@ -278,6 +279,8 @@ set(BAMBOO_CORE_SOURCES
     src/render/icon_atlas.cpp
     src/render/image_cache.cpp
     src/render/shader_surface_library.cpp
+    src/render/shader_surface_runtime.cpp
+    src/render/shader_surface_gpu.cpp
     src/render/gpu_surfaces.cpp
     src/render/canvas_batches.cpp
     src/render/effects/custom_effect.cpp
@@ -955,8 +958,21 @@ add_test(NAME gpu_layer COMMAND bamboo_gpu_layer_tests)
 
 # Shader surface presets: schemas, uniforms, signatures, GPU WGSL compile.
 add_executable(bamboo_shader_surface_tests tests/shader_surface_test.cpp)
-target_link_libraries(bamboo_shader_surface_tests PRIVATE bamboo)
+target_link_libraries(bamboo_shader_surface_tests PRIVATE bamboo bamboo_dawn)
+target_include_directories(bamboo_shader_surface_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 add_test(NAME shader_surface COMMAND bamboo_shader_surface_tests)
+
+# Shader surface state expansion: schema, runtime springs/events/time, GPU passes.
+add_executable(bamboo_shader_surface_state_tests tests/shader_surface_state_test.cpp)
+target_link_libraries(bamboo_shader_surface_state_tests PRIVATE bamboo bamboo_dawn)
+target_include_directories(bamboo_shader_surface_state_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_test(NAME shader_surface_state COMMAND bamboo_shader_surface_state_tests)
+
+# Instanced analytic-AA shapes: public API, coverage readback, Canvas2D batch.
+add_executable(bamboo_instanced_aa_tests tests/instanced_aa_test.cpp)
+target_link_libraries(bamboo_instanced_aa_tests PRIVATE bamboo bamboo_dawn)
+target_include_directories(bamboo_instanced_aa_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_test(NAME instanced_aa COMMAND bamboo_instanced_aa_tests)
 
 # Canvas2D: state/transforms/paths/gradients/text/images/presets/component.
 add_executable(bamboo_canvas_tests tests/canvas_test.cpp)

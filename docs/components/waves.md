@@ -34,6 +34,10 @@ auto w = waves::build_with_state({.width = 360, .height = 168,
 Element el = w.element; // hover/click conectados a set_pointer/click
 ```
 
+## Rasterizado AA
+
+Las cintas base (polígonos de >8 puntos) usan la triangulación con máscara de borde AA existente; los tramos con energía y las líneas discontinuas se emiten como cápsulas AA por segmento en el batch instanciado (`InstancedShapes`). Ver [Instancing con AA analítico](../guides/instanced-aa.md).
+
 ## Fuente y licencia
 
 Port de **React Bits Waves** — https://reactbits.dev/backgrounds/waves · MIT + Commons Clause License Condition v1.0, Copyright (c) 2026 David Haz. El original dibuja cintas instanciadas con cobertura AA y alpha por vértice; BamboUI dibuja cintas poligonales Canvas2D con el mismo trazado y superpone tramos calientes con el color de acento (el estilo `dashed` se aproxima por tramos y `fade` de bordes no se aplica; ver [Portar React Bits](../guides/porting-reactbits.md)).

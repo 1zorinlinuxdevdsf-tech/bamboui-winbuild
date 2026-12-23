@@ -63,6 +63,7 @@ public:
 private:
     friend class Device;
     friend class RenderPass;
+    friend struct detail::Access;
     std::shared_ptr<detail::CommandEncoderHandle> handle_{};
     std::shared_ptr<detail::DeviceState> owner_{};
 };

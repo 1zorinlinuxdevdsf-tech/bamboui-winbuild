@@ -1,10 +1,10 @@
 // BamboUI shader surface · RippleGrid (1:1 WGSL port of React Bits RippleGrid).
 // Source: https://github.com/DavidHDev/react-bits/blob/main/src/content/Backgrounds/RippleGrid/RippleGrid.jsx
 // License: MIT + Commons Clause License Condition v1.0, Copyright (c) 2026 David Haz.
-// The CPU spawns center auto-ripples every rippleInterval (0.4s + k*interval)
-// plus an intro ripple at t=0; the shader reproduces that schedule analytically
-// and evaluates the same grid/ripple SDF. Click/travel ripples are not stored
-// by the stateless surface contract (documented limitation).
+// The 13x1 RGBA16F state texture stores up to 12 persistent ripples
+// (x, y, age, strength) plus a control texel (prev pointer x/y, drag travel,
+// next auto-ripple time). Click and travel ripples are spawned by the sim pass
+// with the original thresholds; the final pass evaluates the grid SDF.
 
 struct SurfaceUniforms {
     resolution: vec2<f32>,
@@ -15,10 +15,16 @@ struct SurfaceUniforms {
     colors: array<vec4<f32>, 4>,
     params: array<vec4<f32>, 16>,
     pointer_smooth: vec4<f32>,
+    pointer_vel: vec4<f32>,
+    event: vec4<f32>,
+    event_state: vec4<f32>,
+    drag: vec4<f32>,
+    timing: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: SurfaceUniforms;
 @group(0) @binding(1) var surface_tex: texture_2d<f32>;
 @group(0) @binding(2) var surface_sampler: sampler;
+@group(0) @binding(3) var ripple_state_tex: texture_2d<f32>;
 
 struct VSOut {
     @builtin(position) pos: vec4<f32>,
@@ -37,7 +43,21 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> VSOut {
     return out;
 }
 
+struct SimOut {
+    @builtin(position) pos: vec4<f32>,
+};
+
+@vertex
+fn vs_sim(@builtin(vertex_index) vid: u32) -> SimOut {
+    var p = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
+    let q = p[vid];
+    var out: SimOut;
+    out.pos = vec4<f32>(q, 0.0, 1.0);
+    return out;
+}
+
 const MAX_RIPPLES: i32 = 12;
+const CONTROL_TEXEL: i32 = 12;
 const INTRO_SECONDS: f32 = 1.6;
 const PI: f32 = 3.141592653589793;
 
@@ -52,6 +72,138 @@ fn hash21(p_in: vec2<f32>) -> f32 {
     return fract(p.x * p.y);
 }
 
+// Same screen-to-plane projection as the original RippleGrid toPlane().
+fn to_plane_norm(norm: vec2<f32>, view: vec2<f32>, tiltDeg: f32) -> vec2<f32> {
+    let sx = norm.x * view.x - view.x * 0.5;
+    let sy = view.y * 0.5 - norm.y * view.y;
+    let tilt = tiltDeg * PI / 180.0;
+    if (tilt > 0.0001) {
+        let focal = view.y * 1.15;
+        let depth = focal + sy * tan(tilt);
+        if (depth <= focal * 0.05) { return vec2<f32>(0.0); }
+        let scale = focal / depth;
+        return vec2<f32>(sx * scale, (sy * scale) / cos(tilt));
+    }
+    return vec2<f32>(sx, sy);
+}
+
+struct SpawnInfo {
+    valid: bool,
+    x: f32,
+    y: f32,
+    age: f32,
+    strength: f32,
+    slot: i32,
+    next_auto: f32,
+    prev_x: f32,
+    prev_y: f32,
+    travel: f32,
+};
+
+fn compute_spawn() -> SpawnInfo {
+    var info: SpawnInfo;
+    let view = u.rect_size;
+    let cellSize = u.params[1].y;
+    let rippleSpeed = u.params[2].y;
+    let autoRipple = u.params[2].w;
+    let rippleInterval = max(u.params[3].x, 0.3);
+    let tiltDeg = u.params[3].y;
+    let clickRipple = u.params[5].x;
+    let dt = u.timing.y;
+    let time = u.timing.x;
+    let lifetime = 9.0 / max(0.2, rippleSpeed);
+
+    let ctrl = textureLoad(ripple_state_tex, vec2<i32>(CONTROL_TEXEL, 0), 0);
+    let fresh = ctrl.w == 0.0;
+    info.prev_x = ctrl.x;
+    info.prev_y = ctrl.y;
+    info.travel = ctrl.z;
+    info.next_auto = select(ctrl.w, 0.4, fresh);
+    info.valid = false;
+    info.slot = -1;
+    info.x = 0.0;
+    info.y = 0.0;
+    info.age = 0.0;
+    info.strength = 0.0;
+
+    // Choose the oldest (or first expired) ripple slot deterministically.
+    var best_slot = 0;
+    var best_age = -1.0;
+    for (var i = 0; i < MAX_RIPPLES; i = i + 1) {
+        let r = textureLoad(ripple_state_tex, vec2<i32>(i, 0), 0);
+        let expired = r.z >= lifetime || r.w <= 0.0;
+        if (expired) { best_slot = i; best_age = 1e9; break; }
+        if (r.z > best_age) { best_age = r.z; best_slot = i; }
+    }
+
+    let clickEvent = u.event.w > 0.5 && u.event.w < 1.5;
+    if (fresh && u.params[4].z > 0.5 && time < lifetime) {
+        // Intro ripple spawned at t = 0, aged by the current local clock.
+        info.valid = true;
+        info.x = 0.0;
+        info.y = 0.0;
+        info.age = time;
+        info.strength = 1.1;
+    } else if (clickEvent && clickRipple > 0.5) {
+        info.valid = true;
+        let p = to_plane_norm(u.event.xy, view, tiltDeg);
+        info.x = p.x;
+        info.y = p.y;
+        info.age = 0.0;
+        info.strength = 1.2 * max(u.event.z, 0.0);
+    } else if (autoRipple > 0.5 && time >= info.next_auto) {
+        info.valid = true;
+        info.x = 0.0;
+        info.y = 0.0;
+        info.age = 0.0;
+        info.strength = 1.0;
+        info.next_auto = time + rippleInterval;
+    } else if (u.params[4].w > 0.5 && u.pointer_smooth.w > 0.5) {
+        // Drag/travel ripples: accumulate pointer travel in plane units and
+        // spawn at cellSize * 1.6, as in the original pointermove handler.
+        let p = to_plane_norm(u.pointer_smooth.xy, view, tiltDeg);
+        if (info.prev_x != 0.0 || info.prev_y != 0.0) {
+            let prevPlane = to_plane_norm(vec2<f32>(info.prev_x, info.prev_y), view, tiltDeg);
+            let step = distance(p, prevPlane);
+            if (step < cellSize * 6.0) {
+                info.travel += step;
+                if (info.travel > cellSize * 1.6) {
+                    info.travel = 0.0;
+                    info.valid = true;
+                    info.x = p.x;
+                    info.y = p.y;
+                    info.age = 0.0;
+                    info.strength = 0.32;
+                }
+            }
+        }
+        info.prev_x = u.pointer_smooth.x;
+        info.prev_y = u.pointer_smooth.y;
+    }
+    info.slot = best_slot;
+    return info;
+}
+
+@fragment
+fn fs_sim(in: SimOut) -> @location(0) vec4<f32> {
+    let slot = i32(u32(in.pos.x));
+    let dt = u.timing.y;
+    let rippleSpeed = u.params[2].y;
+    let lifetime = 9.0 / max(0.2, rippleSpeed);
+    let spawn = compute_spawn();
+    if (slot == CONTROL_TEXEL) {
+        return vec4<f32>(spawn.prev_x, spawn.prev_y, spawn.travel, spawn.next_auto);
+    }
+    if (spawn.valid && slot == spawn.slot) {
+        return vec4<f32>(spawn.x, spawn.y, spawn.age, spawn.strength);
+    }
+    let prev = textureLoad(ripple_state_tex, vec2<i32>(slot, 0), 0);
+    if (prev.w <= 0.0) { return vec4<f32>(0.0); }
+    let age = prev.z + dt;
+    if (age >= lifetime) { return vec4<f32>(0.0); }
+    return vec4<f32>(prev.x, prev.y, age, prev.w);
+}
+
 @fragment
 fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     let variant = i32(round(u.params[1].x));
@@ -61,8 +213,6 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     let rippleStrength = u.params[2].x;
     let rippleSpeed = u.params[2].y;
     let rippleSize = u.params[2].z;
-    let autoRipple = u.params[2].w;
-    let rippleInterval = max(u.params[3].x, 0.3);
     let tiltDeg = u.params[3].y;
     let rotationDeg = u.params[3].z;
     let fade = u.params[3].w;
@@ -91,42 +241,19 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     let waveLength = cellSize * 2.4 * rippleSize;
     let waveSpeed = 240.0 * rippleSpeed;
     let lifetime = 9.0 / max(0.2, rippleSpeed);
-    let time = u.time;
-
-    var ripples: array<vec4<f32>, 12>;
-    var rippleCount = 0;
-    if (intro > 0.5 && time < lifetime) {
-        ripples[0] = vec4<f32>(0.0, 0.0, time, 1.1 * exp(-time * 0.55));
-        rippleCount = 1;
-    } else {
-        ripples[0] = vec4<f32>(0.0);
-    }
-    if (autoRipple > 0.5 && rippleCount < MAX_RIPPLES) {
-        let latest = i32(floor((time - 0.4) / rippleInterval));
-        for (var j = 0; j < 12; j = j + 1) {
-            if (j > 10 || rippleCount >= MAX_RIPPLES) { break; }
-            let k = latest - j;
-            if (k < 0) { break; }
-            let birth = 0.4 + f32(k) * rippleInterval;
-            let age = time - birth;
-            if (age < 0.0 || age >= lifetime) { continue; }
-            ripples[rippleCount] = vec4<f32>(0.0, 0.0, age, exp(-age * 0.55));
-            rippleCount = rippleCount + 1;
-        }
-    }
 
     var push = vec2<f32>(0.0);
     var lift = 0.0;
     for (var i = 0; i < MAX_RIPPLES; i = i + 1) {
-        if (i >= rippleCount) { break; }
-        let ripple = ripples[i];
-        let delta = plane - ripple.xy;
+        let r = textureLoad(ripple_state_tex, vec2<i32>(i, 0), 0);
+        if (r.w <= 0.0 || r.z >= lifetime) { continue; }
+        let delta = plane - r.xy;
         let dist = length(delta);
-        let x = (dist - ripple.z * waveSpeed) / waveLength;
+        let x = (dist - r.z * waveSpeed) / waveLength;
         let packet = exp(-x * x * 1.8);
         let spread = 1.0 / (1.0 + dist / (waveLength * 5.0));
         let calm = smoothstep(0.0, waveLength * 0.9, dist);
-        let wave = sin(x * 6.28318) * packet * spread * calm * ripple.w;
+        let wave = sin(x * 6.28318) * packet * spread * calm * r.w * exp(-r.z * 0.55);
         push += select(vec2<f32>(0.0), delta / dist, dist > 0.001) * wave;
         lift += wave;
     }
@@ -168,7 +295,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         let px = u.pointer_smooth.x * view.x;
         let py = u.pointer_smooth.y * view.y;
         let sx = px - view.x * 0.5;
-        let sy = py - view.y * 0.5;
+        let sy = view.y * 0.5 - py;
         if (tilt > 0.0001) {
             let depth = focal + sy * tan(tilt);
             if (depth > focal * 0.05) {
@@ -182,10 +309,12 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     }
     let toPointer = (plane - pointerPlane) / (cellSize * 3.2);
     let near = pointerPresence * exp(-dot(toPointer, toPointer));
+    // The original multiplies shine by the summed ripple lift; recover it
+    // from push? Keep an explicit lift accumulator.
     let shine = max(1.0 + lift * 3.4 * rippleStrength, 0.25) * (1.0 + near * 1.6);
 
     let radius = length(plane);
-    let introRaw = select(1.0, clamp(time / INTRO_SECONDS, 0.0, 1.0), intro > 0.5);
+    let introRaw = select(1.0, u.timing.z, intro > 0.5);
     let presenceRaw = introRaw * introRaw * (3.0 - 2.0 * introRaw);
     let presence = min(1.0, presenceRaw * 1.6);
     let diagonal = length(view);

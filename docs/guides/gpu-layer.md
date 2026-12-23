@@ -2,7 +2,7 @@
 title: "Capa GPU pública (bamboo::gpu)"
 group: guides
 order: 170
-summary: "API GPU modular sobre Dawn separada del renderer interno: Device, recursos RAII, compilación WGSL con diagnósticos, PipelineCache por hash, bind groups/uniforms/SSBO, render passes custom y targets offscreen."
+summary: "API GPU modular sobre Dawn separada del renderer interno: Device, recursos RAII, compilación WGSL con diagnósticos, PipelineCache por hash, bind groups/uniforms/SSBO, render passes custom, targets offscreen e instancing con AA analítico (InstancedShapes)."
 ---
 
 # Capa GPU pública (`bamboo::gpu`)
@@ -20,6 +20,7 @@ summary: "API GPU modular sobre Dawn separada del renderer interno: Device, recu
 | `PipelineCache.hpp` | `PipelineCache::get_or_create(desc)`, `stats()` (hits/misses/failures/entries/evictions), `pipeline_key_hash(desc)`. |
 | `OffscreenTarget.hpp` | Target reutilizable color (+ depth opcional), vistas y resize. |
 | `CommandEncoder.hpp` | `CommandEncoder::begin_render_pass(target, desc)`, `RenderPass` (`set_pipeline`, `set_bind_group`, `set_vertex_buffer`, `set_index_buffer`, `set_viewport`, `set_scissor`, `draw`, `draw_indexed`, `end`) y `copy_texture`. |
+| `InstancedShapes.hpp` | `AaInstanceList` (batch CPU puro + struct `AaGpuInstance` de 240 bytes), `InstancedShapes` (batch GPU con pipeline/bind group cacheados, `add_round_rect/add_ellipse/add_capsule/add_arc/add_polygon/add_triangle`, `set_last_clip`, `upload`, `draw`, `stats`) y contrato de cobertura analítica SDF + `fwidth` (`aa_width`, `softness`, `opacity`). Ver [instanced-aa.md](instanced-aa.md). |
 
 Implementación en `src/gpu/` (`device.cpp`, `resources.cpp`, `shader.cpp`, `bindgroups.cpp`, `pipeline_cache.cpp`, `command.cpp`, `limits.cpp`, `bridge.cpp`). `bridge.hpp` es interno: conecta el device activo del renderer (`Renderer::init`) con la capa pública y expone handles crudos solo a `src/render/`; ninguna cabecera pública menciona `wgpu`.
 
@@ -90,4 +91,4 @@ auto pixels = device->read_pixels(target.color_texture());
 
 ## Pruebas
 
-`tests/gpu_layer_test.cpp` (`ctest -R gpu_layer`) valida límites JSON, hash de pipeline, compilación WGSL válida e inválida con diagnósticos, cache hits/misses/failures, creación de recursos y un render pass real con readback (se omite la parte GPU si no hay adapter, informándolo por salida).
+`tests/gpu_layer_test.cpp` (`ctest -R gpu_layer`) valida límites JSON, hash de pipeline, compilación WGSL válida e inválida con diagnósticos, cache hits/misses/failures, creación de recursos y un render pass real con readback (se omite la parte GPU si no hay adapter, informándolo por salida). `tests/instanced_aa_test.cpp` (`ctest -R instanced_aa`) valida el batch de instancing con AA analítico, cobertura fraccional real en bordes, formas/gradiente/clip/límites, reutilización sin crecimiento en régimen y la integración Canvas2D con readback. Guía completa en [Instancing con AA analítico](instanced-aa.md).

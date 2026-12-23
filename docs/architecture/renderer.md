@@ -22,9 +22,14 @@ Cada familia pinta con una draw instanciada sobre un buffer de storage:
 | Texto | `shaders/text.wgsl` | `GlyphInstance` | Quads de glifo muestreando el atlas RGBA8 (cobertura por canal para LCD subpíxel y glifos a color premultiplicados, p. ej. emoji). |
 | Imagen | `shaders/image.wgsl` | `ImageInstance` | Fotos raster, iconos SVG rasterizados y frames de GIF, con tinte y radio por instancia. |
 | Triángulos | `shaders/tri.wgsl` | vértices sueltos | Polígonos tessellados (blobs de selección, polígonos redondeados) con AA solo en aristas de borde para no marcar costuras. |
+| Formas AA instanciadas | `shaders/instanced_shapes.wgsl` | `AaGpuInstance` (240 bytes) | Círculos/elipses, cápsulas/líneas, arcos/anillos, rects redondeados y polígonos ≤8 del Canvas2D (y API pública `bamboo::gpu::InstancedShapes`): cobertura analítica SDF + `fwidth(d)`, `aa_width`/`softness`, gradiente de 2 paradas y clip rect por instancia. |
 
 El anti-aliasing es analítico en el SDF (ancho de píxel derivado de la
-distancia), no multisampling: no hay MSAA en el árbol.
+distancia), no multisampling: no hay MSAA en el árbol. El batch instanciado de
+formas (`m_aa_instances`/`m_aa_buffer`) se sube junto al resto de instancias y
+se dibuja tras los triángulos y antes de los glifos dentro de cada grupo; los
+polígonos >8 puntos, gradientes de 3+ paradas y transformaciones 3D siguen
+usando los batches SDF/triangulados existentes.
 
 ## WGSL por defecto, SPIR-V horneado opcional
 
@@ -238,15 +243,23 @@ hay nodos custom.
 
 En `Renderer::paint()` un nodo con `Node::custom_paint` añade:
 - Para `Canvas2D` (`paint_canvas_batches`, `src/render/canvas_batches.cpp`):
-  instancias SDF (`RectInstance`), triángulos con máscara de borde, glifos e
-  imágenes directamente a los batches existentes, con clip/transform/opacidad.
-- Para shader surfaces / Scene3D: una barrera `EffectKind::CustomSurface` que
-  renderiza a un target offscreen (RGBA8; Scene3D con Depth32Float) usando
-  `bamboo::gpu`, y compone con el pipeline `shaders/surface.wgsl` (SDF de
-  radios, clip-path, quad proyectado 2D/3D, opacidad). Los targets y pipelines
-  se cachean por preset/params/tamaño; `content_signature(now)` cuantiza
-  `paint_hz` en el snapshot de daño, por lo que el repintado es local al rect
-  del nodo. Un WGSL inválido produce placeholder coloreado y log, nunca crash.
+  instancias SDF (`RectInstance`), **instancias de formas con AA analítico**
+  (`AaInstanceList` → `m_aa_instances`, shader `shaders/instanced_shapes.wgsl`),
+  triángulos con máscara de borde, glifos e imágenes directamente a los
+  batches existentes, con clip/transform/opacidad. El batch AA se sube a su
+  propio storage buffer cacheado y se dibuja tras los triángulos y antes de
+  los glifos.
+- Para shader surfaces: una barrera `EffectKind::CustomSurface` que usa un
+  plan GPU cacheado (`src/render/shader_surface_gpu.*`) con texturas de estado
+  ping-pong RGBA16F/RGBA8 y pases declarativos (el último escribe el target
+  RGBA8 final), compuesto con `shaders/surface.wgsl` (SDF de radios,
+  clip-path, quad proyectado 2D/3D, opacidad). El estado de interacción/tiempo
+  se integra sin GPU en `src/render/shader_surface_runtime.*` y se empaqueta
+  en el uniform de 448 bytes; los targets, bind groups y pipelines se cachean
+  por preset/params/instancia/tamaño. `content_signature(now)` incluye eventos
+  y controles de tiempo además de `paint_hz`, por lo que el repintado es local
+  al rect del nodo. Un WGSL inválido produce placeholder coloreado y log,
+  nunca crash. Scene3D reutiliza la misma barrera con target RGBA8 + Depth32Float.
 - Para efectos post-proceso (`EffectKind::CustomPost`, `src/render/effects/
   custom_effect.cpp`): captura la región del nodo, ejecuta los pases del
   manifiesto sobre dos targets scratch ping-pong (cada pase lee la salida

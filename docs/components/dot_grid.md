@@ -45,4 +45,4 @@ El elemento registra callbacks de hover/click para alimentar `set_pointer`/`clic
 
 ## Fuente y licencia
 
-Port de **React Bits DotGrid** — https://reactbits.dev/backgrounds/dotgrid · MIT + Commons Clause License Condition v1.0, Copyright (c) 2026 David Haz. El render original usa un shader instanciado con SDF de rectángulo redondeado y halo exponencial; aquí el cuerpo se dibuja con primitivas Canvas2D y el halo con gradiente radial (ver [Portar React Bits](../guides/porting-reactbits.md)).
+Port de **React Bits DotGrid** — https://reactbits.dev/backgrounds/dotgrid · MIT + Commons Clause License Condition v1.0, Copyright (c) 2026 David Haz. El render original usa un shader instanciado con SDF de rectángulo redondeado y halo exponencial; aquí los cuerpos (círculos/elipses) se rasterizan con el **batch instanciado de AA analítico** (`bamboo::gpu::InstancedShapes`, cobertura SDF + `fwidth`), los cuadrados usan el SDF de rect redondeado y los halos usan un gradiente radial de 3 paradas por SDF (ver [Instancing con AA analítico](../guides/instanced-aa.md) y [Portar React Bits](../guides/porting-reactbits.md)).

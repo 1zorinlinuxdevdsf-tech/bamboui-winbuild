@@ -5,6 +5,7 @@
 #include "renderer.hpp"
 
 #include <bamboo/canvas/Canvas2D.hpp>
+#include <bamboo/gpu/InstancedShapes.hpp>
 #include <bamboo/ui/clip_path.hpp>
 #include <bamboo/ui/transform.hpp>
 
@@ -347,6 +348,7 @@ thread_local std::vector<Pt> t_clip;
 thread_local std::vector<Pt> t_tmp_points;
 thread_local std::vector<TriIdx> t_tris;
 thread_local std::vector<ColoredVertex> t_colored;
+thread_local std::vector<bamboo::gpu::AaPoint> t_aa_points;
 
 } // namespace
 
@@ -359,7 +361,8 @@ void Renderer::paint_canvas_batches(const canvas::Canvas2D& canvas, const Rect& 
                                     std::vector<ImageInstance>& images,
                                     std::vector<ImageInstance>& rasters,
                                     std::vector<const ImageCache::Frame*>& raster_images,
-                                    std::vector<float>& tris) {
+                                    std::vector<float>& tris,
+                                    bamboo::gpu::AaInstanceList& aa) {
     if (opacity <= 0.001f) return;
     const float lsx = layout_rect.w > 1e-5f ? box.w / layout_rect.w : 1.0f;
     const float lsy = layout_rect.h > 1e-5f ? box.h / layout_rect.h : 1.0f;
@@ -534,6 +537,114 @@ void Renderer::paint_canvas_batches(const canvas::Canvas2D& canvas, const Rect& 
     // Reusable local points buffer for path/polygon primitives.
     thread_local std::vector<canvas::CanvasPoint> local_pts;
 
+    // ── Instanced analytic-AA batch emission (public GPU contract) ───────
+    auto make_aa_options = [&](const canvas::Paint& paint, float prim_opacity,
+                               bamboo::gpu::AaColor& color0, bamboo::gpu::AaShapeOptions& opts) {
+        using namespace bamboo::gpu;
+        opts = AaShapeOptions{};
+        const float alpha = opacity * prim_opacity;
+        if (paint.kind == canvas::PaintKind::Solid) {
+            const Color c = paint.color;
+            color0 = AaColor::rgba(float(c.r) / 255.0f, float(c.g) / 255.0f,
+                                   float(c.b) / 255.0f, float(c.a) / 255.0f);
+            opts.opacity = alpha;
+            opts.gradient = AaGradient::None;
+            return true;
+        }
+        if (paint.kind == canvas::PaintKind::LinearGradient ||
+            paint.kind == canvas::PaintKind::RadialGradient) {
+            const auto& g = paint.gradient;
+            if (g.stops.size() != 2) return false;
+            const float o0 = g.stops[0].offset, o1 = g.stops[1].offset;
+            if (o0 > 0.01f || o1 < 0.99f) return false;
+            const Color c0 = g.stops[0].color, c1 = g.stops[1].color;
+            color0 = AaColor::rgba(float(c0.r) / 255.0f, float(c0.g) / 255.0f,
+                                   float(c0.b) / 255.0f, float(c0.a) / 255.0f);
+            opts.color_to = AaColor::rgba(float(c1.r) / 255.0f, float(c1.g) / 255.0f,
+                                          float(c1.b) / 255.0f, float(c1.a) / 255.0f);
+            opts.opacity = alpha;
+            if (paint.kind == canvas::PaintKind::LinearGradient) {
+                const Pt p0 = map_pt(g.x0, g.y0);
+                const Pt p1 = map_pt(g.x1, g.y1);
+                opts.gradient = AaGradient::Linear;
+                opts.grad_x0 = p0.x; opts.grad_y0 = p0.y;
+                opts.grad_x1 = p1.x; opts.grad_y1 = p1.y;
+            } else {
+                const Pt c = map_pt(g.cx, g.cy);
+                opts.gradient = AaGradient::Radial;
+                opts.grad_x0 = c.x; opts.grad_y0 = c.y;
+                opts.grad_x1 = g.radius * avg_scale;
+            }
+            return true;
+        }
+        return false;
+    };
+    auto set_aa_clip = [&](bool has, const Rect& clip_w) {
+        if (has) aa.set_last_clip(clip_w.x, clip_w.y, clip_w.w, clip_w.h);
+    };
+    auto try_aa_ellipse = [&](const canvas::Primitive& prim, const Rect& clip_w,
+                              bool clip_has) -> bool {
+        if (any_xform) return false;
+        using namespace bamboo::gpu;
+        AaColor fill_c{}, stroke_c{};
+        AaShapeOptions fill_o{}, stroke_o{};
+        if (prim.has_fill && !make_aa_options(prim.fill, prim.opacity, fill_c, fill_o))
+            return false;
+        if (prim.has_stroke && !make_aa_options(prim.stroke, prim.opacity, stroke_c, stroke_o))
+            return false;
+        if (!prim.has_fill && !prim.has_stroke) return false;
+        const Rect wr = map_rect(prim.rect);
+        const float cx = wr.x + wr.w * 0.5f;
+        const float cy = wr.y + wr.h * 0.5f;
+        const float rx = wr.w * 0.5f;
+        const float ry = wr.h * 0.5f;
+        if (rx <= 0.0f || ry <= 0.0f) return true;
+        if (prim.has_fill) {
+            aa.add_ellipse(cx, cy, rx, ry, fill_c, fill_o);
+            set_aa_clip(clip_has, clip_w);
+        }
+        if (prim.has_stroke) {
+            stroke_o.stroke_only = true;
+            stroke_o.border_width = std::max(0.25f, prim.stroke_width * avg_scale);
+            aa.add_ellipse(cx, cy, rx, ry, stroke_c, stroke_o);
+            set_aa_clip(clip_has, clip_w);
+        }
+        return true;
+    };
+    auto emit_aa_capsule_segment = [&](Pt a, Pt b, float thickness, const bamboo::gpu::AaColor& color,
+                                       float prim_opacity, const Rect& clip_w, bool clip_has) {
+        bamboo::gpu::AaShapeOptions o;
+        o.opacity = opacity * prim_opacity;
+        aa.add_capsule(a.x, a.y, b.x, b.y, thickness, color, o);
+        set_aa_clip(clip_has, clip_w);
+    };
+    auto try_aa_polyline = [&](const canvas::Primitive& prim,
+                               const std::vector<canvas::CanvasPoint>& local_pts,
+                               bool closed, const Rect& clip_w, bool clip_has) -> bool {
+        if (any_xform || local_pts.size() < 2) return false;
+        const canvas::Paint& paint =
+            prim.kind == canvas::PrimitiveKind::Line
+                ? (prim.has_stroke ? prim.stroke : prim.fill)
+                : prim.stroke;
+        if (paint.kind != canvas::PaintKind::Solid) return false;
+        const Color c = paint.color;
+        const bamboo::gpu::AaColor aac = bamboo::gpu::AaColor::rgba(
+            float(c.r) / 255.0f, float(c.g) / 255.0f, float(c.b) / 255.0f,
+            float(c.a) / 255.0f);
+        const float thickness = std::max(0.25f, prim.stroke_width * avg_scale);
+        for (size_t i = 0; i + 1 < local_pts.size(); ++i) {
+            const Pt a = map_pt(local_pts[i].x, local_pts[i].y);
+            const Pt b = map_pt(local_pts[i + 1].x, local_pts[i + 1].y);
+            emit_aa_capsule_segment(a, b, thickness, aac, prim.opacity, clip_w, clip_has);
+        }
+        if (closed && local_pts.size() > 2) {
+            const Pt a = map_pt(local_pts.back().x, local_pts.back().y);
+            const Pt b = map_pt(local_pts.front().x, local_pts.front().y);
+            emit_aa_capsule_segment(a, b, thickness, aac, prim.opacity, clip_w, clip_has);
+        }
+        return true;
+    };
+
     for (const canvas::Primitive& prim : canvas.primitives()) {
         if (prim.opacity <= 0.001f) continue;
         // Primitive-level clip (local coords): mapped to world for instance
@@ -656,7 +767,6 @@ void Renderer::paint_canvas_batches(const canvas::Canvas2D& canvas, const Rect& 
         switch (prim.kind) {
             case canvas::PrimitiveKind::Rect:
             case canvas::PrimitiveKind::RoundRect:
-            case canvas::PrimitiveKind::Ellipse:
                 if (prim.has_fill && prim.fill.kind != canvas::PaintKind::Solid &&
                     prim.fill.kind != canvas::PaintKind::LinearGradient &&
                     prim.fill.kind != canvas::PaintKind::RadialGradient) {
@@ -664,26 +774,84 @@ void Renderer::paint_canvas_batches(const canvas::Canvas2D& canvas, const Rect& 
                 }
                 emit_sdf(prim.kind);
                 break;
+            case canvas::PrimitiveKind::Ellipse:
+                if (prim.has_fill && prim.fill.kind != canvas::PaintKind::Solid &&
+                    prim.fill.kind != canvas::PaintKind::LinearGradient &&
+                    prim.fill.kind != canvas::PaintKind::RadialGradient) {
+                    break;
+                }
+                if (!try_aa_ellipse(prim, clip_world, clip_has)) emit_sdf(prim.kind);
+                break;
             case canvas::PrimitiveKind::Line:
             case canvas::PrimitiveKind::Polyline: {
                 local_pts.clear();
                 if (prim.kind == canvas::PrimitiveKind::Line) {
                     local_pts.push_back({prim.x0, prim.y0});
                     local_pts.push_back({prim.x1, prim.y1});
+                    if (try_aa_polyline(prim, local_pts, false, clip_world, clip_has)) break;
                     canvas::Primitive stroke_only = prim;
                     stroke_only.has_stroke = true;
                     stroke_only.stroke = prim.has_stroke ? prim.stroke : prim.fill;
                     emit_polyline_stroke(stroke_only, local_pts, false);
                 } else {
                     local_pts = prim.points;
+                    if (try_aa_polyline(prim, local_pts, prim.closed, clip_world, clip_has))
+                        break;
                     emit_polyline_stroke(prim, local_pts, prim.closed);
                 }
                 break;
             }
-            case canvas::PrimitiveKind::Polygon:
+            case canvas::PrimitiveKind::Polygon: {
+                bool routed = false;
+                if (!any_xform && prim.points.size() >= 3 &&
+                    prim.points.size() <= bamboo::gpu::kAaMaxPolygonPoints) {
+                    using namespace bamboo::gpu;
+                    AaColor fill_c{};
+                    AaShapeOptions fill_o{};
+                    AaColor stroke_c{};
+                    AaShapeOptions stroke_o{};
+                    bool ok = true;
+                    if (prim.has_fill)
+                        ok = ok && make_aa_options(prim.fill, prim.opacity, fill_c, fill_o);
+                    if (prim.has_stroke) {
+                        if (prim.stroke.kind != canvas::PaintKind::Solid) ok = false;
+                        else {
+                            const Color sc = prim.stroke.color;
+                            stroke_c = AaColor::rgba(float(sc.r) / 255.0f, float(sc.g) / 255.0f,
+                                                     float(sc.b) / 255.0f, float(sc.a) / 255.0f);
+                            stroke_o.opacity = opacity * prim.opacity;
+                        }
+                    }
+                    if (ok && (prim.has_fill || prim.has_stroke)) {
+                        if (prim.has_fill) {
+                            t_aa_points.clear();
+                            t_aa_points.reserve(prim.points.size());
+                            for (const auto& pt : prim.points) {
+                                const Pt w = map_pt(pt.x, pt.y);
+                                t_aa_points.push_back(AaPoint{w.x, w.y});
+                            }
+                            aa.add_polygon(t_aa_points, fill_c, fill_o);
+                            set_aa_clip(clip_has, clip_world);
+                        }
+                        if (prim.has_stroke) {
+                            const float thickness =
+                                std::max(0.25f, prim.stroke_width * avg_scale);
+                            for (size_t i = 0; i < prim.points.size(); ++i) {
+                                const auto& pa = prim.points[i];
+                                const auto& pb = prim.points[(i + 1) % prim.points.size()];
+                                emit_aa_capsule_segment(map_pt(pa.x, pa.y), map_pt(pb.x, pb.y),
+                                                        thickness, stroke_c, prim.opacity,
+                                                        clip_world, clip_has);
+                            }
+                        }
+                        routed = true;
+                    }
+                }
+                if (routed) break;
                 emit_polygon_fill(prim, prim.points);
                 if (prim.has_stroke) emit_polyline_stroke(prim, prim.points, true);
                 break;
+            }
             case canvas::PrimitiveKind::Text: {
                 if (prim.text.empty()) break;
                 txt::TextProps tp;

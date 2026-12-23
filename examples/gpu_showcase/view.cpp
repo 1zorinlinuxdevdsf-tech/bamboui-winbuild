@@ -183,7 +183,7 @@ Element build(Ui& ui) {
 
     // ── 1. React Bits backgrounds (WGSL surfaces + Canvas2D sims) ─────────
     root.child(section_title("1 · React Bits backgrounds (réplicas 1:1)",
-                             "5 fondos WGSL (aurora, galaxy, orb, plasma, ripple_grid) + 3 fondos Canvas2D con física real (dot_grid, particles, waves), atribución MIT + Commons Clause en cada manifiesto.",
+                             "5 fondos WGSL con estado/eventos/muelles/tiempo (aurora, galaxy, orb, plasma, ripple_grid) + 3 fondos Canvas2D con AA analítico (dot_grid, particles, waves). Interacción: hover en plasma, click en orb/galaxy/ripple_grid, arrastre sobre ripple_grid.",
                              th));
     shadersurface::library().load();
     std::vector<const shadersurface::ShaderSurfaceManifest*> presets =

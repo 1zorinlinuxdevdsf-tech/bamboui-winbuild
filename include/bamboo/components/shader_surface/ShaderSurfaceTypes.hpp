@@ -10,9 +10,24 @@
 namespace bamboo::shadersurface {
 
 // Standard surface uniform block shared by every surface WGSL preset:
-//   resolution, rect_size, time, scale, pointer, colors[4], params[8] (vec4).
+//   resolution, rect_size, time, scale, pointer, colors[4], params[16],
+//   pointer_smooth (92 floats = 368 bytes, the legacy prefix), then the
+//   extended interaction/state/time fields (20 floats):
+//   pointer_vel, event, event_state, drag, timing (112 floats = 448 bytes).
 inline constexpr int kSurfaceParamSlots = 16;
 inline constexpr int kSurfaceColorSlots = 4;
+inline constexpr int kSurfaceUniformFloatsLegacy = 92;
+inline constexpr int kSurfaceUniformFloats = 112;
+inline constexpr uint64_t kSurfaceUniformBytesLegacy =
+    uint64_t(kSurfaceUniformFloatsLegacy) * sizeof(float);
+inline constexpr uint64_t kSurfaceUniformBytes =
+    uint64_t(kSurfaceUniformFloats) * sizeof(float);
+inline constexpr int kSurfaceMaxStateTextures = 4;
+inline constexpr int kSurfaceStateBindingBase = 3;
+inline constexpr uint32_t kSurfaceMaxStateDimension = 2048;
+inline constexpr uint32_t kSurfaceMaxStatePasses = 8;
+inline constexpr int kSurfaceMaxPointerSubsteps = 16;
+inline constexpr double kSurfaceMaxFrameDt = 0.05;
 inline constexpr float kSurfaceResolutionScaleMin = 0.125f;
 inline constexpr float kSurfaceResolutionScaleMax = 4.0f;
 inline constexpr float kSurfaceDefaultWidth = 320.0f;
@@ -32,6 +47,87 @@ struct UniformSpec {
     int component = 0;
 };
 
+enum class StateTextureFormat : uint8_t { Rgba8Unorm, Rgba16Float };
+enum class StateFilter : uint8_t { Nearest, Linear };
+enum class StateWrap : uint8_t { Clamp, Repeat, Mirror };
+enum class SurfacePassBlend : uint8_t { None, Alpha, Premultiplied, Additive };
+
+// One persistent state texture bound at @group(0) @binding(3 + index) for
+// every pass and for the final render pass. Fixed width/height win over
+// width_scale/height_scale; scaled sizes are clamped to [1, max dimension].
+struct SurfaceStateTextureSpec {
+    std::string name{};
+    StateTextureFormat format = StateTextureFormat::Rgba16Float;
+    StateFilter filter = StateFilter::Nearest;
+    StateWrap wrap = StateWrap::Clamp;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    float width_scale = 1.0f;
+    float height_scale = 1.0f;
+    bool init_one = false; // false = zero, true = (1,1,1,1)
+};
+
+// A state pass renders a fullscreen triangle into `target` (a declared state
+// texture), reading the previous state at bindings 3.. and the shared
+// uniforms. Passes run in declaration order before the final render pass.
+struct SurfacePassSpec {
+    std::string id{};
+    std::string vertex_entry = "vs_main";
+    std::string fragment_entry = "fs_main";
+    std::string target{};
+    SurfacePassBlend blend = SurfacePassBlend::None;
+    bool clear = false;
+};
+
+struct PointerConfig {
+    bool interactive = false;
+    // "ease" (legacy exponential) or "spring" (stiffness/damping).
+    bool spring = false;
+    float ease = 0.0f;        // seconds, 0 = snap to pointer
+    float enter_ease = 0.0f;  // seconds, 0 = point eases use pointer.ease
+    float leave_ease = 0.0f;
+    float stiffness = 0.0f;
+    float damping = 0.0f;
+    uint32_t substeps = 4;
+};
+
+struct TimeConfig {
+    float speed = 1.0f;
+    double offset = 0.0;
+    double intro_ms = 0.0; // 0 = no intro (intro_progress = 1)
+};
+
+// Runtime snapshot read by the renderer each frame (state is shared and may
+// be updated from host input callbacks between paints).
+struct ShaderSurfaceControls {
+    bool has_time_override = false;
+    double time_override = 0.0;
+    double time_offset = 0.0;
+    float time_speed = 1.0f;
+    bool paused = false;
+    uint64_t reset_generation = 0;
+    uint64_t intro_generation = 0;
+};
+
+enum class SurfaceEventKind : uint8_t {
+    PointerMove,
+    PointerDown,
+    PointerUp,
+    Click,
+    Drag,
+    Cancel,
+};
+
+// Normalized local pointer/click event (0..1 from the node's top-left).
+// `time < 0` stamps the event with the host frame clock when it is consumed.
+struct SurfaceEvent {
+    SurfaceEventKind kind = SurfaceEventKind::Click;
+    float x = 0.5f;
+    float y = 0.5f;
+    float strength = 1.0f;
+    double time = -1.0;
+};
+
 struct ShaderSurfaceManifest {
     std::string id{};
     std::string name{};
@@ -43,17 +139,16 @@ struct ShaderSurfaceManifest {
     // twice. Kept as data so any preset can declare its blend convention.
     std::string alpha_mode = "straight";
     bool premultiplied = false;
-    // Optional generic pointer easing state maintained by the renderer when
-    // pointer_interaction is enabled. Values live as manifest metadata.
     bool pointer_interaction = false;
-    float pointer_ease = 0.0f;        // seconds, 0 = snap to pointer
-    float pointer_enter_ease = 0.0f;  // seconds, 0 = pointer_ease
-    float pointer_leave_ease = 0.0f;  // seconds, 0 = pointer_ease
+    PointerConfig pointer{};
+    TimeConfig time{};
     std::string vertex_entry = "vs_main";
     std::string fragment_entry = "fs_main";
     float resolution_scale = 1.0f;
     float paint_hz = 0.0f;
     std::vector<UniformSpec> uniforms{};
+    std::vector<SurfaceStateTextureSpec> state_textures{};
+    std::vector<SurfacePassSpec> passes{};
     std::array<std::array<float, 4>, kSurfaceParamSlots> default_params{};
     std::string wgsl{};
     std::string source_path{};
@@ -66,10 +161,23 @@ struct ShaderSurfaceManifest {
         }
         return nullptr;
     }
+    [[nodiscard]] const SurfaceStateTextureSpec* find_state(std::string_view key) const {
+        for (const SurfaceStateTextureSpec& s : state_textures) {
+            if (s.name == key) return &s;
+        }
+        return nullptr;
+    }
+    [[nodiscard]] int state_index(std::string_view key) const {
+        for (size_t i = 0; i < state_textures.size(); ++i) {
+            if (state_textures[i].name == key) return int(i);
+        }
+        return -1;
+    }
 };
 
 // Parses and validates one manifest + WGSL pair. Color defaults must be hex
-// strings; slot/component pairs are unique; entry functions must exist.
+// strings; slot/component pairs are unique; entry functions (final + every
+// pass) must exist; state textures and pass targets are validated.
 std::optional<ShaderSurfaceManifest> parse_manifest(std::string_view json,
                                                     std::string_view wgsl,
                                                     std::string* error = nullptr);

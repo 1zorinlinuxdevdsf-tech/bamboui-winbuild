@@ -8,27 +8,163 @@
   "alpha_mode": "premultiplied",
   "resolution_scale": 0.75,
   "paint_hz": 60,
-  "pointer": { "interactive": true, "ease": 0.6, "enter_ease": 0.9, "leave_ease": 1.4 },
-  "entry": { "vertex": "vs_main", "fragment": "fs_main" },
+  "pointer": {
+    "interactive": true,
+    "ease": 0.6,
+    "enter_ease": 0.9,
+    "leave_ease": 1.4
+  },
+  "entry": {
+    "vertex": "vs_main",
+    "fragment": "fs_main"
+  },
   "uniforms": {
-    "color_stop_1": { "type": "color", "default": "#5227FF", "slot": 0, "component": 0 },
-    "color_stop_2": { "type": "color", "default": "#7cff67", "slot": 1, "component": 0 },
-    "color_stop_3": { "type": "color", "default": "#5227FF", "slot": 2, "component": 0 },
-    "color_stop_4": { "type": "color", "default": "#7cff67", "slot": 3, "component": 0 },
-    "color_stop_5": { "type": "color", "default": "#5227FF", "slot": 4, "component": 0 },
-    "amplitude": { "type": "number", "default": 1.0, "min": 0.0, "max": 4.0, "slot": 5, "component": 0 },
-    "blend": { "type": "number", "default": 0.5, "min": 0.0, "max": 1.0, "slot": 5, "component": 1 },
-    "wave_height": { "type": "number", "default": 0.45, "min": 0.0, "max": 1.0, "slot": 5, "component": 2 },
-    "scale": { "type": "number", "default": 1.0, "min": 0.1, "max": 4.0, "slot": 5, "component": 3 },
-    "glow": { "type": "number", "default": 0.6, "min": 0.0, "max": 4.0, "slot": 6, "component": 0 },
-    "brightness": { "type": "number", "default": 1.0, "min": 0.0, "max": 2.0, "slot": 6, "component": 1 },
-    "layers": { "type": "number", "default": 1.0, "min": 1.0, "max": 3.0, "slot": 6, "component": 2 },
-    "flip": { "type": "number", "default": 0.0, "min": 0.0, "max": 1.0, "slot": 6, "component": 3 },
-    "speed": { "type": "number", "default": 1.0, "min": 0.0, "max": 10.0, "slot": 7, "component": 0 },
-    "opacity": { "type": "number", "default": 1.0, "min": 0.0, "max": 1.0, "slot": 7, "component": 1 },
-    "stop_count": { "type": "number", "default": 3.0, "min": 1.0, "max": 5.0, "slot": 7, "component": 2 },
-    "light_mode": { "type": "number", "default": 0.0, "min": 0.0, "max": 1.0, "slot": 7, "component": 3 },
-    "intro": { "type": "number", "default": 1.0, "min": 0.0, "max": 1.0, "slot": 8, "component": 0 },
-    "mouse_interaction": { "type": "number", "default": 1.0, "min": 0.0, "max": 1.0, "slot": 8, "component": 1 }
+    "color_stop_1": {
+      "type": "color",
+      "default": "#5227FF",
+      "slot": 0,
+      "component": 0
+    },
+    "color_stop_2": {
+      "type": "color",
+      "default": "#7cff67",
+      "slot": 1,
+      "component": 0
+    },
+    "color_stop_3": {
+      "type": "color",
+      "default": "#5227FF",
+      "slot": 2,
+      "component": 0
+    },
+    "color_stop_4": {
+      "type": "color",
+      "default": "#7cff67",
+      "slot": 3,
+      "component": 0
+    },
+    "color_stop_5": {
+      "type": "color",
+      "default": "#5227FF",
+      "slot": 4,
+      "component": 0
+    },
+    "amplitude": {
+      "type": "number",
+      "default": 1.0,
+      "min": 0.0,
+      "max": 4.0,
+      "slot": 5,
+      "component": 0
+    },
+    "blend": {
+      "type": "number",
+      "default": 0.5,
+      "min": 0.0,
+      "max": 1.0,
+      "slot": 5,
+      "component": 1
+    },
+    "wave_height": {
+      "type": "number",
+      "default": 0.45,
+      "min": 0.0,
+      "max": 1.0,
+      "slot": 5,
+      "component": 2
+    },
+    "scale": {
+      "type": "number",
+      "default": 1.0,
+      "min": 0.1,
+      "max": 4.0,
+      "slot": 5,
+      "component": 3
+    },
+    "glow": {
+      "type": "number",
+      "default": 0.6,
+      "min": 0.0,
+      "max": 4.0,
+      "slot": 6,
+      "component": 0
+    },
+    "brightness": {
+      "type": "number",
+      "default": 1.0,
+      "min": 0.0,
+      "max": 2.0,
+      "slot": 6,
+      "component": 1
+    },
+    "layers": {
+      "type": "number",
+      "default": 1.0,
+      "min": 1.0,
+      "max": 3.0,
+      "slot": 6,
+      "component": 2
+    },
+    "flip": {
+      "type": "number",
+      "default": 0.0,
+      "min": 0.0,
+      "max": 1.0,
+      "slot": 6,
+      "component": 3
+    },
+    "speed": {
+      "type": "number",
+      "default": 1.0,
+      "min": 0.0,
+      "max": 10.0,
+      "slot": 7,
+      "component": 0
+    },
+    "opacity": {
+      "type": "number",
+      "default": 1.0,
+      "min": 0.0,
+      "max": 1.0,
+      "slot": 7,
+      "component": 1
+    },
+    "stop_count": {
+      "type": "number",
+      "default": 3.0,
+      "min": 1.0,
+      "max": 5.0,
+      "slot": 7,
+      "component": 2
+    },
+    "light_mode": {
+      "type": "number",
+      "default": 0.0,
+      "min": 0.0,
+      "max": 1.0,
+      "slot": 7,
+      "component": 3
+    },
+    "intro": {
+      "type": "number",
+      "default": 1.0,
+      "min": 0.0,
+      "max": 1.0,
+      "slot": 8,
+      "component": 0
+    },
+    "mouse_interaction": {
+      "type": "number",
+      "default": 1.0,
+      "min": 0.0,
+      "max": 1.0,
+      "slot": 8,
+      "component": 1
+    }
+  },
+  "time": {
+    "speed": 1.0,
+    "offset": 0.0,
+    "intro_ms": 2400
   }
 }

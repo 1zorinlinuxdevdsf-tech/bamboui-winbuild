@@ -2,7 +2,7 @@
 title: "Canvas 2D nativo"
 group: guides
 order: 172
-summary: "Canvas2D imperativo en C++ que registra primitivas y las compila al batch SDF/triángulos/glifos/imágenes existente; refresco manual, paint_hz con callback y caché estática de la escena retenida; componente canvas y presets JSON."
+summary: "Canvas2D imperativo en C++ que registra primitivas y las compila al batch SDF / instancing con AA analítico / triángulos / glifos / imágenes existente; refresco manual, paint_hz con callback y caché estática de la escena retenida; componente canvas y presets JSON."
 ---
 
 # Canvas 2D
@@ -25,9 +25,11 @@ summary: "Canvas2D imperativo en C++ que registra primitivas y las compila al ba
 
 | Primitiva | Batch |
 | --- | --- |
-| `Rect`, `RoundRect`, `Ellipse` (fill y/o stroke sólido) | `RectInstance` con SDF, radio por esquina, borde y gradiente; elipse con `shape.x = 3` |
-| `Polygon` | triangulación ear-clipping → `tris` (color por vértice, máscara de borde para AA y costuras interiores) |
-| `Polyline` / `Line` / stroke con gradiente / formas rotadas | quads por segmento → `tris` (clipping Sutherland-Hodgman al clip local) |
+| `Rect`, `RoundRect` | `RectInstance` con SDF, radio por esquina, borde y gradiente (AA analítico ya existente) |
+| `Ellipse` (círculo/elipse, fill y/o stroke sólido o gradiente de 2 paradas) | **`AaGpuInstance` elipse** en el batch de instancing con AA analítico (`shaders/instanced_shapes.wgsl`), borde interior por instancia y gradiente lineal/radial de 2 paradas; fallback al `RectInstance`/triángulos si el gradiente tiene 3+ paradas o hay transform 3D proyectado |
+| `Line` / `Polyline` / `stroke_polygon` sólidos | **cápsulas `AaGpuInstance`** por segmento (AA analítico, tapas redondas); fallback a quads/triángulos para gradientes o transform 3D |
+| `Polygon` sólido de 3..8 puntos | **un `AaGpuInstance` de polígono** (SDF exacto, AA analítico, clip por instancia); >8 puntos o relleno con gradiente usan triangulación ear-clipping → `tris` (máscara de borde AA) |
+| `Polyline` / `Line` con gradiente / formas rotadas o con transform 3D | quads por segmento → `tris` (clipping Sutherland-Hodgman al clip local) |
 | `Text` | `txt::layout` + `GlyphAtlas` → `GlyphInstance` |
 | `Image` | `ImageCache` → `ImageInstance` (raster batch) |
 
@@ -86,4 +88,6 @@ Los fondos `dot_grid`, `particles` y `waves` de React Bits se implementan como c
 - `clip` es rectangular (el `clip` de un path se interseca por su AABB al llamar a `set_clip_rect`; no hay clip por path arbitrario).
 - Paths con regla even-odd/huecos no están soportados: cada subpath es un polígono relleno independiente (ear-clipping simple).
 - Texto e imágenes aplican traslación/escala; rotación/skew de texto e imagen se aproximan por AABB (los vectores sí se rotan/pliegan a polígonos). El relleno de texto con gradiente resuelve al color muestreado en el ancla.
-- Los polígonos internos usan mallas trianguladas por CPU; en régimen el coste es de vértices (sin caché GPU de malla por nodo), aunque el snapshot retenido evita recompilar si el canvas no cambia.
+- Los polígonos >8 puntos, gradientes de 3+ paradas y primitivas con transform 3D siguen usando mallas trianguladas por CPU y los pipelines existentes; en régimen el snapshot retenido evita recompilar si el canvas no cambia.
+- El orden de pintado dentro de un canvas agrupa por pipeline (rects → triángulos → formas AA → glifos → imágenes), igual que el agrupado previo por familias; no hay composición por píxel con blend modes arbitrarios.
+- La integración AA está documentada en [Instancing con AA analítico](instanced-aa.md): cobertura analítica SDF + `fwidth`, `aa_width`/`softness` por instancia (no configurable aún desde `Canvas2D` primitives, que usa `aa_width = 1`, `softness = 0`).

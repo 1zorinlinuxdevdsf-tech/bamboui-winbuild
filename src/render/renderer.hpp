@@ -5,6 +5,7 @@
 #include <bamboo/gpu/Device.hpp>
 #include <bamboo/gpu/PipelineCache.hpp>
 #include <bamboo/gpu/Resources.hpp>
+#include <bamboo/gpu/InstancedShapes.hpp>
 #include <bamboo/gpu/OffscreenTarget.hpp>
 #include <bamboo/ui/custom_paint.hpp>
 #include <deque>
@@ -34,6 +35,9 @@ wgpu::BufferUsage buffer_usage(wgpu::BufferUsage a, wgpu::BufferUsage b);
 
 // Two instanced pipelines (rounded rects + glyphs), one pass, no per-frame
 // allocations in steady state.
+class ShaderSurfaceGpuPlan;
+struct SurfaceRuntime;
+
 class Renderer {
 public:
     bool init(wgpu::Device device, wgpu::Queue queue, wgpu::TextureFormat format,
@@ -182,7 +186,7 @@ private:
         // Data-driven post effect barrier (kind == CustomPost).
         char post_effect_id[64]{};
         float post_params[32]{};
-        size_t rects = 0, glyphs = 0, images = 0, rasters = 0, tris = 0;
+        size_t rects = 0, glyphs = 0, images = 0, rasters = 0, tris = 0, aa = 0;
         // Node that owns this barrier; lets backdrop caching key only on the
         // nodes painted before it that actually intersect its capture region.
         NodeId node_id = kInvalidNode;
@@ -199,6 +203,7 @@ private:
         std::vector<ImageInstance> images;
         std::vector<ImageInstance> rasters;
         std::vector<float> tris;
+        bamboo::gpu::AaInstanceList aa;
         std::vector<const ImageCache::Frame*> raster_images;
         std::vector<BlurOp> blurs;
         // Paint order (see order_barrier): rasters drawn since the last split.
@@ -224,7 +229,8 @@ private:
                double now_seconds, const Theme& theme, int layer, int inherited,
                const Rect& clip, bool has_clip, float anim_dx = 0.0f,
                float anim_dy = 0.0f, const Mat4* parent_xform = nullptr);
-    void ensure_buffers(size_t rect_count, size_t glyph_count, size_t image_count, size_t tri_vertex_count = 0);
+    void ensure_buffers(size_t rect_count, size_t glyph_count, size_t image_count,
+                        size_t tri_vertex_count = 0, size_t aa_instance_count = 0);
     // Returns the shaped layout for this node, shaping it only when the frame,
     // the available width or the text actually changed.
     const txt::Layout& cached_text(const Frame& frame, NodeId id, uint32_t font,
@@ -366,6 +372,16 @@ private:
     wgpu::BindGroup m_text_bind_group;
     wgpu::BindGroup m_image_bind_group;
     wgpu::BindGroup m_tri_bind_group;
+    // Instanced analytic-AA shapes (Canvas2D circles/lines/arcs/polygons).
+    wgpu::ShaderModule m_aa_shader;
+    wgpu::BindGroupLayout m_aa_layout;
+    wgpu::PipelineLayout m_aa_pipeline_layout;
+    wgpu::RenderPipeline m_aa_pipeline;
+    wgpu::Buffer m_aa_buffer;
+    uint64_t m_aa_capacity = 0;
+    wgpu::BindGroup m_aa_bind_group;
+    uint64_t m_aa_bg_capacity = 0;
+    bamboo::gpu::AaInstanceList m_aa_instances;
     uint64_t m_rect_bg_capacity = 0;
     uint64_t m_text_bg_capacity = 0;
     uint64_t m_image_bg_capacity = 0;
@@ -487,20 +503,10 @@ private:
         wgpu::TextureView raw_view;
         wgpu::BindGroup composite_bg;
         uint64_t composite_bg_generation = 0;
-        // Shader surface resources.
-        bamboo::gpu::ShaderModule shader_module;
-        bamboo::gpu::Pipeline pipeline;
-        bamboo::gpu::Buffer uniform_buffer;
-        wgpu::BindGroup uniform_bg;
-        wgpu::TextureView uniform_bound_view;
-        uint64_t manifest_hash = 0;
-        // Generic pointer easing state for shader surfaces (normalized local
-        // 0..1 + presence); only used when the manifest enables interaction.
-        float pointer_x = 0.5f;
-        float pointer_y = 0.5f;
-        float pointer_presence = 0.0f;
-        bool pointer_initialized = false;
-        double pointer_last_time = 0.0;
+        // Shader surface resources: state-pass plan + deterministic runtime.
+        std::shared_ptr<ShaderSurfaceGpuPlan> surface_plan;
+        std::shared_ptr<SurfaceRuntime> surface_runtime;
+        uint64_t surface_instance_id = 0;
         bool failed = false;
         bool logged_error = false;
         uint32_t last_used_frame = 0;
@@ -543,7 +549,8 @@ private:
                               std::vector<ImageInstance>& images,
                               std::vector<ImageInstance>& rasters,
                               std::vector<const ImageCache::Frame*>& raster_images,
-                              std::vector<float>& tris);
+                              std::vector<float>& tris,
+                              bamboo::gpu::AaInstanceList& aa);
 
     // Target the current frame draws into. Backdrop effects render to the
     // scene texture; capture-free post effects such as BorderBeam can draw
