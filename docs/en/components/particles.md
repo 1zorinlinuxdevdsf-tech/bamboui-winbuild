@@ -5,6 +5,8 @@ order: 309
 summary: "1:1 Particles background from React Bits: deterministic 3D cloud with focal projection, parallax/repel/attract, click burst, drift, connections and glow, rendered with native Canvas2D. Source: React Bits, MIT + Commons Clause v1.0, Copyright (c) 2026 David Haz."
 ---
 
+> 🌐 [Leer en español](../../es/components/particles.md)
+
 # Particles (`particles`)
 
 Particles background ported 1:1 from [React Bits Particles](https://reactbits.dev/backgrounds/particles) (`src/content/Backgrounds/Particles/Particles.jsx`). `ParticlesState` reproduces the deterministic `mulberry32` generator (cube rejection, cbrt radii, colors), rotation/bob matrix, `FOCAL = 1/tan(7.5°)`, projection, hover (parallax/repel/attract), click burst, drift/wrap, twinkle, connections, and reveal; the UI draws each particle and connection with `Canvas2D` (radial glow, circle/square/ring/star, per-particle approximate shimmer).

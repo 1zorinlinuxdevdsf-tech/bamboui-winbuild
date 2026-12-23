@@ -5,6 +5,8 @@ order: 40
 summary: "Two stores with different jobs: host Ui::state() (survives rebuild and hot-reload) and Signal<T> for local reactive cells. Plus the controlled-controls pattern."
 ---
 
+> 🌐 [Leer en español](../../es/guides/state.md)
+
 # State
 
 The view rebuilds when something requests a rebuild, but with the retained scene a rebuild that only changes paint no longer re-measures or re-places, and live bindings update nodes in place without calling the view. Anything that must survive lives outside the view function. BamboUI gives you two places, and they are not interchangeable:

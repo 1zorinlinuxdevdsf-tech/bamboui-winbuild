@@ -5,6 +5,8 @@ order: 305
 summary: "Texto con brillo 1:1 portado de React Bits ShinyText: barrido JS con gradiente de 14 paradas, blend lineal 2.2 y relleno de glifos multistop. Fuente: React Bits, MIT + Commons Clause v1.0, Copyright (c) 2026 David Haz."
 ---
 
+> 🌐 [Read in English](../../en/components/shiny_text.md)
+
 # Shiny Text (`shiny_text`)
 
 Port **1:1** de [React Bits ShinyText](https://reactbits.dev/text-animations/shiny-text) (`src/content/TextAnimations/ShinyText/ShinyText.jsx`). `shinytext::logic` reproduce `extent = shineWidth/2 + (bands-1)*shineWidth*1.3 + 2`, posiciones `entry`/`exit` según `direction`, `ease` (`linear`, `smooth`, `snappy`), el gradiente de `FALLOFF = [0,.2,.4,.6,.8,1]` con `core = half*(1-softness)`, `strength = 1 - band*0.28`, y `blend()` en espacio lineal gamma 2.2. El gradiente resultante (14 paradas por defecto) se pasa al pipeline de texto mediante `TextGradientStops` (hasta 16 paradas en `shaders/text.wgsl`, binding 5) y el motor de bindings actualiza el gradiente a 60 Hz sin rebuild.

@@ -5,6 +5,8 @@ order: 20
 summary: "Plan para pasar del markdown inline del componente text a un sistema completo: parser con AST y posiciones, renderer de lectura por bloques con streaming y estilos por parte, extensiones (wikilinks, callouts, math, código), y un editor Live Preview sobre code_editor. Referentes: Obsidian, NSH TextView/RichEditor y Zed."
 ---
 
+> 🌐 [Read in English](../../en/pendientes/markdown.md)
+
 # Markdown nivel Obsidian / NSH
 
 > **Estado:** el grueso del plan está implementado. El componente

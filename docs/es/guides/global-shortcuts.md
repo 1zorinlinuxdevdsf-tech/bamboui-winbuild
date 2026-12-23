@@ -5,6 +5,8 @@ order: 51
 summary: "Hook de teclado a nivel ventana: handlers en fase de captura, contexto de foco, supresión de texto y cómo construir encima un keymap, un command palette o un grabador de atajos. BamboUI aporta la plataforma; el sistema de comandos es de la app."
 ---
 
+> 🌐 [Read in English](../../en/guides/global-shortcuts.md)
+
 # Atajos globales
 
 BamboUI **no** trae un keymap ni un registro de comandos. Trae el enganche de

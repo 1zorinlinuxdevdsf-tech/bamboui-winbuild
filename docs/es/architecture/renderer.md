@@ -5,6 +5,8 @@ order: 20
 summary: "Dawn/WebGPU con shaders WGSL (Tint en arranque) o SPIR-V horneado, un pase instanciado por familia, atlas de glifos pre-horneado, barreras de efecto, servicio de backdrop con mipmaps y orden de pintado con imágenes."
 ---
 
+> 🌐 [Read in English](../../en/architecture/renderer.md)
+
 # Renderer
 
 El renderer es 100% GPU sobre **WebGPU vía Dawn**: la misma pareja de shaders

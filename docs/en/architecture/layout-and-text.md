@@ -5,6 +5,8 @@ order: 30
 summary: "The two layout passes (measure with a width+height memo, place with shared sizing and a per-pass arena) over flex/block/grid, relayout of dirty subtrees, and the text stack: FreeType + HarfBuzz + ICU, embedded font with fallback, runs, and measurement."
 ---
 
+> 🌐 [Leer en español](../../es/architecture/layout-and-text.md)
+
 # Layout and text
 
 Two subsystems hold up everything else: placing boxes and breaking text. They

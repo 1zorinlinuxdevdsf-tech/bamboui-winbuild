@@ -5,6 +5,8 @@ order: 160
 summary: "Warm start measured fairly: what the core emits on the first frame (BAMBOO_BENCH), how to read the phases, which counters explain differences between apps, and why absolute numbers depend on the machine."
 ---
 
+> 🌐 [Leer en español](../../es/guides/benchmarks.md)
+
 # Benchmarks
 
 ## What warm start is

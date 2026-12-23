@@ -5,6 +5,8 @@ order: 102
 summary: "Layout channels animatable from CSS keyframes, width/height auto interpolation with interpolate-size, incremental subtree relayout, and paint-only FLIP transitions."
 ---
 
+> 🌐 [Leer en español](../../es/guides/css-layout-animations.md)
+
 # Layout, auto, and FLIP animations
 
 Phase 2 CSS animations separate two paths by property in the central

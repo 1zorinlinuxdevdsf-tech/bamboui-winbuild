@@ -5,6 +5,8 @@ order: 70
 summary: "Un solo sistema de sombras para todos los componentes: la silueta sale de la caja y los radii del propio nodo; presets sm/md/lg del tema y control por capa (dx, dy, blur, spread, intensidad, opacidad, color)."
 ---
 
+> 🌐 [Read in English](../../en/guides/shadows.md)
+
 # Sombras
 
 La sombra de BamboUI no es una imagen ni un rect aparte: es la silueta del

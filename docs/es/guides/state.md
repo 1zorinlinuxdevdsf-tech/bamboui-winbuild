@@ -5,6 +5,8 @@ order: 40
 summary: "Dos almacenes con trabajos distintos: Ui::state() del host (sobrevive al rebuild y al hot-reload) y Signal<T> para celdas reactivas locales. Más el patrón de controles controlados."
 ---
 
+> 🌐 [Read in English](../../en/guides/state.md)
+
 # Estado
 
 La vista se reconstruye cuando algo pide rebuild, pero desde la escena retenida un rebuild que solo cambia pintura no vuelve a medir ni a colocar, y los bindings vivos actualizan nodos en sitio sin llamar a la vista. Cualquier cosa que deba sobrevivir vive fuera de la función vista. BamboUI te da dos sitios, y no son intercambiables:

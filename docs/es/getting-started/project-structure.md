@@ -5,6 +5,8 @@ order: 30
 summary: "Dónde vive cada cosa en el repo: cabeceras públicas, runtime, componentes como carpetas, ejemplos, porter y shaders."
 ---
 
+> 🌐 [Read in English](../../en/getting-started/project-structure.md)
+
 # Estructura del proyecto
 
 El árbol se lee por capas. Si una ruta no está aquí, probablemente es build, terceros o caché, no fuente.

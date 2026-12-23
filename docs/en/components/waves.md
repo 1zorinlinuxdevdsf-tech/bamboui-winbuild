@@ -5,6 +5,8 @@ order: 310
 summary: "1:1 Waves background from React Bits: lines with Perlin twist, 2D spring field with pointer/click waves, Catmull-Rom/tanh sampling and reveal, drawn with Canvas2D. Source: React Bits, MIT + Commons Clause v1.0, Copyright (c) 2026 David Haz."
 ---
 
+> 🌐 [Leer en español](../../es/components/waves.md)
+
 # Waves (`waves`)
 
 Waves background ported 1:1 from [React Bits Waves](https://reactbits.dev/backgrounds/waves) (`src/content/Backgrounds/Waves/Waves.jsx`). `WavesState` translates the `perlin` with hash gradients, the `wave()` deformation (amplitude/twist/frequency/drift), the 2D spring field (`CELL=12`, `STEP=4`, pointer-velocity drive, click ripples with `RIPPLE_SPEED=640`, `RIPPLE_WIDTH=64`, `RIPPLE_IMPULSE`), Catmull-Rom sampling with `tanh` limit, and the intro reveal. The UI rebuilds the path per line and paints it with `Canvas2D` as a filled polygon ribbon (base color `0.62`, energy accents, and dashed overlay) to keep continuous 1 px lines.

@@ -5,6 +5,8 @@ order: 32
 summary: "Fair v4 comparison of the same visual load: deep tree with stable layout and texts/bars/pill animation (retained bindings by default in BamboUI; local static mode BENCH_PAINT_ONLY=1 in iced). Includes separate reference for static manual paint-only and v3 dynamic layout, clearly labeled."
 ---
 
+> 🌐 [Leer en español](../../../../es/benchmarks/vs/iced/iced_04.md)
+
 # BamboUI vs iced — deep tree (v4)
 
 This page corrects the scope of the previous v4 comparison: **loads are not

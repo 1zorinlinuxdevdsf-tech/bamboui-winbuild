@@ -5,6 +5,8 @@ order: 220
 summary: "Rich text with inline markdown, wrapping, ellipsis and line clamping."
 ---
 
+> 🌐 [Read in English](../../en/components/text.md)
+
 # Text — `text`
 
 Rich text with inline markdown, wrapping, ellipsis and line clamping.

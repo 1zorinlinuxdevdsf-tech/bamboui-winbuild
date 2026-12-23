@@ -5,6 +5,8 @@ order: 45
 summary: "The default path no longer rebuilds or lays out on every tick: retained scene, automatic paint/layout/structural/global classification, incremental layout in fixed boxes, and live bindings over Signal and State."
 ---
 
+> 🌐 [Leer en español](../../es/guides/retained-updates.md)
+
 # Retained updates and bindings
 
 BamboUI still has a functional view `Element view(Ui&)`, but the host

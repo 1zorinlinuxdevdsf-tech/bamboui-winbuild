@@ -5,6 +5,8 @@ order: 80
 summary: "Layers above the tree: the modal scrim of overlay, the context menu panel with button rows, the select that unfolds it, and the floating tooltip with delay and Ui::show_overlay."
 ---
 
+> 🌐 [Leer en español](../../es/guides/overlays-menus-tooltips.md)
+
 # Overlays, menus, and tooltips
 
 Everything floating shares one idea: it lives in a paint layer above the base tree (`index`), wins hit-testing against what is underneath, and its visibility is host state, not component memory.

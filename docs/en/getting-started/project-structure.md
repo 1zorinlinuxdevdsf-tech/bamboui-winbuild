@@ -5,6 +5,8 @@ order: 30
 summary: "Where everything lives in the repo: public headers, runtime, components as folders, examples, porter, and shaders."
 ---
 
+> 🌐 [Leer en español](../../es/getting-started/project-structure.md)
+
 # Project structure
 
 The tree reads in layers. If a path is not here, it is probably build output, third-party, or cache, not source.

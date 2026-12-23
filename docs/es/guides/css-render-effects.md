@@ -5,6 +5,8 @@ order: 104
 summary: "Pintura real de rotate/skew/matrix y 3D con proyección en perspectiva, cadenas filter/backdrop-filter por etapas, clip-path SDF, y gradientes lineales/radiales animables."
 ---
 
+> 🌐 [Read in English](../../en/guides/css-render-effects.md)
+
 # Efectos de renderer CSS
 
 La fase 2 añade al renderer pintura real para las propiedades CSS que antes

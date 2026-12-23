@@ -5,6 +5,8 @@ order: 41
 summary: "Real terminal: POSIX PTY / ConPTY + libvterm 0.3.3 + cell grid painted with the normal text renderer in cell mode. API, props, keyboard, mouse, scrollback, selection and limits."
 ---
 
+> 🌐 [Leer en español](../../es/components/terminal.md)
+
 # Terminal — `terminal`
 
 A real terminal inside BamboUI: an interactive process on a

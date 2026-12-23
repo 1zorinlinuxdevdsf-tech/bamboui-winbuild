@@ -5,6 +5,8 @@ order: 110
 summary: "Monochrome SVG icons loaded from node_modules icon packages or a directory."
 ---
 
+> 🌐 [Leer en español](../../es/components/icon.md)
+
 # Icon — `icon`
 
 Monochrome SVG icons loaded from node_modules icon packages or a directory.

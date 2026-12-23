@@ -5,6 +5,8 @@ order: 20
 summary: "The minimal window explained line by line: WindowOptions, Theme, the view(Ui&) function, and App::run. No magic."
 ---
 
+> 🌐 [Leer en español](../../es/getting-started/quickstart.md)
+
 # Quick start
 
 Every BamboUI program has the same shape: you describe the window, pick a theme, and hand over a view function. The core takes care of the window, the GPU, layout, and paint. This is, almost verbatim, the `examples/border_resize/` example reduced to the essentials:

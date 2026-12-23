@@ -5,6 +5,8 @@ order: 50
 summary: "How the user gets in: clicks, hover, per-node cursor control, drag, editable text, Enter/Escape, core shortcuts, focus, and clipboard. Everything attaches to the Element and writes before the next build."
 ---
 
+> 🌐 [Leer en español](../../es/guides/events.md)
+
 # Events and input
 
 Events attach to the node with fluent `Element` methods and fire on the UI

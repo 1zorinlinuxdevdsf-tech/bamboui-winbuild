@@ -5,6 +5,8 @@ order: 30
 summary: "Square checkmark control with a replaceable SVG tick and configurable corner radius."
 ---
 
+> 🌐 [Leer en español](../../es/components/checkbox.md)
+
 # Checkbox — `checkbox`
 
 Square checkmark control with a replaceable SVG tick and configurable corner radius.

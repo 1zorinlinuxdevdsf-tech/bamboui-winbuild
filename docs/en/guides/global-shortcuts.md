@@ -5,6 +5,8 @@ order: 51
 summary: "Window-level keyboard hook: capture-phase handlers, focus context, text suppression, and how to build a keymap, command palette, or shortcut recorder on top. BamboUI provides the platform; the command system belongs to the app."
 ---
 
+> 🌐 [Leer en español](../../es/guides/global-shortcuts.md)
+
 # Global shortcuts
 
 BamboUI does **not** ship a keymap or command registry. It provides the

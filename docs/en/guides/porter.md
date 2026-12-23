@@ -5,6 +5,8 @@ order: 140
 summary: "The bui project translates a web page into BamboUI Element code: ID-based equivalence registry, gap report without silence, and two emission modes. Translates UI, not JS behavior."
 ---
 
+> 🌐 [Leer en español](../../es/guides/porter.md)
+
 # Porter (HTML/CSS to C++)
 
 The porter lives in `port/` and is a separate project inside BamboUI:

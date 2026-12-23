@@ -5,6 +5,8 @@ order: 10
 summary: "Map of the public headers in include/bamboo/: what each one includes, who consumes it, and why the umbrella header stays generic."
 ---
 
+> 🌐 [Leer en español](../../es/reference/cpp-api.md)
+
 # C++ API (reference)
 
 The public surface lives in `include/bamboo/`. This page is the honest map

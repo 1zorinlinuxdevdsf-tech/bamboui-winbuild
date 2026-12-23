@@ -5,6 +5,8 @@ order: 90
 summary: "Move items between containers: any node can be source, target, or both; keys travel as strings, groups travel together, and DropEvent says which half the drop landed in."
 ---
 
+> 🌐 [Leer en español](../../es/guides/drag-and-drop.md)
+
 # Drag and drop
 
 Dragging a value (a slider) and dragging an item (a tab, a row, a card) are different gestures. The second is this guide's system: the grabbed piece keeps its identity by key even if the tree rebuilds mid-gesture, because the gesture lives in the host and not in the frame.

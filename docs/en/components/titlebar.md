@@ -5,6 +5,8 @@ order: 230
 summary: "Custom window title bar with minimize/maximize/close controls."
 ---
 
+> 🌐 [Leer en español](../../es/components/titlebar.md)
+
 # Titlebar — `titlebar`
 
 Custom window title bar with minimize/maximize/close controls.

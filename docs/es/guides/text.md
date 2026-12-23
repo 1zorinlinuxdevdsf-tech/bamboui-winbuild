@@ -5,6 +5,8 @@ order: 30
 summary: "Dos caminos con nombres parecidos: el nodo primitivo text() y el componente text. Markdown inline, wrap/ellipsis/line_clamp, pesos, medición y runs."
 ---
 
+> 🌐 [Read in English](../../en/guides/text.md)
+
 # Texto
 
 Hay dos cosas llamadas «texto» y confundirlas es el error número uno del recién llegado. Merece la pena separarlas con calma:

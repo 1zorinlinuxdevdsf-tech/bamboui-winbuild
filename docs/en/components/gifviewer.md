@@ -5,6 +5,8 @@ order: 100
 summary: "Animated GIF viewer with configurable size, aspect fit, rounded corners, border and background."
 ---
 
+> 🌐 [Leer en español](../../es/components/gifviewer.md)
+
 # GIF Viewer — `gifviewer`
 
 Animated GIF viewer with configurable size, aspect fit, rounded corners, border and background.

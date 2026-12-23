@@ -5,6 +5,8 @@ order: 90
 summary: "Mover items entre contenedores: cualquier nodo puede ser origen, destino o ambos; las claves viajan como strings, los grupos viajan juntos y DropEvent dice en qué mitad cayó la suelta."
 ---
 
+> 🌐 [Read in English](../../en/guides/drag-and-drop.md)
+
 # Arrastrar y soltar
 
 Arrastrar un valor (un slider) y arrastrar un item (una pestaña, una fila, una card) son gestos distintos. El segundo es el sistema de esta guía: la pieza que se agarra conserva su identidad por clave aunque el árbol se reconstruya a mitad de gesto, porque el gesto vive en el host y no en el frame.

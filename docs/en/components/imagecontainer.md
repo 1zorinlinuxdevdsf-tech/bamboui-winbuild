@@ -5,6 +5,8 @@ order: 120
 summary: "Raster image viewer with configurable size, aspect fit, rounded corners, border and background."
 ---
 
+> 🌐 [Leer en español](../../es/components/imagecontainer.md)
+
 # ImageContainer — `imagecontainer`
 
 Raster image viewer with configurable size, aspect fit, rounded corners, border and background.

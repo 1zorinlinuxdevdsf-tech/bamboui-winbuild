@@ -5,6 +5,8 @@ order: 60
 summary: "Viewports con scroll suave que nunca paga layout: ScrollOptions, el componente scroll, base/containers con scroll, barras cápsula, auto_bottom y listas virtualizadas."
 ---
 
+> 🌐 [Read in English](../../en/guides/scroll.md)
+
 # Scroll
 
 El scroll en BamboUI desplaza rects ya colocados: un gesto de rueda anima el

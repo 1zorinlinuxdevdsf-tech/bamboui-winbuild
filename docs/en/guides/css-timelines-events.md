@@ -5,6 +5,8 @@ order: 103
 summary: "Cross-frame CSS transitions for any property, lifecycle events with timestamps, and animations driven by scroll()/view() with animation-range."
 ---
 
+> 🌐 [Leer en español](../../es/guides/css-timelines-events.md)
+
 # General transitions, events, and scroll timelines
 
 ## General transitions

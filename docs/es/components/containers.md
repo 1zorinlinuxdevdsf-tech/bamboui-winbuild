@@ -5,6 +5,8 @@ order: 60
 summary: "Layout and paint shell with per-corner radii; hosts any other component."
 ---
 
+> 🌐 [Read in English](../../en/components/containers.md)
+
 # Containers — `containers`
 
 Layout and paint shell with per-corner radii; hosts any other component.

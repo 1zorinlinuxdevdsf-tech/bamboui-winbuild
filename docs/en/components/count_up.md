@@ -5,6 +5,8 @@ order: 306
 summary: "Counter ported 1:1 from React Bits CountUp: from/to/direction, easeOut/expo/spring, compact format with 0.9995 threshold, and Signal+bind_text. Source: React Bits, MIT + Commons Clause v1.0, Copyright (c) 2026 David Haz."
 ---
 
+> 🌐 [Leer en español](../../es/components/count_up.md)
+
 # Count Up (`count_up`)
 
 **1:1** port of [React Bits CountUp](https://reactbits.dev/text-animations/count-up) (`src/content/TextAnimations/CountUp/CountUp.jsx`). `countup` reproduces `decimal_places`, `unitFor`/`scaleFor` (threshold `size * 0.9995`; automatic compact with 1 decimal when `|value|/size < 100`), `splitNumber` (decimal padding), `group` (separator every 3 digits), and the curves `linear`, `easeOut` (`cubic-bezier(0.33,1,0.68,1)`), `expo` (`(1-2^-10t)/(1-2^-10)`), and `spring` (`makeSpring(0.06)`: `zeta`, `damped = pi/0.52`, `natural = damped/sqrt(1-zeta²)`, residual `1-raw(1)` and `+ residual*t³`). The value updates with `Signal<double>` + `bind_text` and a 60 Hz timer (`Ui::schedule_after`).

@@ -5,6 +5,8 @@ order: 200
 summary: "Draggable horizontal or vertical range control with oval or cube shapes."
 ---
 
+> 🌐 [Read in English](../../en/components/slider.md)
+
 # Slider — `slider`
 
 Draggable horizontal or vertical range control with oval or cube shapes.

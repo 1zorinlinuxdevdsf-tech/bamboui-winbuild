@@ -5,6 +5,8 @@ order: 225
 summary: "Obsidian-level markdown reading view: CommonMark + GFM parser with extensions (wikilinks, callouts, highlights, tags, math, frontmatter, footnotes), block renderer with selection, highlighted code, tables, outline with anchors, and incremental streaming."
 ---
 
+> 🌐 [Leer en español](../../es/components/markdown.md)
+
 # Markdown — `markdown`
 
 A complete markdown document, with the theme's reading typography and real

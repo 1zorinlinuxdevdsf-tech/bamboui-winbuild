@@ -5,6 +5,8 @@ order: 30
 summary: "Research on the most-used visual effects in apps (materials/vibrancy, grain, shimmer, inner shadows, glow, animated borders, meshes, tilt, confetti) and a prioritized plan for BamboUI: what fits the renderer, what is a component, and in what order."
 ---
 
+> 🌐 [Leer en español](../../es/pendientes/effects-roadmap.md)
+
 # App effects: what to add to BamboUI
 
 > **Status:** research plan. **Vibrancy, grain/dithering, and border beam

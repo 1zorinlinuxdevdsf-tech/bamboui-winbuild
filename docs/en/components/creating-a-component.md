@@ -5,6 +5,8 @@ order: 5
 summary: "The complete contract: data/api/syntax/logic/ui folder, component.json manifest, single C entry, CMake discovery, and the rules that keep the core generic."
 ---
 
+> 🌐 [Leer en español](../../es/components/creating-a-component.md)
+
 # Creating a component
 
 A component is a self-contained folder in `components/`. The core

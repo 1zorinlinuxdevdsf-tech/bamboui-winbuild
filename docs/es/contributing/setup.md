@@ -5,6 +5,8 @@ order: 10
 summary: "Compilar el árbol, correr los tests reales de ctest (text_break, layout, retained, hot_reload, repl_reload…) y los targets de benchmark, con las flags que importan."
 ---
 
+> 🌐 [Read in English](../../en/contributing/setup.md)
+
 # Setup de desarrollo
 
 ```bash

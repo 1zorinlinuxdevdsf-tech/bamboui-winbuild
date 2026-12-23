@@ -5,6 +5,8 @@ order: 20
 summary: "Clickable single-line label with theme paint, configurable border and hover."
 ---
 
+> 🌐 [Read in English](../../en/components/button.md)
+
 # Button — `button`
 
 Clickable single-line label with theme paint, configurable border and hover.

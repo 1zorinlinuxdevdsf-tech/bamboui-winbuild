@@ -5,6 +5,8 @@ order: 175
 summary: "1:1 React Bits ports (David Haz): 8 backgrounds (Aurora, Plasma, Orb, Galaxy, RippleGrid in WGSL with state/events/springs/time; DotGrid, Particles, Waves in Canvas2D with analytic AA batch) and 4+1 components (Aurora, TiltedCard, ShinyText, CountUp, SpotlightCard), with exact sources, real defaults, MIT + Commons Clause v1.0 license, mappings, and honest limits."
 ---
 
+> 🌐 [Leer en español](../../es/guides/porting-reactbits.md)
+
 # Porting React Bits to BamboUI
 
 This branch replaces earlier approximations with **1:1 replicas of real [React Bits](https://reactbits.dev) components** (repo [DavidHDev/react-bits](https://github.com/DavidHDev/react-bits), author **David Haz**). The `main` source code (JSX/CSS/GLSL) and the real `LICENSE.md` were consulted:

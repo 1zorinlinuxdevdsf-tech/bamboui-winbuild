@@ -5,6 +5,8 @@ order: 10
 summary: "Cómo se coloca todo: primitivas div/row/col, flex (dirección, grow, shrink CSS, wrap, align, justify), block, grid, tamaños con fit_content, espaciado, posición absoluta/relativa, relayout por subárboles sucios y diagnóstico de overflow."
 ---
 
+> 🌐 [Read in English](../../en/guides/layout.md)
+
 # Layout
 
 BamboUI no tiene un árbol de layout retenido que reconciliar. Cada llamada fluida escribe directamente en el nodo del frame actual (`include/bamboo/ui/element.hpp`, `include/bamboo/ui/style.hpp`), y el pase de layout (`src/layout/layout.cpp`) mide y coloca ese árbol una vez por frame. Encadenar nunca deja referencias colgando ni asigna: el handle es un id por valor.

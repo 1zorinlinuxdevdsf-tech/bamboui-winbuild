@@ -5,6 +5,8 @@ order: 30
 summary: "Measured comparison with two identical apps (same scene, same seed, same layout): initialization, idle and 60 Hz CPU, RSS/PSS, and full RAM type breakdown on Linux X11, after BamboUI restricted the Vulkan loader to the compositor GPU's ICDs."
 ---
 
+> 🌐 [Leer en español](../../../../es/benchmarks/vs/iced/iced_02.md)
+
 # BamboUI vs iced
 
 Real comparison between **BamboUI** (C++20, Dawn/WebGPU on Vulkan) and

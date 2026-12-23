@@ -5,6 +5,8 @@ order: 304
 summary: "Tarjeta 3D 1:1 portada de React Bits TiltedCard: muelles 240 Hz, tilt, escala, glare radial, sombra, tooltip con seguimiento e intro. Fuente: React Bits, MIT + Commons Clause v1.0, Copyright (c) 2026 David Haz."
 ---
 
+> 🌐 [Read in English](../../en/components/tilted_card.md)
+
 # Tilted Card (`tilted_card`)
 
 Port **1:1** de [React Bits TiltedCard](https://reactbits.dev/components/tilted-card) (`src/content/Components/TiltedCard/TiltedCard.jsx`). El estado `TiltedCardState` reproduce el integrador de muelles del original (`omega = 20 * 0.2^smoothness`, `zeta = 1 - 0.3*smoothness`, subpasos a 240 Hz con snap `|target-value| < 0.001 && |velocity| < 0.01`), los objetivos `rotateX = -inputY*amplitude*sign`, `rotateY = inputX*amplitude*sign`, `lift`, `press`, `floating`, `ty`, el glare radial (`gx = 50 + ry/reach*46`, `gy = 50 - rx/reach*46`, `energy = hypot(rx,ry)/reach`, `glare = props.glare * max(lift, energy) * introFade`), la sombra proyectada (`offsetX/Y`, `scale`, `opacity`) y el tooltip `caption` con seguimiento suavizado (`tau 0.035`) y resorte de rotación (`tip`, `omega 18`, `zeta 0.62`, `clamp(-vx*0.012, ±14)`).

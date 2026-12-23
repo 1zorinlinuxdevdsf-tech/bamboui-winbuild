@@ -5,6 +5,8 @@ order: 50
 summary: "Cómo entra el usuario: clicks, hover, control del cursor por nodo, drag, texto editable, Enter/Escape, atajos del core, foco y portapapeles. Todo se adjunta al Element y escribe antes del siguiente build."
 ---
 
+> 🌐 [Read in English](../../en/guides/events.md)
+
 # Eventos e input
 
 Los eventos se adjuntan al nodo con métodos fluidos de `Element` y se

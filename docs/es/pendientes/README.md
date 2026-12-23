@@ -5,6 +5,8 @@ order: 0
 summary: "Trabajo futuro decidido pero no implementado todavía, con su justificación y su puerta de decisión."
 ---
 
+> 🌐 [Read in English](../../en/pendientes/README.md)
+
 # Pendientes
 
 Cosas investigadas y **decididas a medias a propósito**: hay plan, falta la evidencia o el momento para construirlas. Nada de aquí se promete como disponible hoy.

@@ -5,6 +5,8 @@ order: 20
 summary: "Dawn/WebGPU with WGSL shaders (Tint at startup) or baked SPIR-V, one instanced pass per family, pre-baked glyph atlas, effect barriers, backdrop service with mipmaps, and paint order with images."
 ---
 
+> 🌐 [Leer en español](../../es/architecture/renderer.md)
+
 # Renderer
 
 The renderer is 100% GPU on **WebGPU via Dawn**: the same pair of WGSL shaders

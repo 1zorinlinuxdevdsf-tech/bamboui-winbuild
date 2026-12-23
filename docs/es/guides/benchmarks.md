@@ -5,6 +5,8 @@ order: 160
 summary: "Warm start medido con justicia: qué emite el core en el primer frame (BAMBOO_BENCH), cómo leer las fases, qué contadores explican la diferencia entre apps y por qué los absolutos dependen de la máquina."
 ---
 
+> 🌐 [Read in English](../../en/guides/benchmarks.md)
+
 # Benchmarks
 
 ## Qué es el warm start

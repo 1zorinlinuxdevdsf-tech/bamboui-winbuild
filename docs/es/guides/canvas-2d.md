@@ -5,6 +5,8 @@ order: 172
 summary: "Canvas2D imperativo en C++ que registra primitivas y las compila al batch SDF / instancing con AA analítico / triángulos / glifos / imágenes existente; refresco manual, paint_hz con callback y caché estática de la escena retenida; componente canvas y presets JSON."
 ---
 
+> 🌐 [Read in English](../../en/guides/canvas-2d.md)
+
 # Canvas 2D
 
 `include/bamboo/canvas/Canvas2D.hpp` + `src/canvas/canvas2d.cpp` ofrecen una API imperativa estilo Canvas2D en C++ sin framebuffer CPU ni textura propia: las operaciones registran primitivas (`canvas::Primitive`) ya transformadas/aplanadas que el renderer convierte en instancias del pipeline existente (`RectInstance` SDF, triángulos con AA, `GlyphInstance` y `ImageInstance`).

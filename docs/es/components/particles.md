@@ -5,6 +5,8 @@ order: 309
 summary: "Fondo Particles 1:1 de React Bits: nube 3D determinista con proyección focal, parallax/repel/attract, click burst, drift, conexiones y glow, renderizada con Canvas2D nativo. Fuente: React Bits, MIT + Commons Clause v1.0, Copyright (c) 2026 David Haz."
 ---
 
+> 🌐 [Read in English](../../en/components/particles.md)
+
 # Particles (`particles`)
 
 Fondo Particles portado 1:1 de [React Bits Particles](https://reactbits.dev/backgrounds/particles) (`src/content/Backgrounds/Particles/Particles.jsx`). `ParticlesState` reproduce el generador determinista `mulberry32` (rechazo en cubo, radios cbrt, colores), la matriz de rotación/bob, `FOCAL = 1/tan(7.5°)`, proyección, hover (parallax/repel/attract), click burst, drift/wrap, twinkle, conexiones y reveal; la UI dibuja cada partícula y conexión con `Canvas2D` (glow radial, círculo/cuadrado/anillo/estrella, shimmer aproximado por partícula).

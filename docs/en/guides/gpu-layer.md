@@ -5,6 +5,8 @@ order: 170
 summary: "Modular GPU API over Dawn separate from the internal renderer: Device, RAII resources, WGSL compilation with diagnostics, hash PipelineCache, bind groups/uniforms/SSBO, custom render passes, offscreen targets, and analytic AA instancing (InstancedShapes)."
 ---
 
+> 🌐 [Leer en español](../../es/guides/gpu-layer.md)
+
 # Public GPU layer (`bamboo::gpu`)
 
 `include/bamboo/gpu/` exposes a stable GPU layer of its own above Dawn. The internal renderer (`src/render/`) still uses Dawn directly for its hot path, but new modules (`Scene3D`, shader surfaces, post-processes) and apps can talk to `bamboo::gpu` without including Dawn headers or knowing its C++ types.

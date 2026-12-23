@@ -5,6 +5,8 @@ order: 20
 summary: "The invariants that keep BamboUI generic: the core does not name components, a component is a folder, state lives in the host, and anything tunable is data."
 ---
 
+> 🌐 [Leer en español](../../es/contributing/architecture-rules.md)
+
 # Architecture rules
 
 These rules are not style: they are what keeps the system simple after years of components. Each one can be verified with a grep.

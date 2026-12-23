@@ -5,6 +5,8 @@ order: 46
 summary: "Tres niveles explícitos para actualizar una app: default automático con bindings (recomendado), paint-only manual como escape hatch avanzado y rebuild legacy como camino de correctitud/fallback. Checklist de seguridad, cómo verificar con trazas y qué estadísticas son comparables."
 ---
 
+> 🌐 [Read in English](../../en/guides/paint-only-guide.md)
+
 # Guía de decisión: default automático, bindings y paint-only manual
 
 La regla de oro de BamboUI es sencilla: **las apps normales usan el camino por

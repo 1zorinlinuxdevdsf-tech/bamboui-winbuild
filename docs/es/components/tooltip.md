@@ -5,6 +5,8 @@ order: 240
 summary: "Floating label with configurable size, border, radius and per-corner radii."
 ---
 
+> 🌐 [Read in English](../../en/components/tooltip.md)
+
 # Tooltip — `tooltip`
 
 Floating label with configurable size, border, radius and per-corner radii.

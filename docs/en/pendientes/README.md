@@ -5,6 +5,8 @@ order: 0
 summary: "Future work that is decided but not implemented yet, with its rationale and decision gate."
 ---
 
+> 🌐 [Leer en español](../../es/pendientes/README.md)
+
 # Pending work
 
 Things investigated and **deliberately half-decided**: there is a plan, but the evidence or the moment to build them is missing. Nothing here is promised as available today.

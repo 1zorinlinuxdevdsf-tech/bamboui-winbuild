@@ -5,6 +5,8 @@ order: 130
 summary: "Single-line text field with a theme-default surface, per-component style overrides and real horizontal/vertical scroll."
 ---
 
+> 🌐 [Leer en español](../../es/components/input.md)
+
 # Input — `input`
 
 Single-line text field with a theme-default surface, per-component style overrides and real horizontal/vertical scroll.

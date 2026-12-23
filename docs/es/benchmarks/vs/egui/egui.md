@@ -5,6 +5,8 @@ order: 20
 summary: "Comparativa medida con dos apps idénticas (misma escena, mismo seed y mismo layout): inicialización, CPU en reposo y a 60 Hz, RSS/PSS y desglose completo de tipos de RAM en Linux X11, tras limitar BamboUI el loader Vulkan a los ICD de la GPU del compositor."
 ---
 
+> 🌐 [Read in English](../../../../en/benchmarks/vs/egui/egui.md)
+
 # BamboUI vs egui
 
 Comparación real entre **BamboUI** (C++20, Dawn/WebGPU sobre Vulkan) y

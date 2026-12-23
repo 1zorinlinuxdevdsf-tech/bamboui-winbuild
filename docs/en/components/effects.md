@@ -5,6 +5,8 @@ order: 90
 summary: "Background and surface effects: blur (backdrop-filter), vibrancy/material (blur + saturation, brightness, contrast and tint), and liquid glass (refraction, mirror, rim, shadow) read what was painted behind; grain textures and dithers already painted content; border beam draws an animated gradient border with glow. They respect radii, clip and mask, and transition on hover."
 ---
 
+> 🌐 [Leer en español](../../es/components/effects.md)
+
 # Effects — `effects`
 
 **Background** effects: they read what is already painted behind the node and

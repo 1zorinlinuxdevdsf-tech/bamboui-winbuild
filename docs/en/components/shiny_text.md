@@ -5,6 +5,8 @@ order: 305
 summary: "Shiny text ported 1:1 from React Bits ShinyText: JS sweep with 14-stop gradient, linear 2.2 blend, and multistop glyph fill. Source: React Bits, MIT + Commons Clause v1.0, Copyright (c) 2026 David Haz."
 ---
 
+> 🌐 [Leer en español](../../es/components/shiny_text.md)
+
 # Shiny Text (`shiny_text`)
 
 **1:1** port of [React Bits ShinyText](https://reactbits.dev/text-animations/shiny-text) (`src/content/TextAnimations/ShinyText/ShinyText.jsx`). `shinytext::logic` reproduces `extent = shineWidth/2 + (bands-1)*shineWidth*1.3 + 2`, `entry`/`exit` positions by `direction`, `ease` (`linear`, `smooth`, `snappy`), the gradient from `FALLOFF = [0,.2,.4,.6,.8,1]` with `core = half*(1-softness)`, `strength = 1 - band*0.28`, and `blend()` in linear gamma 2.2 space. The resulting gradient (14 stops by default) is passed to the text pipeline through `TextGradientStops` (up to 16 stops in `shaders/text.wgsl`, binding 5), and the binding engine updates the gradient at 60 Hz without rebuild.

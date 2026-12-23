@@ -5,6 +5,8 @@ order: 30
 summary: "Every field of component.json and of an animation clip: what the build validates, what the parser reads, and what happens when something is wrong."
 ---
 
+> 🌐 [Leer en español](../../es/reference/manifests.md)
+
 # Manifest reference
 
 There are two manifests in BamboUI and both are data, not code:

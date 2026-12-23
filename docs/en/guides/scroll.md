@@ -5,6 +5,8 @@ order: 60
 summary: "Smooth scrolling viewports that never pay for layout: ScrollOptions, the scroll component, base/containers with scrolling, capsule bars, auto_bottom, and virtualized lists."
 ---
 
+> 🌐 [Leer en español](../../es/guides/scroll.md)
+
 # Scroll
 
 Scrolling in BamboUI offsets already placed rects: a wheel gesture animates the

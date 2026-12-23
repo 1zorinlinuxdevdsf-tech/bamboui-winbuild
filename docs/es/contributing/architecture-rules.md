@@ -5,6 +5,8 @@ order: 20
 summary: "Los invariantes que mantienen BamboUI genérico: el core no nombra componentes, un componente es una carpeta, el estado vive en el host y lo tunable es dato."
 ---
 
+> 🌐 [Read in English](../../en/contributing/architecture-rules.md)
+
 # Reglas de arquitectura
 
 Estas reglas no son estilo: son lo que hace que el sistema siga siendo

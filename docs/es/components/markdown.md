@@ -5,6 +5,8 @@ order: 225
 summary: "Vista de lectura de markdown de nivel Obsidian: parser CommonMark + GFM con extensiones (wikilinks, callouts, highlights, tags, math, frontmatter, footnotes), renderer por bloques con selección, código resaltado, tablas, outline con anclas y streaming incremental."
 ---
 
+> 🌐 [Read in English](../../en/components/markdown.md)
+
 # Markdown — `markdown`
 
 Un documento markdown completo, con la tipografía de lectura del tema y

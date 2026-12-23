@@ -5,6 +5,8 @@ order: 40
 summary: "Cómo nace un componente: descubrimiento por carpetas en CMake, tabla generada con manifiesto embebido, entry C por componente y un registro genérico que aplica defaults sin conocer ningún id."
 ---
 
+> 🌐 [Read in English](../../en/architecture/component-system.md)
+
 # Sistema de componentes
 
 El sistema de componentes es la pieza que ordena el resto del árbol. Su

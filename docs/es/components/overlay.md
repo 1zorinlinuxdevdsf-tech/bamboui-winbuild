@@ -5,6 +5,8 @@ order: 150
 summary: "Layered scrim behind containers: dims the window and centres a modal panel."
 ---
 
+> 🌐 [Read in English](../../en/components/overlay.md)
+
 # Overlay — `overlay`
 
 Layered scrim behind containers: dims the window and centres a modal panel.

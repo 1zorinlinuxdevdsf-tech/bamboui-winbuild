@@ -5,6 +5,8 @@ order: 150
 summary: "The inspector is a second BamboUI window running as its own process: laid-out tree, picker in the app window, optional rect/overflow overlay, mirror console, and a one-line-per-message protocol."
 ---
 
+> 🌐 [Leer en español](../../es/guides/devtools.md)
+
 # Devtools
 
 The inspector is a second window, built with BamboUI, running as

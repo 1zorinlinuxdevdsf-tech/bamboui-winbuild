@@ -5,6 +5,8 @@ order: 300
 summary: "Quad GPU con un preset WGSL data-driven de `shaders/surfaces/<id>.json + .wgsl`: uniforms estándar de 112 floats (16 slots + pointer_smooth/vel + eventos/drag + timing), alpha_mode premultiplied, estado multipase ping-pong (texturas RGBA8/RGBA16F y pases declarativos), muelles/easing de puntero, control de tiempo/intro/pausa, presets 1:1 de React Bits, offscreen con Style/transform/clip-path/radius, daño local, paint_hz y placeholder de error."
 ---
 
+> 🌐 [Read in English](../../en/components/shader_surface.md)
+
 # Shader Surface (`shader_surface`)
 
 Quad GPU con un preset WGSL data-driven de `shaders/surfaces/<id>.json + .wgsl`: uniforms estándar de 112 floats, texturas de estado ping-pong y pases declarativos, eventos/click/drag, muelles de puntero, tiempo/intro/pausa, offscreen al tamaño del nodo, Style/transform/clip-path/radius, daño local, `paint_hz` y placeholder de error.

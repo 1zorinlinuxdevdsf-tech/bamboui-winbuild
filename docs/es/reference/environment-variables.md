@@ -5,6 +5,8 @@ order: 40
 summary: "Cada BAMBOO_* que el runtime o CMake lee de verdad y en qué fichero: diagnóstico, benchmarks, devtools, iconos, blur y opciones de build."
 ---
 
+> 🌐 [Read in English](../../en/reference/environment-variables.md)
+
 # Variables de entorno
 
 Dos familias distintas conviven bajo el mismo prefijo y no hay que mezclarlas:

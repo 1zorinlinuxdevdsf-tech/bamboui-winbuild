@@ -5,6 +5,8 @@ order: 85
 summary: "Live image surface fed by a host-owned DynamicTexture: screen preview, camera, video decoder or canvas updated from a producer thread at 60 fps into one persistent GPU texture."
 ---
 
+> 🌐 [Leer en español](../../es/components/dynamicimage.md)
+
 # DynamicImage — `dynamicimage`
 
 Live image surface fed by a host `DynamicTexture`: screen preview, camera, video decoder, canvas, or game framebuffer. The producer updates frames from its thread; the UI presents them from its own. There are no intermediate files or new textures per frame.

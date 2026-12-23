@@ -5,6 +5,8 @@ order: 10
 summary: "Full-window themed surface that hosts other components."
 ---
 
+> 🌐 [Read in English](../../en/components/base.md)
+
 # Base — `base`
 
 Full-window themed surface that hosts other components.

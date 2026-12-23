@@ -5,6 +5,8 @@ order: 90
 summary: "Efectos de fondo y de superficie: blur (backdrop-filter), vibrancy/material (blur + saturación, brillo, contraste y tinte) y liquid glass (refracción, mirror, rim, sombra) leen lo pintado detrás; grain textura y ditheriza el contenido ya pintado; border beam dibuja un borde degradado animado con glow. Respetan radios, clip y máscara, y transicionan en hover."
 ---
 
+> 🌐 [Read in English](../../en/components/effects.md)
+
 # Effects — `effects`
 
 Efectos de **fondo**: leen lo que ya está pintado detrás del nodo y lo

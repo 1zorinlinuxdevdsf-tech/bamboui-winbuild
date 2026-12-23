@@ -5,6 +5,8 @@ order: 102
 summary: "Canales de layout animables desde keyframes CSS, interpolación de width/height auto con interpolate-size, relayout incremental por subárbol y transiciones FLIP paint-only."
 ---
 
+> 🌐 [Read in English](../../en/guides/css-layout-animations.md)
+
 # Animaciones de layout, auto y FLIP
 
 Las animaciones CSS de fase 2 separan dos rutas por propiedad en el registro

@@ -5,6 +5,8 @@ order: 10
 summary: "El recorrido de un frame en BamboUI: build de la vista a nodos en arena, layout, paint a instancias y un render pass WebGPU. Y qué es deliberadamente simple en cada capa."
 ---
 
+> 🌐 [Read in English](../../en/architecture/overview.md)
+
 # Resumen de arquitectura
 
 BamboUI es una librería de UI con una vista funcional y renderer GPU, pero el

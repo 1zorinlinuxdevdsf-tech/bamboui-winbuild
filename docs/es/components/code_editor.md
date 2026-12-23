@@ -5,6 +5,8 @@ order: 40
 summary: "Editor completo como superficie enfocable: buffer piece-table, selección propia, gutter, scroll virtualizado, decoraciones tree-sitter modulares vía SyntaxProvider del host, modo solo lectura, visor diff integrado y posición reactiva del cursor para chrome del host."
 ---
 
+> 🌐 [Read in English](../../en/components/code_editor.md)
+
 # CodeEditor — `code_editor`
 
 Un editor de código completo en un solo componente-superficie. No es un

@@ -5,6 +5,8 @@ order: 120
 summary: "BamboUI inside another app's window: offscreen (the real engine path, no window or surface), floating overlay, and attach, plus the C ABI for hosts without C++/GLFW."
 ---
 
+> 🌐 [Leer en español](../../es/guides/embedding.md)
+
 # Embedding
 
 `App::run()` owns the window and the loop. When your app already has its

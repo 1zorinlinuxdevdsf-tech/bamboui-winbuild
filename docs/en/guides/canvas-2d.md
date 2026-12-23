@@ -5,6 +5,8 @@ order: 172
 summary: "Imperative Canvas2D in C++ that records primitives and compiles them into the existing SDF / analytic-AA instancing / triangles / glyphs / images batch; manual refresh, paint_hz with callback, and retained-scene static cache; canvas component and JSON presets."
 ---
 
+> 🌐 [Leer en español](../../es/guides/canvas-2d.md)
+
 # Canvas 2D
 
 `include/bamboo/canvas/Canvas2D.hpp` + `src/canvas/canvas2d.cpp` provide an imperative Canvas2D-style API in C++ with no CPU framebuffer or private texture: operations record primitives (`canvas::Primitive`) already transformed/flattened that the renderer turns into instances of the existing pipeline (`RectInstance` SDF, AA triangles, `GlyphInstance`, and `ImageInstance`).

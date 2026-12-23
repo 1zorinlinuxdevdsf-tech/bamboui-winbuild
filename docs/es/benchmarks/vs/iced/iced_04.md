@@ -5,6 +5,8 @@ order: 32
 summary: "Comparativa v4 justa de la misma carga visual: árbol profundo con layout estable y animación de textos/barras/pill (bindings retenidos por defecto en BamboUI; modo estático local BENCH_PAINT_ONLY=1 en iced). Incluye referencia aparte de paint-only manual estático y de layout dinámico v3, claramente etiquetadas."
 ---
 
+> 🌐 [Read in English](../../../../en/benchmarks/vs/iced/iced_04.md)
+
 # BamboUI vs iced — árbol profundo (v4)
 
 Esta página corrige el alcance de la comparativa v4 anterior: **no se mezclan

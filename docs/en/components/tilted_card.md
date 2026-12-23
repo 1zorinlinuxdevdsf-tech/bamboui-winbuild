@@ -5,6 +5,8 @@ order: 304
 summary: "1:1 3D card ported from React Bits TiltedCard: 240 Hz springs, tilt, scale, radial glare, shadow, tracking tooltip, and intro. Source: React Bits, MIT + Commons Clause v1.0, Copyright (c) 2026 David Haz."
 ---
 
+> 🌐 [Leer en español](../../es/components/tilted_card.md)
+
 # Tilted Card (`tilted_card`)
 
 **1:1** port of [React Bits TiltedCard](https://reactbits.dev/components/tilted-card) (`src/content/Components/TiltedCard/TiltedCard.jsx`). `TiltedCardState` reproduces the original spring integrator (`omega = 20 * 0.2^smoothness`, `zeta = 1 - 0.3*smoothness`, 240 Hz substeps with snap `|target-value| < 0.001 && |velocity| < 0.01`), targets `rotateX = -inputY*amplitude*sign`, `rotateY = inputX*amplitude*sign`, `lift`, `press`, `floating`, `ty`, radial glare (`gx = 50 + ry/reach*46`, `gy = 50 - rx/reach*46`, `energy = hypot(rx,ry)/reach`, `glare = props.glare * max(lift, energy) * introFade`), projected shadow (`offsetX/Y`, `scale`, `opacity`), and `caption` tooltip with smoothed tracking (`tau 0.035`) and rotation spring (`tip`, `omega 18`, `zeta 0.62`, `clamp(-vx*0.012, ±14)`).

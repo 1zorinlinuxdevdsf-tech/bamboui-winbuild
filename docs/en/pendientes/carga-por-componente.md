@@ -5,6 +5,8 @@ order: 10
 summary: "Step 2 of efficient loading: split components into modules loaded on demand. Pending until measuring whether the RSS savings justify the cost."
 ---
 
+> 🌐 [Leer en español](../../es/pendientes/carga-por-componente.md)
+
 # Pending: per-component loading (dlopen)
 
 ## Status

@@ -5,6 +5,8 @@ order: 190
 summary: "Squares, rects, lines at any angle, triangles and regular polygons with a custom thickness."
 ---
 
+> 🌐 [Leer en español](../../es/components/shapes.md)
+
 # Shapes — `shapes`
 
 Squares, rects, lines at any angle, triangles and regular polygons with a custom thickness.

@@ -5,6 +5,8 @@ order: 65
 summary: "code_editor delivers caret position and selection as a snapshot and as a bindable reactive signal; the host decides format, labels, theme, and placement without hardcoding data or rebuilding the view."
 ---
 
+> 🌐 [Leer en español](../../es/guides/editor-cursor-statusbar.md)
+
 # Editor cursor for status bars
 
 BamboUI's `code_editor` exposes the live caret position so the app can

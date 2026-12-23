@@ -5,6 +5,8 @@ order: 104
 summary: "Real painting of rotate/skew/matrix and 3D with perspective projection, staged filter/backdrop-filter chains, SDF clip-path, and animatable linear/radial gradients."
 ---
 
+> 🌐 [Leer en español](../../es/guides/css-render-effects.md)
+
 # CSS renderer effects
 
 Phase 2 adds real painting to the renderer for CSS properties that previously

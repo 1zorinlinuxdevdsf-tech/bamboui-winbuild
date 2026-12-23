@@ -5,6 +5,8 @@ order: 40
 summary: "Complete editor as a focusable surface: piece-table buffer, own selection, gutter, virtualized scroll, modular tree-sitter decorations via the host SyntaxProvider, read-only mode, built-in diff viewer, and reactive cursor position for host chrome."
 ---
 
+> 🌐 [Leer en español](../../es/components/code_editor.md)
+
 # CodeEditor — `code_editor`
 
 A complete code editor in a single surface component. It is not a

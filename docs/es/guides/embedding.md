@@ -5,6 +5,8 @@ order: 120
 summary: "BamboUI dentro de la ventana de otra app: offscreen (la vía real de motor, sin ventana ni superficie), overlay flotante y attach, más el ABI C para hosts sin C++/GLFW."
 ---
 
+> 🌐 [Read in English](../../en/guides/embedding.md)
+
 # Embebido
 
 `App::run()` posee la ventana y el bucle. Cuando tu app ya tiene su

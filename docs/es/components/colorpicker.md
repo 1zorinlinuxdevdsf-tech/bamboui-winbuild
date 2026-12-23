@@ -5,6 +5,8 @@ order: 50
 summary: "HSV colour picker: saturation/value field, hue strip, hex input and swatches."
 ---
 
+> 🌐 [Read in English](../../en/components/colorpicker.md)
+
 # Color Picker — `colorpicker`
 
 HSV colour picker: saturation/value field, hue strip, hex input and swatches.

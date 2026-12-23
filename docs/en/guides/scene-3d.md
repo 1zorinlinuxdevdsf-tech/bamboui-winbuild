@@ -5,6 +5,8 @@ order: 173
 summary: "Own 3D module on bamboo::gpu: matrices, procedural/OBJ meshes, perspective/ortho camera, depth buffer, ambient/directional/point lights, unlit/lit/custom WGSL materials, optional instancing, JSON scenes, and scene3d component."
 ---
 
+> 🌐 [Leer en español](../../es/guides/scene-3d.md)
+
 # Scene 3D
 
 `include/bamboo/scene3d/` + `src/scene3d/` implement a minimal but real 3D renderer on the public `bamboo::gpu` layer, integrated into the UI as a node (`components/scene3d/`).

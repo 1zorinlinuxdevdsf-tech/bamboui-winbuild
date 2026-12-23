@@ -5,6 +5,8 @@ order: 70
 summary: "Menu panel with a configurable outline, per-corner radius and rows drawn by the button component (so every row takes an SVG at any position)."
 ---
 
+> 🌐 [Read in English](../../en/components/contextmenu.md)
+
 # ContextMenu — `contextmenu`
 
 Menu panel with a configurable outline, per-corner radius and rows drawn by the button component (so every row takes an SVG at any position).

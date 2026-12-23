@@ -5,6 +5,8 @@ order: 10
 summary: "Mapa de las cabeceras públicas de include/bamboo/: qué incluye cada una, quién la consume y por qué el umbrella header se queda genérico."
 ---
 
+> 🌐 [Read in English](../../en/reference/cpp-api.md)
+
 # API C++ (referencia)
 
 La superficie pública vive en `include/bamboo/`. Esta página es el mapa

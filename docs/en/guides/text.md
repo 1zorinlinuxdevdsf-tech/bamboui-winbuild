@@ -5,6 +5,8 @@ order: 30
 summary: "Two similarly named paths: the primitive text() node and the text component. Inline markdown, wrap/ellipsis/line_clamp, weights, measurement, and runs."
 ---
 
+> 🌐 [Leer en español](../../es/guides/text.md)
+
 # Text
 
 There are two things called "text", and confusing them is the number-one newcomer mistake. It is worth separating them calmly:

@@ -5,6 +5,8 @@ order: 5
 summary: "El contrato completo: carpeta data/api/syntax/logic/ui, manifiesto component.json, entry C único, descubrimiento en CMake y las reglas que mantienen el core genérico."
 ---
 
+> 🌐 [Read in English](../../en/components/creating-a-component.md)
+
 # Crear un componente
 
 Un componente es una carpeta autocontenida en `components/`. El core

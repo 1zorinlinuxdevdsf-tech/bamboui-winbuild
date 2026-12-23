@@ -5,6 +5,8 @@ order: 301
 summary: "Native Canvas2D surface in C++ compiled into the existing SDF/triangles/glyphs/images batch, with imperative API, declarative preset, and manual/paint_hz/static refresh modes."
 ---
 
+> 🌐 [Leer en español](../../es/components/canvas.md)
+
 # Canvas 2D (`canvas`)
 
 Native Canvas2D surface in C++ compiled into the existing SDF/triangles/glyphs/images batch, with imperative API, declarative preset, and manual/paint_hz/static refresh modes.

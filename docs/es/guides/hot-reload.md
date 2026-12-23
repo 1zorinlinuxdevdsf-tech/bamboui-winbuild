@@ -5,6 +5,8 @@ order: 130
 summary: "Editar y ver el cambio con la ventana abierta: BAMBOO_HOT construye la vista como módulo compartido, el REPL en proceso re-compila solo lo cambiado, y el estado del host sobrevive a cada swap."
 ---
 
+> 🌐 [Read in English](../../en/guides/hot-reload.md)
+
 # Hot-reload
 
 Una app BamboUI es un programa normal: llama a `App::run()` y no menciona

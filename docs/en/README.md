@@ -5,6 +5,8 @@ order: 0
 summary: "Entry point: what BamboUI is, how to get started, and the complete documentation map."
 ---
 
+> 🌐 [Leer en español](../es/README.md)
+
 # BamboUI — Official documentation
 
 **BamboUI** is a native UI library in **C++20** with a Tailwind-flavored fluent API and a 100% GPU renderer on **WebGPU** (Dawn). No Rust, no virtual DOM, and no markup macros: you write C++, chain calls on by-value handles, and the core paints rounded rects, text, images, and icons in a single instanced pass.

@@ -5,6 +5,8 @@ order: 307
 summary: "Tarjeta SpotlightCard 1:1 portada de React Bits: falloff radial, proximity, smoothing, presence/flare, formas circle/beam, borderGlow y ambient. Fuente: React Bits, MIT + Commons Clause v1.0, Copyright (c) 2026 David Haz."
 ---
 
+> 🌐 [Read in English](../../en/components/spotlight_card.md)
+
 # Spotlight Card (`spotlight_card`)
 
 Port **1:1** de [React Bits SpotlightCard](https://reactbits.dev/components/spotlight-card) (`src/content/Components/SpotlightCard/SpotlightCard.jsx`). `spotlightcard::logic::falloff_alpha` implementa `core = (1-softness)^1.5 * 0.85` y `smooth + (glow - smooth) * softness` con `g = (t-core)/(1-core)` y `glow = exp(-4.6 g²)(1-g⁶)` (la curva original tiene 15 paradas; el renderer usa 4 paradas muestreadas en `0, core, (core+1)/2, 1`). El estado reproduce las constantes originales: follow `1 - exp(-dt/(0.015 + smoothing*0.22))`, presencia `tau 0.1 / 0.32`, flare `tau 0.05 / 0.28`, `proximity` fuera de la tarjeta `(1-gap/proximity)²`, `ambient` drift senoidal y `flare` que escala tamaño `size*(1+0.2*flare)` y boost de opacidad `1+0.7*flare`.

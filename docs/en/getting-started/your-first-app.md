@@ -5,6 +5,8 @@ order: 40
 summary: "Step-by-step tutorial: a counter with a slider and switch driven from Ui::state(), the real pattern from examples/text/cards."
 ---
 
+> 🌐 [Leer en español](../../es/getting-started/your-first-app.md)
+
 # Your first app
 
 Let's build a small window that really does three things:

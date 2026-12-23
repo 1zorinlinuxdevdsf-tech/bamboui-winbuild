@@ -5,6 +5,8 @@ order: 308
 summary: "1:1 DotGrid background from React Bits: dot spring mesh with pointer and click waves, implemented with native Canvas2D. Source: React Bits, MIT + Commons Clause v1.0, Copyright (c) 2026 David Haz."
 ---
 
+> 🌐 [Leer en español](../../es/components/dot_grid.md)
+
 # Dot Grid (`dot_grid`)
 
 DotGrid background ported 1:1 from [React Bits DotGrid](https://reactbits.dev/backgrounds/dotgrid) (`src/content/Backgrounds/DotGrid/DotGrid.jsx`). The spring simulation, neighbor coupling, pointer velocity, click waves, energy, `backOut` intro, and radius/glow calculation are translated from JS to C++ (`DotGridState`) and drawn with native `Canvas2D` (circle/square, velocity stretch, radial halo).

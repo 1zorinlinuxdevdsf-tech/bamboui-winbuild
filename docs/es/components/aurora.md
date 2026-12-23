@@ -5,6 +5,8 @@ order: 303
 summary: "Fondo Aurora 1:1 portado de React Bits sobre el preset WGSL `aurora` (OKLCH, snoise2, capas, puntero). Fuente: React Bits, MIT + Commons Clause v1.0, Copyright (c) 2026 David Haz."
 ---
 
+> 🌐 [Read in English](../../en/components/aurora.md)
+
 # Aurora (`aurora`)
 
 Fondo Aurora portado **1:1** de [React Bits Aurora](https://reactbits.dev/backgrounds/aurora) (`src/content/Backgrounds/Aurora/Aurora.jsx`). El componente envuelve el preset `shader_surface` `aurora` (WGSL, `shaders/surfaces/aurora.wgsl`), traducido directamente del fragment shader GLSL original: `snoise2` con permute/mod289, conversión sRGB→OKLab→OKLCH con `unwrapHues`, 3 capas de cortinas, `smootherstep`, `glow`/`brightness`/`blend`/`wave_height`/`scale`, reach del puntero y dither de salida premultiplicado.

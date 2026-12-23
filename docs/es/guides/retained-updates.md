@@ -5,6 +5,8 @@ order: 45
 summary: "El camino por defecto ya no reconstruye ni hace layout en cada tick: escena retenida, clasificación automática paint/layout/estructural/global, layout incremental en cajas fijas y bindings vivos sobre Signal y State."
 ---
 
+> 🌐 [Read in English](../../en/guides/retained-updates.md)
+
 # Actualizaciones retenidas y bindings
 
 BamboUI sigue teniendo una vista funcional `Element view(Ui&)`, pero el host

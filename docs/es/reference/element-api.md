@@ -5,6 +5,8 @@ order: 20
 summary: "Todos los mutadores fluidos de Element agrupados por familia, tal como están en include/bamboo/ui/element.hpp, con las primitivas div/row/col/text/spacer."
 ---
 
+> 🌐 [Read in English](../../en/reference/element-api.md)
+
 # API de Element (referencia)
 
 `Element` (`include/bamboo/ui/element.hpp`) es un handle por valor

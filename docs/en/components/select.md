@@ -5,6 +5,8 @@ order: 180
 summary: "Button that opens a context menu under itself; options come from the same menu component, so rows keep their icons, outline and radii."
 ---
 
+> 🌐 [Leer en español](../../es/components/select.md)
+
 # Select — `select`
 
 Button that opens a context menu under itself; options come from the same menu component, so rows keep their icons, outline and radii.

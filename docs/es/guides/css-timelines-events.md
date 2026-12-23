@@ -5,6 +5,8 @@ order: 103
 summary: "Transiciones CSS entre frames para cualquier propiedad, eventos de ciclo de vida con timestamps, y animaciones dirigidas por scroll()/view() con animation-range."
 ---
 
+> 🌐 [Read in English](../../en/guides/css-timelines-events.md)
+
 # Transiciones generales, eventos y timelines de scroll
 
 ## Transiciones generales

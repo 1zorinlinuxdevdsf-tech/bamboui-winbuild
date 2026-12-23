@@ -5,6 +5,8 @@ order: 302
 summary: "Escena 3D offscreen sobre `bamboo::gpu` con cámara, luces, depth buffer, materiales unlit/lit/custom WGSL, instancing y preset JSON de `scenes/`."
 ---
 
+> 🌐 [Read in English](../../en/components/scene3d.md)
+
 # Scene3D (`scene3d`)
 
 Escena 3D offscreen sobre `bamboo::gpu` con cámara, luces, depth buffer, materiales unlit/lit/custom WGSL, instancing y preset JSON de `scenes/`.

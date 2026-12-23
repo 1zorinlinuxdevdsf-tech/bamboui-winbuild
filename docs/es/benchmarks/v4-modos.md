@@ -5,6 +5,8 @@ order: 31
 summary: "Resumen v4 de las tres categorías que deben reportarse siempre separadas: default automático (headline recomendado), paint-only manual estático (escape hatch avanzado) y legacy rebuild (control/fallback). Cifras por escena, qué mide cada una y qué comparaciones son válidas."
 ---
 
+> 🌐 [Read in English](../../en/benchmarks/v4-modos.md)
+
 # BamboUI v4: tres modos y escenas
 
 Desde la rama `feat/paint-only-default`, el camino por defecto de BamboUI es

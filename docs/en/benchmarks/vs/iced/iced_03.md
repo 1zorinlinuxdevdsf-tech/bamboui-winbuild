@@ -5,6 +5,8 @@ order: 31
 summary: "Measured comparison with two identical deep-tree apps (12-level recursive tree and 383 elements, dynamic layout per tick at 60 Hz): initialization, idle/animation CPU, real FPS, RSS/PSS, and full RAM breakdown on Linux X11."
 ---
 
+> 🌐 [Leer en español](../../../../es/benchmarks/vs/iced/iced_03.md)
+
 # BamboUI vs iced — deep tree
 
 Real comparison between **BamboUI** (C++20, Dawn/WebGPU on Vulkan) and **iced**

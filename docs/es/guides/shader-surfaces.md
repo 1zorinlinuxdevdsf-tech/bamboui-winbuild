@@ -5,6 +5,8 @@ order: 171
 summary: "Componente shader_surface y formato shaders/surfaces/<id>.json + .wgsl: uniforms estándar de 112 floats (params[16], pointer_smooth, pointer_vel, event/event_state, drag, timing), alpha_mode, estado multipase ping-pong (texturas RGBA8/RGBA16F, pases declarativos y render final), eventos de puntero/click/drag, muelles declarativos, control de tiempo/intro por manifiesto y API, y placeholders de error. Presets 1:1 de React Bits."
 ---
 
+> 🌐 [Read in English](../../en/guides/shader-surfaces.md)
+
 # Shader Surfaces
 
 `shader_surface` pinta un quad en el rect del nodo con un shader WGSL que vive como dato en `shaders/surfaces/<id>.json` + `<id>.wgsl` (o el `.wgsl` indicado en `"shader"`). CMake (`cmake/BambooShaders.cmake`) valida y embebe ambos; el runtime (`ShaderSurfaceLibrary`, `src/render/shader_surface_library.cpp`) los carga y puede recargarlos desde disco al cambiar su contenido (`poll_assets()`).

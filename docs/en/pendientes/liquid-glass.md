@@ -5,6 +5,8 @@ order: 10
 summary: "Glass effect with real refraction (liquid glass) as one more EffectKind: reference kit technique, fit into backdrop barriers, implemented API, and remaining phases."
 ---
 
+> 🌐 [Leer en español](../../es/pendientes/liquid-glass.md)
+
 # Liquid glass
 
 > **Status:** implemented in `master`. `EffectKind::LiquidGlass`, `LiquidGlass`

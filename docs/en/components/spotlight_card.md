@@ -5,6 +5,8 @@ order: 307
 summary: "1:1 SpotlightCard ported from React Bits: radial falloff, proximity, smoothing, presence/flare, circle/beam shapes, borderGlow and ambient. Source: React Bits, MIT + Commons Clause v1.0, Copyright (c) 2026 David Haz."
 ---
 
+> 🌐 [Leer en español](../../es/components/spotlight_card.md)
+
 # Spotlight Card (`spotlight_card`)
 
 **1:1** port of [React Bits SpotlightCard](https://reactbits.dev/components/spotlight-card) (`src/content/Components/SpotlightCard/SpotlightCard.jsx`). `spotlightcard::logic::falloff_alpha` implements `core = (1-softness)^1.5 * 0.85` and `smooth + (glow - smooth) * softness` with `g = (t-core)/(1-core)` and `glow = exp(-4.6 g²)(1-g⁶)` (the original curve has 15 stops; the renderer uses 4 stops sampled at `0, core, (core+1)/2, 1`). State reproduces the original constants: follow `1 - exp(-dt/(0.015 + smoothing*0.22))`, presence `tau 0.1 / 0.32`, flare `tau 0.05 / 0.28`, `proximity` outside the card `(1-gap/proximity)²`, `ambient` sinusoidal drift, and `flare` scaling size `size*(1+0.2*flare)` and opacity boost `1+0.7*flare`.

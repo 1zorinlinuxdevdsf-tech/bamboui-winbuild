@@ -5,6 +5,8 @@ order: 174
 summary: "API pública include/bamboo/gpu/InstancedShapes.hpp + shaders/instanced_shapes.wgsl: batch de instancias por forma (rect redondeado, elipse/círculo, cápsula/línea, arco/anillo, polígono/triángulo) con cobertura analítica SDF + fwidth, color/gradiente/opacidad/espesor/radio, blending premultiplicado, pipeline/bind groups cacheados sin allocs por frame, validación de límites y uso desde Canvas2D."
 ---
 
+> 🌐 [Read in English](../../en/guides/instanced-aa.md)
+
 # Instancing con AA analítico (`bamboo::gpu::InstancedShapes`)
 
 `include/bamboo/gpu/InstancedShapes.hpp` + `shaders/instanced_shapes.wgsl` (embebido en `libbamboo.so` vía `cmake/BambooShaders.cmake`) añaden un batch instanciado con **anti-aliasing analítico real**: un quad de 6 vértices por instancia y un fragment shader que evalúa una función de distancia con signo (SDF) y deriva la cobertura de `fwidth(d)` (huella de píxel físico). No hay MSAA ni supersampling: la cobertura es fraccional en el borde y el pipeline mezcla en premultiplicado (`One / OneMinusSrcAlpha`).

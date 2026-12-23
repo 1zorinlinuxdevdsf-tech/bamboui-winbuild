@@ -5,6 +5,8 @@ order: 301
 summary: "Superficie Canvas2D nativa en C++ compilada al batch SDF/triángulos/glifos/imágenes existente, con API imperativa, preset declarativo y modos de refresco manual/paint_hz/estático."
 ---
 
+> 🌐 [Read in English](../../en/components/canvas.md)
+
 # Canvas 2D (`canvas`)
 
 Superficie Canvas2D nativa en C++ compilada al batch SDF/triángulos/glifos/imágenes existente, con API imperativa, preset declarativo y modos de refresco manual/paint_hz/estático.

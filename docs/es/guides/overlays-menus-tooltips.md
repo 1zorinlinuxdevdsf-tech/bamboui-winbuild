@@ -5,6 +5,8 @@ order: 80
 summary: "Capas por encima del árbol: el scrim modal de overlay, el panel de menú contextual con filas-botón, el select que lo despliega y el tooltip flotante con retardo y Ui::show_overlay."
 ---
 
+> 🌐 [Read in English](../../en/guides/overlays-menus-tooltips.md)
+
 # Overlays, menús y tooltips
 
 Todo lo que flota comparte una idea: vive en una capa de paint por encima del árbol base (`index`), gana el hit-test contra lo que hay debajo, y su visibilidad es estado del host, no memoria del componente.

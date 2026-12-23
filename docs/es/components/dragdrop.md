@@ -5,6 +5,8 @@ order: 80
 summary: "Behavior that turns any box into a draggable item, a drop target, or both, with groups that travel together."
 ---
 
+> 🌐 [Read in English](../../en/components/dragdrop.md)
+
 # Drag & Drop — `dragdrop`
 
 Behavior that turns any box into a draggable item, a drop target, or both, with groups that travel together.

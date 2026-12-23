@@ -5,6 +5,8 @@ order: 303
 summary: "1:1 Aurora background ported from React Bits onto the `aurora` WGSL preset (OKLCH, snoise2, layers, pointer). Source: React Bits, MIT + Commons Clause v1.0, Copyright (c) 2026 David Haz."
 ---
 
+> 🌐 [Leer en español](../../es/components/aurora.md)
+
 # Aurora (`aurora`)
 
 Aurora background ported **1:1** from [React Bits Aurora](https://reactbits.dev/backgrounds/aurora) (`src/content/Backgrounds/Aurora/Aurora.jsx`). The component wraps the `shader_surface` preset `aurora` (WGSL, `shaders/surfaces/aurora.wgsl`), translated directly from the original GLSL fragment shader: `snoise2` with permute/mod289, sRGB→OKLab→OKLCH conversion with `unwrapHues`, 3 curtain layers, `smootherstep`, `glow`/`brightness`/`blend`/`wave_height`/`scale`, pointer reach, and premultiplied output dither.

@@ -5,6 +5,8 @@ order: 40
 summary: "How a component is born: folder discovery in CMake, a generated table with embedded manifests, a C entry per component, and a generic registry that applies defaults without knowing any id."
 ---
 
+> 🌐 [Leer en español](../../es/architecture/component-system.md)
+
 # Component system
 
 The component system is the piece that organizes the rest of the tree. Its

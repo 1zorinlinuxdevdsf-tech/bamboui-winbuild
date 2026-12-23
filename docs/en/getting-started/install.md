@@ -5,6 +5,8 @@ order: 10
 summary: "Real build requirements, Dawn modes, how to build the examples, and how to install libbamboo to link it from another app."
 ---
 
+> 🌐 [Leer en español](../../es/getting-started/install.md)
+
 # Installation
 
 BamboUI builds with CMake and produces **one** shared library: `libbamboo.so`. Everything it needs (Dawn, GLFW, HarfBuzz, the baked glyph atlas, and the Inter font) is inside it, so a consuming app only links against that library. This is how it is declared in `CMakeLists.txt`.

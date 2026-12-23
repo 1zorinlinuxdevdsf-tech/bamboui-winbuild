@@ -5,6 +5,8 @@ order: 0
 summary: "Los 38 componentes descubiertos por carpeta en components/, su namespace tipado y el enlace a su página con las props exactas del manifiesto (incluye shader_surface, canvas, scene3d, 5 componentes React Bits y 3 fondos Canvas2D React Bits)."
 ---
 
+> 🌐 [Read in English](../../en/components/README.md)
+
 # Índice de componentes
 
 BamboUI descubre componentes por carpeta: cada entrada de abajo es un `components/<id>/data/component.json` real del árbol, escaneado por `cmake/BambooComponents.cmake`. El core no nombra ninguno; esta tabla tampoco inventa ninguno.

@@ -5,6 +5,8 @@ order: 170
 summary: "Vertical, horizontal or two-axis scrolling viewport with thin capsule scrollbars."
 ---
 
+> 🌐 [Read in English](../../en/components/scroll.md)
+
 # Scroll — `scroll`
 
 Vertical, horizontal or two-axis scrolling viewport with thin capsule scrollbars.

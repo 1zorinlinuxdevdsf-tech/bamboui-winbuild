@@ -5,6 +5,8 @@ order: 10
 summary: "Build the tree, run the real ctest suites (text_break, layout, retained, hot_reload, repl_reload…) and benchmark targets, with the flags that matter."
 ---
 
+> 🌐 [Leer en español](../../es/contributing/setup.md)
+
 # Development setup
 
 ```bash

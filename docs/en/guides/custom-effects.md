@@ -5,6 +5,8 @@ order: 174
 summary: "Format shaders/effects/<id>/effect.json + WGSL ping-pong passes, uniforms/scale, PostEffectChain, Element::effect/post_process integration, and CRT, dither, and bloom effects."
 ---
 
+> 🌐 [Leer en español](../../es/guides/custom-effects.md)
+
 # Data-driven post-process effects
 
 User post-process effects live as data in `shaders/effects/<id>/effect.json` and their sibling `.wgsl` files. `cmake/BambooShaders.cmake` validates and embeds them; `PostEffectLibrary` (`src/effects/post_effect_library.cpp`) loads and reloads them from disk (`poll_assets()`).

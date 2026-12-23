@@ -5,6 +5,8 @@ order: 210
 summary: "Toggle track with a sliding thumb; the thumb corners and its content (any SVG or any element) are configurable."
 ---
 
+> 🌐 [Leer en español](../../es/components/switch.md)
+
 # Switch — `switch`
 
 Toggle track with a sliding thumb; the thumb corners and its content (any SVG or any element) are configurable.

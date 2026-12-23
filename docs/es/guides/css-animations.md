@@ -5,6 +5,8 @@ order: 101
 summary: "Paridad con CSS Animations Level 1 y CSS Transitions Level 1 sobre el runtime de datos de BamboUI: timing functions, esquema v2, composición, transiciones, convertidor CSS a JSON y límites del renderer."
 ---
 
+> 🌐 [Read in English](../../en/guides/css-animations.md)
+
 # Animaciones y transiciones CSS
 
 BamboUI reproduce el modelo de CSS Animations Level 1 y CSS Transitions Level 1

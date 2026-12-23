@@ -5,6 +5,8 @@ order: 105
 summary: "Catálogo completo de los 116 clips de BamboUI (13 históricos, 66 nuevos y 37 clips CSS schema 2): id, ámbito, disparador, propiedades, qué hace, cómo se reproduce e inspiración con enlaces."
 ---
 
+> 🌐 [Read in English](../../en/guides/animations-catalog.md)
+
 # Catálogo de animaciones
 
 Este catálogo se genera desde los JSON de `animations/` y los enlaces de

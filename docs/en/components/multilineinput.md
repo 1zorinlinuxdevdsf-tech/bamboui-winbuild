@@ -5,6 +5,8 @@ order: 140
 summary: "Scrollable multiline text field with the input surface and a bottom-right resize grip."
 ---
 
+> 🌐 [Leer en español](../../es/components/multilineinput.md)
+
 # Multiline Input — `multilineinput`
 
 Scrollable multiline text field with the input surface and a bottom-right resize grip.

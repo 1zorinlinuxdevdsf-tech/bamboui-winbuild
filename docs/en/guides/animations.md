@@ -5,6 +5,8 @@ order: 100
 summary: "Animations are JSON data, not code: clips declared in animations/, what each form consumes (state clips and hover transitions), the Anim runtime, and generic lift."
 ---
 
+> 🌐 [Leer en español](../../es/guides/animations.md)
+
 # Animations
 
 System principle: **no time, curve, or value lives in C++**. Every clip is a JSON in `animations/<scope>/<name>.json`, validated at configure time (`cmake/BambooAnims.cmake`) and embedded in the library. Tweaking an animation is editing a file and rebuilding (or not even that: see "Clip hot reload").

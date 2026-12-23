@@ -5,6 +5,8 @@ order: 40
 summary: "Tutorial paso a paso: un contador con slider y switch controlados desde Ui::state(), el patrón real de examples/text/cards."
 ---
 
+> 🌐 [Read in English](../../en/getting-started/your-first-app.md)
+
 # Tu primera app
 
 Vamos a construir una ventana pequeña que hace tres cosas de verdad:

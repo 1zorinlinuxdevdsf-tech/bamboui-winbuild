@@ -5,6 +5,8 @@ order: 110
 summary: "Media in the UI: imagecontainer and gifviewer with fit and per-corner radii, the SVG icon pack with compile-time handles, analytic shapes, and effects background blur."
 ---
 
+> 🌐 [Leer en español](../../es/guides/images-icons-shapes.md)
+
 # Images, icons, and shapes
 
 Three distinct systems paint "things" in BamboUI, and each has its

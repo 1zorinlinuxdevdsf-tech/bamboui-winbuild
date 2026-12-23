@@ -5,6 +5,8 @@ order: 46
 summary: "Three explicit tiers for updating an app: automatic default with bindings (recommended), manual paint-only as an advanced escape hatch, and legacy rebuild as the correctness/fallback path. Safety checklist, how to verify with traces, and which statistics are comparable."
 ---
 
+> 🌐 [Leer en español](../../es/guides/paint-only-guide.md)
+
 # Decision guide: automatic default, bindings, and manual paint-only
 
 BamboUI's golden rule is simple: **normal apps use the default path**. You

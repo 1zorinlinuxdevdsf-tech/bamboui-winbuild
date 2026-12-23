@@ -5,6 +5,8 @@ order: 10
 summary: "How everything is placed: div/row/col primitives, flex (direction, grow, CSS shrink, wrap, align, justify), block, grid, sizes with fit_content, spacing, absolute/relative positioning, relayout of dirty subtrees, and overflow diagnostics."
 ---
 
+> 🌐 [Leer en español](../../es/guides/layout.md)
+
 # Layout
 
 BamboUI has no retained layout tree to reconcile. Every fluent call writes directly to the current frame's node (`include/bamboo/ui/element.hpp`, `include/bamboo/ui/style.hpp`), and the layout pass (`src/layout/layout.cpp`) measures and places that tree once per frame. Chaining never leaves dangling references or allocates: the handle is a by-value id.

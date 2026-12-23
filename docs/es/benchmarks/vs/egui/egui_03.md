@@ -5,6 +5,8 @@ order: 11
 summary: "Comparativa medida con dos apps idénticas de árbol profundo (árbol recursivo de 12 niveles y 383 elementos, layout dinámico por tick a 60 Hz): inicialización, CPU en reposo/animación, FPS reales, RSS/PSS y desglose completo de RAM en Linux X11."
 ---
 
+> 🌐 [Read in English](../../../../en/benchmarks/vs/egui/egui_03.md)
+
 # BamboUI vs egui — árbol profundo
 
 Comparación real entre **BamboUI** (C++20, Dawn/WebGPU sobre Vulkan) y **egui**

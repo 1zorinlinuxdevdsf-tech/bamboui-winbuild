@@ -5,6 +5,8 @@ order: 160
 summary: "Standalone split bar that rebalances the two flow siblings around it; full line, three-dot, short capsule, or edge-to-edge hairline handle that uses the shapes line primitive and can be rotated to any angle."
 ---
 
+> 🌐 [Leer en español](../../es/components/resize.md)
+
 # Resize — `resize`
 
 Standalone split bar that rebalances the two flow siblings around it; full line, three-dot, short capsule, or edge-to-edge hairline handle that uses the shapes line primitive and can be rotated to any angle.

@@ -5,6 +5,8 @@ order: 20
 summary: "All of Element's fluent mutators grouped by family, exactly as they are in include/bamboo/ui/element.hpp, with the div/row/col/text/spacer primitives."
 ---
 
+> 🌐 [Leer en español](../../es/reference/element-api.md)
+
 # Element API (reference)
 
 `Element` (`include/bamboo/ui/element.hpp`) is a by-value handle

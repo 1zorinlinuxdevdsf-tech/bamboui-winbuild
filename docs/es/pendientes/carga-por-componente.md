@@ -5,6 +5,8 @@ order: 10
 summary: "Escalón 2 de la carga eficiente: separar componentes en módulos cargables bajo demanda. Pendiente hasta medir si el ahorro de RSS justifica el coste."
 ---
 
+> 🌐 [Read in English](../../en/pendientes/carga-por-componente.md)
+
 # Pendiente: carga por componente (dlopen)
 
 ## Estado

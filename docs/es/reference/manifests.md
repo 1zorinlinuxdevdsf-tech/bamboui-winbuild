@@ -5,6 +5,8 @@ order: 30
 summary: "Cada campo de component.json y de un clip de animación: qué valida el build, qué lee el parser y qué pasa cuando algo está mal."
 ---
 
+> 🌐 [Read in English](../../en/reference/manifests.md)
+
 # Referencia de manifiestos
 
 Hay dos manifiestos en BamboUI y ambos son datos, no código:

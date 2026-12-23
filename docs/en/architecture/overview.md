@@ -5,6 +5,8 @@ order: 10
 summary: "The path through a frame in BamboUI: building the view into arena nodes, layout, painting to instances, and one WebGPU render pass. Plus what is deliberately simple at each layer."
 ---
 
+> 🌐 [Leer en español](../../es/architecture/overview.md)
+
 # Architecture overview
 
 BamboUI is a UI library with a functional view and a GPU renderer, but the

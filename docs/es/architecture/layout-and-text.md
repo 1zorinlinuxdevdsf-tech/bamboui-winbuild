@@ -5,6 +5,8 @@ order: 30
 summary: "Los dos pases de layout (medir con memo por ancho+alto, colocar con sizing compartido y arena por pase) sobre flex/block/grid, relayout por subárboles sucios y la pila de texto: FreeType + HarfBuzz + ICU, fuente embebida con fallback, runs y medición."
 ---
 
+> 🌐 [Read in English](../../en/architecture/layout-and-text.md)
+
 # Layout y texto
 
 Dos subsistemas sostienen todo lo demás: colocar cajas y romper texto. Se

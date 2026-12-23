@@ -5,6 +5,8 @@ order: 20
 summary: "Theme and its tokens, Color (rgb/oklch), the component string color grammar, gradients, per-corner radii, borders, and opacity."
 ---
 
+> 🌐 [Leer en español](../../es/guides/styling-and-theme.md)
+
 # Styling and theme
 
 The short rule: **components never hardcode colors; they read the theme**. `Theme` (`include/bamboo/ui/theme.hpp`, values in `src/ui/theme.cpp`) is a struct of tokens. Switching themes repaints the window without rebuilding components that only read tokens.

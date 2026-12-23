@@ -5,6 +5,8 @@ order: 70
 summary: "One shadow system for all components: the silhouette comes from the node's own box and radii; theme sm/md/lg presets and per-layer control (dx, dy, blur, spread, intensity, opacity, color)."
 ---
 
+> 🌐 [Leer en español](../../es/guides/shadows.md)
+
 # Shadows
 
 BamboUI's shadow is not an image or a separate rect: it is the node's own

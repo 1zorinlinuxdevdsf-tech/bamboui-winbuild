@@ -5,6 +5,8 @@ order: 40
 summary: "Every BAMBOO_* the runtime or CMake actually reads and in which file: diagnostics, benchmarks, devtools, icons, blur, and build options."
 ---
 
+> 🌐 [Leer en español](../../es/reference/environment-variables.md)
+
 # Environment variables
 
 Two different families live under the same prefix and should not be mixed:

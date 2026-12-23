@@ -5,6 +5,8 @@ order: 310
 summary: "Fondo Waves 1:1 de React Bits: líneas con twist Perlin, campo de muelles 2D con ondas de puntero/click, muestreo Catmull-Rom/tanh y revelado, dibujado con Canvas2D. Fuente: React Bits, MIT + Commons Clause v1.0, Copyright (c) 2026 David Haz."
 ---
 
+> 🌐 [Read in English](../../en/components/waves.md)
+
 # Waves (`waves`)
 
 Fondo Waves portado 1:1 de [React Bits Waves](https://reactbits.dev/backgrounds/waves) (`src/content/Backgrounds/Waves/Waves.jsx`). `WavesState` traduce el `perlin` con gradientes hash, la deformación `wave()` (amplitud/twist/frecuencia/drift), el campo 2D de muelles (`CELL=12`, `STEP=4`, drive por velocidad del puntero, ripples de click con `RIPPLE_SPEED=640`, `RIPPLE_WIDTH=64`, `RIPPLE_IMPULSE`), el muestreo Catmull-Rom con límite `tanh` y el revelado intro. La UI reconstruye el trazado por línea y lo pinta con `Canvas2D` como cinta poligonal rellena (color base `0.62`, acentos por energía y overlay dashed) para mantener líneas continuas de 1 px.

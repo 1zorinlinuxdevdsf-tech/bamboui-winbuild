@@ -5,6 +5,8 @@ order: 10
 summary: "Efecto de cristal con refracción real (liquid glass) como un EffectKind más: técnica del kit de referencia, encaje en las barreras de backdrop, API implementada y fases que quedan."
 ---
 
+> 🌐 [Read in English](../../en/pendientes/liquid-glass.md)
+
 # Liquid glass
 
 > **Estado:** implementado en `master`. `EffectKind::LiquidGlass`, `LiquidGlass`

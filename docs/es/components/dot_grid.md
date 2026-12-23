@@ -5,6 +5,8 @@ order: 308
 summary: "Fondo DotGrid 1:1 de React Bits: red de muelles de puntos con puntero y ondas de click, implementada con Canvas2D nativo. Fuente: React Bits, MIT + Commons Clause v1.0, Copyright (c) 2026 David Haz."
 ---
 
+> 🌐 [Read in English](../../en/components/dot_grid.md)
+
 # Dot Grid (`dot_grid`)
 
 Fondo DotGrid portado 1:1 de [React Bits DotGrid](https://reactbits.dev/backgrounds/dotgrid) (`src/content/Backgrounds/DotGrid/DotGrid.jsx`). La simulación de muelles, acoplamiento vecinal, velocidad del puntero, ondas de click, energía, intro `backOut` y el cálculo de radio/glow se traducen de JS a C++ (`DotGridState`) y se dibujan con el `Canvas2D` nativo (círculo/cuadrado, stretch por velocidad, halo radial).
