@@ -10,6 +10,10 @@
 #include <bamboo/gpu/PipelineCache.hpp>
 #include <bamboo/ui/theme.hpp>
 
+#include "gpu/bridge.hpp"
+#include "render/shader_surface_gpu.hpp"
+
+
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -81,7 +85,7 @@ int main() {
         check(amp && approx(amp->default_number, 1.0f) && blend && approx(blend->default_number, 0.5f) &&
                   wh && approx(wh->default_number, 0.45f) && glow && approx(glow->default_number, 0.6f),
               "aurora numeric defaults match React Bits");
-        check(aurora->pointer_ease > 0.5f && aurora->pointer_enter_ease > 0.8f,
+        check(aurora->pointer.ease > 0.5f && aurora->pointer.enter_ease > 0.8f,
               "aurora pointer easing constants parsed");
     }
     const ShaderSurfaceManifest* plasma = lib.find("plasma");
@@ -138,9 +142,9 @@ int main() {
                   parsed->resolution_scale == 0.5f,
               "manifest fields parsed");
         check(parsed->premultiplied && parsed->pointer_interaction &&
-                  std::fabs(parsed->pointer_ease - 0.25f) < 1e-4f &&
-                  std::fabs(parsed->pointer_enter_ease - 0.3f) < 1e-4f &&
-                  std::fabs(parsed->pointer_leave_ease - 0.4f) < 1e-4f,
+                  std::fabs(parsed->pointer.ease - 0.25f) < 1e-4f &&
+                  std::fabs(parsed->pointer.enter_ease - 0.3f) < 1e-4f &&
+                  std::fabs(parsed->pointer.leave_ease - 0.4f) < 1e-4f,
               "alpha_mode and pointer block parsed");
         check(parsed->default_params[0][0] == 0.5f, "numeric default packed");
         check(parsed->default_params[1][0] == 1.0f &&
@@ -256,15 +260,7 @@ int main() {
     auto device = bamboo::gpu::Device::create_headless(bamboo::gpu::GpuLimits{}, &gpu_error);
     if (device && device->valid()) {
         using namespace bamboo::gpu;
-        BindGroupLayoutDesc ld;
-        ld.label = "surface test layout";
-        ld.entries = {
-            {0, ShaderStage::Vertex | ShaderStage::Fragment,
-             BindGroupLayoutEntry::Kind::UniformBuffer, 368, false, true},
-            {1, ShaderStage::Fragment, BindGroupLayoutEntry::Kind::Texture, 0, false, true},
-            {2, ShaderStage::Fragment, BindGroupLayoutEntry::Kind::Sampler, 0, false, true},
-        };
-        BindGroupLayout layout = device->create_bind_group_layout(ld);
+        auto cache = device->create_pipeline_cache(32);
         TextureDesc td;
         td.width = 1; td.height = 1; td.format = TextureFormat::RGBA8Unorm;
         td.usage = TextureUsage::TextureBinding | TextureUsage::CopyDst;
@@ -272,38 +268,26 @@ int main() {
         const std::array<uint8_t, 4> px{255, 255, 255, 255};
         device->write_texture(white, px, 4, 1, 1);
         TextureView white_view = device->create_view(white);
-        Sampler sampler = device->create_sampler(SamplerDesc{});
+        const wgpu::TextureView white_raw = bamboo::gpu::bridge::view(white_view);
 
         for (const ShaderSurfaceManifest* preset : lib.presets()) {
-            ShaderDesc sd;
-            sd.label = "preset:" + preset->id;
-            sd.wgsl = preset->wgsl;
-            auto module = device->compile_shader(sd);
-            if (!module.valid()) {
-                std::printf("FAIL: preset '%s' WGSL: %s\n", preset->id.c_str(),
-                            module.diagnostics().c_str());
+            bamboo::render::ShaderSurfaceGpuPlan plan;
+            std::string err;
+            if (!plan.init(*device, *cache, *preset, &err)) {
+                std::printf("FAIL: preset '%s' init: %s\n", preset->id.c_str(), err.c_str());
                 ++g_failures;
                 continue;
             }
-            PipelineDesc pd;
-            pd.label = "preset:" + preset->id;
-            pd.shader = module;
-            pd.layouts = {layout};
-            pd.color_format = TextureFormat::RGBA8Unorm;
-            pd.blend = BlendMode::None;
-            Pipeline pipe = device->create_pipeline_cache(8)->get_or_create(pd);
-            if (!pipe.valid()) {
-                std::printf("FAIL: preset '%s' pipeline: %s\n", preset->id.c_str(),
-                            pipe.diagnostics().c_str());
-                ++g_failures;
-                continue;
-            }
-            BufferDesc ub;
-            ub.size = 368;
-            ub.usage = BufferUsage::Uniform | BufferUsage::CopyDst;
-            Buffer uniform = device->create_buffer(ub);
-            std::array<float, 92> data{};
             const uint32_t w = 96, h = 96;
+            if (!plan.resize(w, h, &err)) {
+                std::printf("FAIL: preset '%s' resize: %s\n", preset->id.c_str(), err.c_str());
+                ++g_failures;
+                continue;
+            }
+            OffscreenTarget target =
+                device->create_offscreen_target(w, h, TextureFormat::RGBA8Unorm, false);
+            const wgpu::TextureView raw_target = bamboo::gpu::bridge::view(target.color_view());
+            std::array<float, kSurfaceUniformFloats> data{};
             data[0] = float(w); data[1] = float(h);
             data[2] = float(w); data[3] = float(h);
             data[4] = 1.4f; data[5] = 1.0f;
@@ -314,35 +298,17 @@ int main() {
             }
             for (int s = 0; s < 16; ++s)
                 for (int c = 0; c < 4; ++c)
-                    data[24 + s * 4 + c] = preset->default_params[s][c];
+                    data[24 + s * 4 + c] = preset->default_params[size_t(s)][size_t(c)];
             data[88] = 0.5f; data[89] = 0.5f; data[90] = 0.0f; data[91] = 0.0f;
-            device->write_buffer(uniform, 0,
-                                 std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(data.data()),
-                                                          data.size() * sizeof(float)));
-            BindGroupEntry entries[3]{};
-            entries[0].binding = 0; entries[0].kind = BindGroupEntry::Kind::Buffer;
-            entries[0].buffer = uniform; entries[0].size = 368;
-            entries[1].binding = 1; entries[1].kind = BindGroupEntry::Kind::Texture;
-            entries[1].view = white_view;
-            entries[2].binding = 2; entries[2].kind = BindGroupEntry::Kind::Sampler;
-            entries[2].sampler = sampler;
-            BindGroup bg = device->create_bind_group(layout, entries);
-            if (!bg.valid()) {
-                std::printf("FAIL: preset '%s' bind group\n", preset->id.c_str());
+            data[108] = 2.0f; data[109] = 1.0f / 60.0f; data[110] = 1.0f; data[111] = 1.0f;
+            auto encoder = device->create_command_encoder();
+            wgpu::CommandEncoder raw = bamboo::gpu::bridge::encoder(*encoder);
+            const wgpu::Color clear{0.0, 0.0, 0.0, 0.0};
+            if (!plan.render(raw, raw_target, white_raw, data, true, clear)) {
+                std::printf("FAIL: preset '%s' render\n", preset->id.c_str());
                 ++g_failures;
                 continue;
             }
-            OffscreenTarget target =
-                device->create_offscreen_target(w, h, TextureFormat::RGBA8Unorm, false);
-            auto encoder = device->create_command_encoder();
-            RenderPassDesc rp;
-            rp.color_load = LoadOp::Clear;
-            rp.clear = {0.0f, 0.0f, 0.0f, 0.0f};
-            RenderPass pass = encoder->begin_render_pass(target, rp);
-            pass.set_pipeline(pipe);
-            pass.set_bind_group(0, bg);
-            pass.draw(3);
-            pass.end();
             device->submit(*encoder);
             std::vector<uint8_t> pixels = device->read_pixels(target.color_texture());
             int opaque = 0;

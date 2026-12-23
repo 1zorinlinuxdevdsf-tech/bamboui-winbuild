@@ -14,6 +14,11 @@ struct SurfaceUniforms {
     colors: array<vec4<f32>, 4>,
     params: array<vec4<f32>, 16>,
     pointer_smooth: vec4<f32>,
+    pointer_vel: vec4<f32>,
+    event: vec4<f32>,
+    event_state: vec4<f32>,
+    drag: vec4<f32>,
+    timing: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: SurfaceUniforms;
 @group(0) @binding(1) var surface_tex: texture_2d<f32>;
@@ -81,7 +86,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     let mouseInteractive = u.params[4].y;
 
     let clock = u.time * speed;
-    let introRaw = select(1.0, clamp(u.time / INTRO_SECONDS, 0.0, 1.0), intro > 0.5);
+    let introRaw = select(1.0, u.timing.z, intro > 0.5);
     let presence = introRaw * introRaw * (3.0 - 2.0 * introRaw);
     let tTime = time_of(clock, direction) + (1.0 - presence) * 1.4;
 
@@ -91,13 +96,13 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     let frag = vec2<f32>(in.pos.x, res.y - in.pos.y);
     let logical = frag * (view / res);
 
-    // Pointer-driven orbit (original integrates yaw/pitch springs; the generic
-    // surface pointer easing feeds the settled target directly).
+    // Pointer-driven orbit: the manifest declares a 40/11 spring on the
+    // normalized pointer (centered when the pointer is outside), so these
+    // deltas are the exact integrated yaw/pitch state the original uses.
     var orbit = vec2<f32>(0.0, 0.0);
     if (mouseInteractive > 0.5) {
-        let engaged = u.pointer_smooth.z;
-        orbit = vec2<f32>((u.pointer_smooth.x - 0.5) * 0.9 * engaged,
-                          (u.pointer_smooth.y - 0.5) * 0.18 * engaged);
+        orbit = vec2<f32>((u.pointer_smooth.x - 0.5) * 0.9,
+                          (u.pointer_smooth.y - 0.5) * 0.18);
     }
 
     // ── VOLUME pass ────────────────────────────────────────────────────────

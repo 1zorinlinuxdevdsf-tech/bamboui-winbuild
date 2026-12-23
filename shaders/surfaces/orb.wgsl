@@ -12,10 +12,142 @@ struct SurfaceUniforms {
     colors: array<vec4<f32>, 4>,
     params: array<vec4<f32>, 16>,
     pointer_smooth: vec4<f32>,
+    pointer_vel: vec4<f32>,
+    event: vec4<f32>,
+    event_state: vec4<f32>,
+    drag: vec4<f32>,
+    timing: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: SurfaceUniforms;
 @group(0) @binding(1) var surface_tex: texture_2d<f32>;
 @group(0) @binding(2) var surface_sampler: sampler;
+@group(0) @binding(3) var orb_state_tex: texture_2d<f32>;
+
+struct SimOut {
+    @builtin(position) pos: vec4<f32>,
+};
+
+@vertex
+fn vs_sim(@builtin(vertex_index) vid: u32) -> SimOut {
+    var p = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
+    let q = p[vid];
+    var out: SimOut;
+    out.pos = vec4<f32>(q, 0.0, 1.0);
+    return out;
+}
+
+// React Bits Orb pointer.toOrb inverse mapping (tilt + rotation).
+fn to_orb_pointer(pulse: f32, rotation: f32) -> vec2<f32> {
+    let view = u.rect_size;
+    let sizeP = u.params[4].x;
+    let side = min(view.x, view.y);
+    let scale = 1.0 / (sizeP * (1.0 + pulse));
+    let lx = u.pointer_smooth.x * view.x;
+    let ly = u.pointer_smooth.y * view.y;
+    var ux = ((lx - view.x * 0.5) / side) * 2.0 * scale;
+    var uy = ((view.y * 0.5 - ly) / side) * 2.0 * scale;
+    let tiltX = -u.params[5].z * PI / 180.0;
+    let tiltY = u.params[5].w * PI / 180.0;
+    if (abs(tiltX) + abs(tiltY) > 0.0001) {
+        let cx = cos(tiltX);
+        let sx = sin(tiltX);
+        let cy = cos(tiltY);
+        let sy = sin(tiltY);
+        let normal = vec3<f32>(sy * cx, -sx, cy * cx);
+        let ray = vec3<f32>(ux, uy, -FOCAL);
+        let denom = dot(normal, ray);
+        let t = -(normal.z * FOCAL) / select(-0.00001, denom, abs(denom) > 0.00001);
+        if (t <= 0.0) { return vec2<f32>(99.0, 99.0); }
+        let q = vec3<f32>(ray.x * t, ray.y * t, FOCAL + ray.z * t);
+        ux = q.x * cy - q.z * sy;
+        uy = q.x * sy * sx + q.y * cx + q.z * cy * sx;
+    }
+    let sr = sin(rotation);
+    let cr = cos(rotation);
+    return vec2<f32>(cr * ux - sr * uy, sr * ux + cr * uy);
+}
+
+// 2x1 state:
+//   texel 0: pulse, pulseSpeed, echo, kick
+//   texel 1: swirl, orbit, rotation, hover
+// Reproduces React Bits Orb's per-frame state: click adds pulseSpeed += 0.9,
+// kick = 2.2 and resets echo = 0; pulse spring -170/-11; echo refills in
+// 1.2 s; hover eases 0.16 s; orbit follows pointer or drifts; rotation grows
+// 0.3 * hover while rotateOnHover is enabled.
+@fragment
+fn fs_sim(in: SimOut) -> @location(0) vec4<f32> {
+    let prev0 = textureLoad(orb_state_tex, vec2<i32>(0, 0), 0);
+    let prev1 = textureLoad(orb_state_tex, vec2<i32>(1, 0), 0);
+    let slot = i32(u32(in.pos.x));
+    let dt = u.timing.y;
+    let speed = u.params[6].x;
+    let hoverIntensity = u.params[6].z;
+    let forceHover = u.params[7].x;
+    let rotateOnHover = u.params[7].y;
+    let followCursor = u.params[7].z;
+    let intro = u.params[7].w;
+    let clickPulse = u.params[8].z;
+    let fresh = prev0.x == 0.0 && prev0.y == 0.0 && prev0.z == 0.0 && prev0.w == 0.0 &&
+                prev1.x == 0.0 && prev1.y == 0.0 && prev1.z == 0.0 && prev1.w == 0.0;
+    var pulse = prev0.x;
+    var pulseSpeed = prev0.y;
+    var echo = prev0.z;
+    var kick = prev0.w;
+    var swirl = prev1.x;
+    var orbit = prev1.y;
+    var rotation = prev1.z;
+    var hover = prev1.w;
+    if (fresh) {
+        echo = 1.0;
+        kick = select(0.0, 2.5, intro > 0.5);
+    }
+    // Hover zone / aimed computed from the current pointer state.
+    var zone = 0.0;
+    var aimed = 0.0;
+    var px = 0.0;
+    var py = 0.0;
+    var hasPtr = false;
+    if (u.pointer_smooth.w > 0.5) {
+        let p = to_orb_pointer(pulse, rotation);
+        px = p.x;
+        py = p.y;
+        hasPtr = true;
+        let dist = length(vec2<f32>(px, py));
+        let region = clamp((1.45 - dist) / 0.4, 0.0, 1.0);
+        zone = region * region * (3.0 - 2.0 * region);
+        aimed = zone * clamp((dist - 0.15) / 0.45, 0.0, 1.0);
+    }
+    let click = select(0.0, u.event.z, u.event.w > 0.5 && u.event.w < 1.5 && clickPulse > 0.5);
+    if (click > 0.0) {
+        pulseSpeed += 0.9 * click;
+        kick = 2.2;
+        echo = 0.0;
+    }
+    let step = dt * speed;
+    swirl += step * 2.0 * (1.0 + kick);
+    echo = min(1.0, echo + dt / 1.2);
+    let targetHover = select(zone, 1.0, forceHover > 0.5);
+    if (dt > 0.0) {
+        hover += (targetHover - hover) * (1.0 - exp(-dt / 0.16));
+        if (rotateOnHover > 0.5) { rotation += dt * 0.3 * hover; }
+        let nearZone = zone > 0.5;
+        if (followCursor > 0.5 && nearZone && hasPtr) {
+            let aim = atan2(py, px);
+            let delta = atan2(sin(aim - orbit), cos(aim - orbit));
+            orbit += delta * (1.0 - exp(-dt * 6.0));
+        } else {
+            orbit -= step;
+        }
+        orbit = atan2(sin(orbit), cos(orbit));
+    }
+    pulseSpeed += (-170.0 * pulse - 11.0 * pulseSpeed) * dt;
+    pulse += pulseSpeed * dt;
+    kick *= exp(-dt * 2.5);
+    if (slot == 0) {
+        return vec4<f32>(pulse, pulseSpeed, echo, kick);
+    }
+    return vec4<f32>(swirl, orbit, rotation, hover);
+}
 
 struct VSOut {
     @builtin(position) pos: vec4<f32>,
@@ -208,16 +340,25 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     // Original gl_FragCoord bottom-left.
     let frag = vec2<f32>(in.pos.x, res.y - in.pos.y);
 
-    let introRaw = select(1.0, clamp(u.time / INTRO_SECONDS, 0.0, 1.0), intro > 0.5);
+    let sim0 = textureLoad(orb_state_tex, vec2<i32>(0, 0), 0);
+    let sim1 = textureLoad(orb_state_tex, vec2<i32>(1, 0), 0);
+    let pulse = sim0.x;
+    let echoVal = sim0.z;
+    let swirl = sim1.x;
+    let orbit = sim1.y;
+    let rotation = sim1.z;
+
+    let introRaw = select(1.0, u.timing.z, intro > 0.5);
     st.reveal = introRaw;
     let back = st.reveal - 1.0;
     let grow = 1.0 + 2.2 * back * back * back + 1.2 * back * back;
     st.time = u.time * u.params[6].x;
-    let kick0 = select(0.0, 2.5, intro > 0.5);
-    st.kick = kick0 * exp(-2.5 * u.time);
-    st.swirl = 2.0 * u.time * u.params[6].x + 2.0 * kick0 / 2.5 * (1.0 - exp(-2.5 * u.time));
-    st.echo = vec2<f32>(0.55, 0.0);
-    st.pulse = 0.0;
+    st.swirl = swirl;
+    st.orbit = orbit;
+    st.rotation = rotation;
+    st.pulse = pulse;
+    st.echo = vec2<f32>(echoVal * 0.55, select(0.0, (1.0 - echoVal) * (1.0 - echoVal), echoVal < 1.0));
+    st.kick = sim0.w;
 
     // Pointer mapped to orb coordinates (toOrb inverse) to derive hover zone.
     var zone = 0.0;
@@ -243,14 +384,6 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     let reachLen = 0.075 * hoverIntensity * aimed;
     let pd = length(vec2<f32>(px, py));
     st.reach = select(vec2<f32>(0.0), vec2<f32>(px, py) / max(pd, 0.0001) * reachLen, pd > 0.0001);
-    // rotateOnHover accumulates 0.3*hover per second; approximated from the
-    // steady hover zone because the surface shader is stateless.
-    st.rotation = select(0.0, 0.3 * st.time * hover, rotateOnHover > 0.5);
-    if (u.params[7].z > 0.5 && zone > 0.5) {
-        st.orbit = atan2(py, px);
-    } else {
-        st.orbit = -st.time;
-    }
 
     let tiltXRad = -u.params[5].z * PI / 180.0;
     let tiltYRad = u.params[5].w * PI / 180.0;

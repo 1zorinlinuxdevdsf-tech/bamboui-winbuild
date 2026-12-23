@@ -41,7 +41,10 @@ while (host_running) {
 ```
 
 `render()` construye, coloca y pinta un frame al tamaño pedido y
-devuelve RGBA8 premultiplicado, listo para componer. En modo offscreen no
+devuelve RGBA8 premultiplicado, listo para componer. En modo offscreen el
+reloj de animación es monotónico desde la creación del `Embedded` (no depende
+de `glfwGetTime()` ni de una ventana), así que las animaciones y los intros de
+`shader_surface` progresan también headless. En modo offscreen no
 hace falta tick() con ventana: render() es el bombeo. En overlay/attach sí:
 `tick()` bombea eventos, reconstruye si está sucio y presenta un frame;
 `set_bounds(x, y, w, h)` mueve la ventana del overlay, e

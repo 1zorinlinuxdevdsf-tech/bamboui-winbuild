@@ -13,10 +13,56 @@ struct SurfaceUniforms {
     colors: array<vec4<f32>, 4>,
     params: array<vec4<f32>, 16>,
     pointer_smooth: vec4<f32>,
+    pointer_vel: vec4<f32>,
+    event: vec4<f32>,
+    event_state: vec4<f32>,
+    drag: vec4<f32>,
+    timing: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: SurfaceUniforms;
 @group(0) @binding(1) var surface_tex: texture_2d<f32>;
 @group(0) @binding(2) var surface_sampler: sampler;
+@group(0) @binding(3) var galaxy_state_tex: texture_2d<f32>;
+
+struct SimOut {
+    @builtin(position) pos: vec4<f32>,
+};
+
+@vertex
+fn vs_sim(@builtin(vertex_index) vid: u32) -> SimOut {
+    var p = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
+    let q = p[vid];
+    var out: SimOut;
+    out.pos = vec4<f32>(q, 0.0, 1.0);
+    return out;
+}
+
+// 1x1 state: (depth, warp boost, -, -). clickWarp adds +strength (capped 1.6)
+// and decays exp(-dt*1.3), exactly like React Bits Galaxy's frame loop.
+@fragment
+fn fs_sim(in: SimOut) -> @location(0) vec4<f32> {
+    let prev = textureLoad(galaxy_state_tex, vec2<i32>(0, 0), 0);
+    let dt = u.timing.y;
+    var depth = prev.x;
+    var boost = prev.y;
+    let intro = u.params[10].z;
+    let reveal = u.timing.z;
+    if (intro > 0.5 && reveal < 1.0) {
+        boost = max(boost, pow(1.0 - reveal, 2.0) * 1.4);
+    }
+    let starSpeed = u.params[6].x;
+    let speed = u.params[6].w;
+    let reverse = u.params[10].x;
+    let flight = (starSpeed / 10.0) * select(1.0, -1.0, reverse > 0.5);
+    depth += dt * flight * speed * (1.0 + boost * 14.0);
+    let clickWarp = u.params[11].y;
+    if (u.event.w > 0.5 && u.event.w < 1.5 && clickWarp > 0.5) {
+        boost = min(1.6, boost + u.event.z);
+    }
+    boost *= exp(-dt * 1.3);
+    if (boost < 0.001) { boost = 0.0; }
+    return vec4<f32>(depth, boost, 0.0, 0.0);
+}
 
 struct VSOut {
     @builtin(position) pos: vec4<f32>,
@@ -166,14 +212,14 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     let time = u.time;
     let flight = (starSpeed / 10.0) * select(1.0, -1.0, reverse > 0.5);
     let gloss = time * flight;
-    let depth = time * flight * speed;
+    let sim_state = textureLoad(galaxy_state_tex, vec2<i32>(0, 0), 0);
+    let depth = sim_state.x;
+    let boost = sim_state.y;
     let angle = time * rotationSpeed;
 
-    let introRaw = select(1.0, clamp(time / INTRO_SECONDS, 0.0, 1.0), intro > 0.5);
+    let introRaw = select(1.0, u.timing.z, intro > 0.5);
     let fade = min(1.0, introRaw / 0.35);
     let reveal = fade * fade * (3.0 - 2.0 * fade);
-    // Intro boost (warp) decays while reveal completes.
-    let boost = select(0.0, pow(1.0 - introRaw, 2.0) * 1.4 * exp(-time * 0.2), intro > 0.5 && introRaw < 1.0);
 
     let focalPx = focal * res;
     var uv = (frag - focalPx) / res.y;

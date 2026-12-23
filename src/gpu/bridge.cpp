@@ -39,6 +39,7 @@ wgpu::ShaderModule shader(const ShaderModule& s) { return detail::Access::shader
 wgpu::BindGroupLayout layout(const BindGroupLayout& l) { return detail::Access::layout(l); }
 wgpu::BindGroup bind_group(const BindGroup& b) { return detail::Access::bind_group(b); }
 wgpu::RenderPipeline pipeline(const Pipeline& p) { return detail::Access::pipeline(p); }
+wgpu::CommandEncoder encoder(CommandEncoder& e) { return detail::Access::encoder(e); }
 
 Texture wrap_texture(std::shared_ptr<detail::DeviceState> state, wgpu::Texture texture,
                      uint32_t width, uint32_t height, TextureFormat format) {

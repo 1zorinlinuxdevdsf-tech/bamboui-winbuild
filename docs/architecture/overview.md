@@ -79,7 +79,7 @@ blur se ejecutan como barreras sobre la escena ya pintada. Detalle en
 ## Superficies GPU custom y post-proceso
 
 Además de las cuatro familias base, un nodo puede llevar un `CustomPaintSource`
-(`include/bamboo/ui/custom_paint.hpp`): `shader_surface` (WGSL data-driven),
+(`include/bamboo/ui/custom_paint.hpp`): `shader_surface` (WGSL data-driven con pases de estado/eventos/muelles/tiempo),
 `canvas` (Canvas2D compilado a los batches SDF/triángulos/glifos/imágenes) o
 `scene3d` (render offscreen con depth). El renderer emite una barrera
 `EffectKind::CustomSurface` que renderiza/compila el contenido y lo compone

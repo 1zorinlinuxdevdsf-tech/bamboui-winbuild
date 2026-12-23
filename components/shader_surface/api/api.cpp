@@ -22,6 +22,20 @@ Element build(const ShaderSurfaceProps& props,
     root.flex();
     syntax::apply_size(root, props);
     syntax::apply_paint(root, props, state);
+    if (state && !state->failed()) {
+        const float w = props.width > 0.0f ? props.width : kSurfaceDefaultWidth;
+        const float h = props.height > 0.0f ? props.height : kSurfaceDefaultHeight;
+        root.on_hover_move([state, w, h](float x, float y) {
+            state->set_pointer_hint(x / w, y / h, true);
+        });
+        root.on_hover_enter([state]() { state->set_pointer_hint(0.5f, 0.5f, true); });
+        root.on_hover_leave([state]() { state->set_pointer_hint(0.5f, 0.5f, false); });
+        root.on_click([state]() {
+            float x = 0.5f, y = 0.5f;
+            (void)state->pointer_hint(x, y);
+            state->click(x, y, 1.0f);
+        });
+    }
     return root;
 }
 

@@ -356,6 +356,8 @@ struct Embedded::Impl {
     gpu::Offscreen offscreen;
     bool ownsWindow = false;
     bool offscreenMode = false;
+    std::chrono::steady_clock::time_point offscreenStart =
+        std::chrono::steady_clock::now();
 };
 
 Embedded::Embedded(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
@@ -452,6 +454,7 @@ std::unique_ptr<Embedded> Embedded::offscreen(const Theme& theme,
     impl->offscreenMode = true;
     initState(*impl, theme, std::move(build));
 
+    impl->offscreenStart = std::chrono::steady_clock::now();
     if (!impl->offscreen.init()) {
         BAMBOO_ERROR("Embedded::offscreen: device init failed");
         return nullptr;
@@ -537,9 +540,14 @@ std::vector<std::uint8_t> Embedded::render(int width, int height) {
     } else if (!rebuilt && s.frame.update_mode() == UpdateMode::None) {
         s.frame.set_update_mode(UpdateMode::PaintBindings);
     }
+    const double now = impl.offscreenMode
+                           ? std::chrono::duration<double>(
+                                 std::chrono::steady_clock::now() - impl.offscreenStart)
+                                 .count()
+                           : glfwGetTime();
     if (wgpu::TextureView view = impl.offscreen.beginFrame()) {
         s.m_renderer.render(s.frame, Theme::current(), view,
-                            impl.offscreen.currentTexture(), 1.0f, glfwGetTime());
+                            impl.offscreen.currentTexture(), 1.0f, now);
     }
     std::vector<std::uint8_t> pixels = impl.offscreen.readback();
     if (!s.m_warmed) {

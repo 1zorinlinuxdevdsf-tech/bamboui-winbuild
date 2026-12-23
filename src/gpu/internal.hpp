@@ -226,6 +226,9 @@ struct Access {
     static wgpu::RenderPipeline pipeline(const Pipeline& p) {
         return p.handle_ ? p.handle_->pipeline : wgpu::RenderPipeline{};
     }
+    static wgpu::CommandEncoder encoder(CommandEncoder& e) {
+        return e.handle_ ? e.handle_->encoder : wgpu::CommandEncoder{};
+    }
     static std::shared_ptr<ShaderModuleHandle> shader_handle(const ShaderModule& s) {
         return s.handle_;
     }

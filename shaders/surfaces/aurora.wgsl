@@ -12,6 +12,11 @@ struct SurfaceUniforms {
     colors: array<vec4<f32>, 4>,
     params: array<vec4<f32>, 16>,
     pointer_smooth: vec4<f32>,
+    pointer_vel: vec4<f32>,
+    event: vec4<f32>,
+    event_state: vec4<f32>,
+    drag: vec4<f32>,
+    timing: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: SurfaceUniforms;
 @group(0) @binding(1) var surface_tex: texture_2d<f32>;
@@ -198,7 +203,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
             + snoise(vec2<f32>(X * 1.6 * scale + warp * 0.5 + pace * 0.04 - seed, pace * 0.1 + seed * 0.5)) * 0.28;
         var hem = height + layer * 0.07 + wave * 0.15 * amplitude;
         hem += reach * 0.08 * select(0.4, 1.0, layer < 0.5);
-        let revealRaw = select(1.0, clamp(u.time / INTRO_SECONDS, 0.0, 1.0), intro > 0.5);
+        let revealRaw = select(1.0, u.timing.z, intro > 0.5);
         let reveal = 1.0 - pow(1.0 - revealRaw, 3.0);
         hem = mix(-0.25, hem, reveal);
 
@@ -223,7 +228,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         cover = 1.0 - (1.0 - cover) * (1.0 - alpha);
     }
 
-    let revealRawOut = select(1.0, clamp(u.time / INTRO_SECONDS, 0.0, 1.0), intro > 0.5);
+    let revealRawOut = select(1.0, u.timing.z, intro > 0.5);
     let revealOut = 1.0 - pow(1.0 - revealRawOut, 3.0);
     let fade = smootherstep(0.0, 0.7, revealOut) * opacity;
     let strength = clamp(brightness, 0.0, 2.0);

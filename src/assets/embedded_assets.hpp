@@ -41,5 +41,6 @@ std::span<const EmbeddedScene> scenes();
 std::span<const EmbeddedCanvas> canvases();
 std::string_view builtin_scene3d_wgsl();
 std::string_view builtin_surface_wgsl();
+std::string_view builtin_instanced_shapes_wgsl();
 
 } // namespace bamboo::assets

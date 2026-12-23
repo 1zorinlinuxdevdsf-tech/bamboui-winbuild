@@ -163,6 +163,7 @@ visuales compartidos para daño y hit-test). Ver
 | `gpu/Resources.hpp` | Wrappers ref-counted `Buffer`, `Texture`, `TextureView`, `Sampler`, `ShaderModule` (valid/diagnostics/source_hash), `BindGroupLayout`, `BindGroup`, `Pipeline`. |
 | `gpu/PipelineCache.hpp` | `PipelineCache::get_or_create`, `stats()`, `pipeline_key_hash()`. |
 | `gpu/OffscreenTarget.hpp`, `gpu/CommandEncoder.hpp` | Targets color+depth reutilizables, `CommandEncoder::begin_render_pass`, `RenderPass` (`set_pipeline/bind_group/vertex_buffer/index_buffer/viewport/scissor/draw/draw_indexed/end`), `copy_texture`. |
+| `gpu/InstancedShapes.hpp` | `AaColor`, `AaPoint`, `AaShapeOptions`, `AaShapeKind`, `AaGradient`, `AaGpuInstance` (layout público de 240 bytes compartido con `shaders/instanced_shapes.wgsl`), `AaInstanceList` (batch CPU), `InstancedShapes` (batch GPU con `add_round_rect/add_ellipse/add_capsule/add_arc/add_polygon/add_triangle`, `set_last_clip`, `set_resolution`, `upload`, `draw`, `stats`) y constantes `kAaMaxPolygonPoints`/`kAaMaxInstances`. Cobertura analítica SDF + `fwidth`. |
 | `canvas/Canvas2D.hpp` | `Canvas2D` (API imperativa: state/transforms/clip/paths/primitivas/gradientes/texto/imágenes), `Paint`, `Gradient`, `Primitive`, `CanvasPaint` enums, `request_redraw/set_paint_hz/set_animation_callback` y `CustomPaintSource`. |
 | `canvas/CanvasPreset.hpp` | `CanvasPreset`, `CanvasPresetLibrary` (`library()`, `find()`, `presets()`, `poll_assets()`), `apply_preset()`. |
 | `scene3d/Math3D.hpp` | `Vec2/Vec3/Vec4`, `Mat4` column-major (identity/translation/scale/rotations/perspective/orthographic/look_at/normal_matrix), `project_point`. |
@@ -177,7 +178,7 @@ visuales compartidos para daño y hit-test). Ver
 | `components/shiny_text/*` | `ShinyTextProps`, `shinytext::build(props, Ui*)` (React Bits ShinyText). |
 | `components/count_up/*` | `CountUpProps`, `CountUpState`, `format_count`, `sample_count`, `resolve_easing`, `build()` (React Bits CountUp). |
 | `components/spotlight_card/*` | `SpotlightCardProps`, `SpotlightCardState`, `build_with_state()`, `build()` (React Bits SpotlightCard). |
-| `components/shader_surface/*` | `ShaderSurfaceTypes.hpp`, `ShaderSurfaceLibrary.hpp`, `ShaderSurfaceApi.hpp` (`ShaderSurfaceProps/State`, `make_state`, `build`, `attach`, `parse_params_json`). |
+| `components/shader_surface/*` | `ShaderSurfaceTypes.hpp` (manifiesto, `SurfaceEvent`, `PointerConfig`, `TimeConfig`, `ShaderSurfaceControls`), `ShaderSurfaceLibrary.hpp`, `ShaderSurfaceApi.hpp` (`ShaderSurfaceProps/State` con `click/pointer_move/pointer_down/pointer_up/drag/push_event`, `set_time_override/offset/speed`, `set_paused`, `restart_intro`, `reset_state`, `make_state`, `build`, `attach`, `parse_params_json`). |
 | `components/canvas/CanvasApi.hpp` | `CanvasProps`, `canvas::build()`, `canvas::attach()`. |
 | `components/scene3d/Scene3DApi.hpp` | `Scene3DProps`, `Scene3DState`, `make_state`, `scene3d::build()`, `scene3d::attach()`. |
 | `ui/custom_paint.hpp` | `CustomPaintKind`, `CustomPaintSource` (`kind`, `content_signature(now)`, `paint_hz`, `animated`, `uses_pointer`, `prepare(now)`, `failed/error`). |
