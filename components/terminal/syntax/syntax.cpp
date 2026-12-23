@@ -19,6 +19,7 @@ Props from_props(const bamboo::Props& props) {
     out.scrollback = static_cast<int>(props.number("scrollback", out.scrollback));
     out.copy_on_select = props.boolean("copy_on_select", out.copy_on_select);
     out.mouse = props.boolean("mouse", out.mouse);
+    out.ime_enabled = props.boolean("ime_enabled", out.ime_enabled);
 
     const std::string cursor = props.string("cursor", "block");
     if (cursor == "bar") out.cursor = CursorStyle::Bar;

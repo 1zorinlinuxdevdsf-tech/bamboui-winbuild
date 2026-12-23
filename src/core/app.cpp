@@ -15,6 +15,10 @@
 #include <bamboo/scene3d/SceneLibrary.hpp>
 #include <bamboo/canvas/CanvasPreset.hpp>
 #include <bamboo/devtools/devtools.hpp>
+#include <bamboo/ime/ImeConfig.hpp>
+#include <bamboo/ime/ImeKeyMap.hpp>
+#include <bamboo/ime/ImeService.hpp>
+#include <bamboo/ime/ImeText.hpp>
 #include <bamboo/ui/paint_visibility.hpp>
 #include <bamboo/ui/signal.hpp>
 
@@ -186,12 +190,15 @@ struct AppState final : Ui {
         int height = 0;
     } m_applied_window;
 
-    struct EditState {
-        std::string text{};
-        uint32_t caret = 0;
-    };
+    // Editable buffer model shared with the IME helper layer (text, caret,
+    // overwrite, undo/redo history, preedit). Selection lives in Frame.
+    using EditState = ime::ImeEditableState;
     std::map<std::string, EditState, std::less<>> m_edits;
     std::string m_focused_edit{};
+    // Host IME service (backend, composition state, app callbacks).
+    ime::ImeService m_ime{};
+    bool m_window_focused = true;
+    bool m_ime_context_dirty = true;
     // Edit key the app asked to focus on the next frame (Ui::focus_edit).
     std::string m_focus_request{};
     // Focused custom surface (Element::focusable), resolved by key across
@@ -283,6 +290,7 @@ struct AppState final : Ui {
         }
         m_scroll_offsets[k] = applied;
         m_scroll_targets[k] = applied;
+        m_ime_context_dirty = true;
         const double now = glfwGetTime();
         if (m_scroll_next_time <= 0.0 || m_scroll_last_time <= 0.0) {
             m_scroll_last_time = now - m_refresh_interval;
@@ -307,6 +315,7 @@ struct AppState final : Ui {
         }
         m_scroll_offsets_x[k] = applied;
         m_scroll_targets_x[k] = applied;
+        m_ime_context_dirty = true;
         const double now = glfwGetTime();
         if (m_scroll_next_time <= 0.0 || m_scroll_last_time <= 0.0) {
             m_scroll_last_time = now - m_refresh_interval;
@@ -859,6 +868,9 @@ struct AppState final : Ui {
         return it == m_key_index.end() ? Element{} : Element(it->second);
     }
 
+    [[nodiscard]] ime::ImeService* ime() override { return &m_ime; }
+    [[nodiscard]] const ime::ImeService* ime() const override { return &m_ime; }
+
     [[nodiscard]] unsigned long long x11_window() const override { return m_x11_window; }
     [[nodiscard]] void* x11_display() const override { return m_x11_display; }
 
@@ -1072,6 +1084,16 @@ void clear_selection(Frame& frame) {
     selection.focus = 0;
 }
 
+// ── IME integration helpers (defined after notify_text_change) ──────────────
+void ime_sync_focus(AppState& state);
+void ime_update_context(AppState& state);
+void ime_sync_edit_preedit(AppState& state, NodeId node_id, const std::string& key);
+void ime_set_edit_preedit(AppState& state, const ime::ImePreedit& preedit);
+void ime_clear_edit_preedit(AppState& state);
+void ime_commit_edit(AppState& state, std::string_view text);
+bool ime_delete_edit(AppState& state, int offset_chars, int n_chars);
+NodeId ime_surface_node(AppState& state, std::string_view key);
+
 // Drops an active edit/selection and asks for a rebuild when anything changed:
 // the focused node's caret/border live in the frame built while it was focused,
 // so a repaint alone leaves the old input looking selected until the next
@@ -1082,6 +1104,20 @@ bool blur_editing(AppState& state) {
                          state.frame.selection().active ||
                          state.frame.selection().anchor_node != kInvalidNode ||
                          state.frame.selection().focus_node != kInvalidNode;
+    if (!state.m_focused_edit.empty()) {
+        auto it = state.m_edits.find(state.m_focused_edit);
+        if (it != state.m_edits.end()) {
+            ime::ime_editable_clear_preedit(it->second);
+            it->second.anchor = it->second.caret;
+        }
+        state.m_focused_edit.clear();
+        state.m_focused_node = kInvalidNode;
+        clear_selection(state.frame);
+        ime_sync_focus(state);
+        state.m_ime_context_dirty = true;
+        state.m_dirty = true;
+        return true;
+    }
     clear_selection(state.frame);
     state.m_focused_edit.clear();
     state.m_focused_node = kInvalidNode;
@@ -1368,6 +1404,7 @@ void reset_caret_blink(AppState& state) {
     state.m_caret_blink_start = glfwGetTime();
     state.frame.set_caret_visible(true);
     state.m_needs_render = true;
+    state.m_ime_context_dirty = true;
 }
 
 void update_caret_blink(AppState& state) {
@@ -1442,6 +1479,10 @@ void clear_surface_focus(AppState& state) {
     }
     state.m_focused_surface = kInvalidNode;
     state.m_focused_surface_key.clear();
+    if (state.m_focused_edit.empty()) {
+        ime_sync_focus(state);
+        state.m_ime_context_dirty = true;
+    }
 }
 
 void focus_surface_node(AppState& state, NodeId id) {
@@ -1458,6 +1499,8 @@ void focus_surface_node(AppState& state, NodeId id) {
     state.m_focused_node = kInvalidNode;
     clear_selection(state.frame);
     if (changed) state.m_dirty = true;
+    ime_sync_focus(state);
+    state.m_ime_context_dirty = true;
     // The surface draws its own caret; start it visible and restart the phase.
     reset_caret_blink(state);
 }
@@ -1560,7 +1603,12 @@ void apply_focus_request(AppState& state) {
         state.m_focused_node = id;
         node.focused = true;
         node.caret = it->second.caret;
+        it->second.multiline = node.multiline;
+        it->second.anchor = it->second.caret;
+        it->second.history.seal();
         state.m_caret_blink_start = glfwGetTime();
+        ime_sync_focus(state);
+        state.m_ime_context_dirty = true;
         return;
     }
 }
@@ -1584,13 +1632,19 @@ void focus_editable(AppState& state, NodeId id, float x, float y) {
         edit.caret = caret_from_point(state.frame, id, x, y);
     }
     if (edit.caret > edit.text.size()) edit.caret = uint32_t(edit.text.size());
+    edit.multiline = node.multiline;
+    edit.anchor = edit.caret;
+    edit.history.seal();
     node.focused = true;
     node.caret = edit.caret;
     reset_caret_blink(state);
+    ime_sync_focus(state);
+    state.m_ime_context_dirty = true;
     state.m_dirty = true; // focus changes the rendered text/placeholder
 }
 
 void notify_text_change(AppState& state, NodeId id, const std::string& text) {
+    state.m_ime_context_dirty = true;
     if (id == kInvalidNode || id >= state.frame.node_count()) return;
     // Callbacks attached to the editable node AND to any wrapper around it
     // (composite inputs such as field::build or multilineinput) run here:
@@ -1603,6 +1657,303 @@ void notify_text_change(AppState& state, NodeId id, const std::string& text) {
         }
     }
     for (auto& handler : handlers) handler(text);
+}
+
+NodeId ime_surface_node(AppState& state, std::string_view key) {
+    if (key.empty() || state.frame.root() == kInvalidNode) return kInvalidNode;
+    NodeId fallback = kInvalidNode;
+    for (NodeId id = 0; id < state.frame.node_count(); ++id) {
+        const Node& node = state.frame.node(id);
+        if (node.key != key) continue;
+        if (node.focusable) return id;
+        if (fallback == kInvalidNode) fallback = id;
+    }
+    return fallback;
+}
+
+void ime_set_edit_preedit(AppState& state, const ime::ImePreedit& preedit) {
+    if (state.m_focused_edit.empty()) return;
+    auto it = state.m_edits.find(state.m_focused_edit);
+    if (it == state.m_edits.end()) return;
+    AppState::EditState& edit = it->second;
+    ime::ime_editable_apply_preedit(edit, preedit);
+    const NodeId id = focused_node(state);
+    if (id != kInvalidNode) {
+        Node& node = state.frame.node(id);
+        const ime::ImeConfig& cfg = state.m_ime.config();
+        if (cfg.preedit.visible) {
+            ime::ime_editable_apply_node(edit, node, true, cfg.preedit.underline);
+        } else {
+            ime::ime_clear_node_preedit(node);
+        }
+    }
+    state.m_dirty = true;
+    state.m_needs_render = true;
+    state.m_ime_context_dirty = true;
+}
+
+void ime_clear_edit_preedit(AppState& state) {
+    if (state.m_focused_edit.empty()) return;
+    auto it = state.m_edits.find(state.m_focused_edit);
+    if (it == state.m_edits.end()) return;
+    ime::ime_editable_clear_preedit(it->second);
+    const NodeId id = focused_node(state);
+    if (id != kInvalidNode) ime::ime_clear_node_preedit(state.frame.node(id));
+    state.m_dirty = true;
+    state.m_needs_render = true;
+    state.m_ime_context_dirty = true;
+}
+
+void ime_sync_edit_preedit(AppState& state, NodeId node_id, const std::string& key) {
+    if (node_id == kInvalidNode || node_id >= state.frame.node_count()) return;
+    Node& node = state.frame.node(node_id);
+    auto it = state.m_edits.find(key);
+    if (it == state.m_edits.end()) {
+        ime::ime_clear_node_preedit(node);
+        return;
+    }
+    AppState::EditState& edit = it->second;
+    const bool focused = key == state.m_focused_edit;
+    if (focused && state.m_ime.enabled() && state.m_ime.active_client() == key) {
+        const ime::ImeConfig& cfg = state.m_ime.config();
+        if (edit.has_preedit && cfg.preedit.visible) {
+            ime::ime_editable_apply_node(edit, node, true, cfg.preedit.underline);
+        } else {
+            ime::ime_clear_node_preedit(node);
+        }
+    } else {
+        if (edit.has_preedit) ime::ime_editable_clear_preedit(edit);
+        ime::ime_clear_node_preedit(node);
+    }
+}
+
+void ime_commit_edit(AppState& state, std::string_view text) {
+    if (state.m_focused_edit.empty()) return;
+    const NodeId id = focused_node(state);
+    if (id == kInvalidNode) return;
+    auto it = state.m_edits.find(state.m_focused_edit);
+    if (it == state.m_edits.end()) return;
+    AppState::EditState& edit = it->second;
+    Node& node = state.frame.node(id);
+    edit.multiline = node.multiline;
+    if (has_selection(state.frame, id)) {
+        const TextSelection& selection = state.frame.selection();
+        const uint32_t start =
+            std::min(selection.start(), uint32_t(edit.text.size()));
+        const uint32_t end = std::min(selection.end(), uint32_t(edit.text.size()));
+        edit.anchor = start;
+        edit.caret = end;
+    } else {
+        edit.anchor = edit.caret;
+    }
+    if (!ime::ime_editable_commit(edit, text, true, "ime")) return;
+    clear_selection(state.frame);
+    ime::ime_editable_clear_preedit(edit);
+    edit.anchor = edit.caret;
+    node.caret = edit.caret;
+    notify_text_change(state, id, edit.text);
+    state.m_dirty = true;
+    state.m_needs_render = true;
+    state.m_ime_context_dirty = true;
+    reset_caret_blink(state);
+}
+
+bool ime_delete_edit(AppState& state, int offset_chars, int n_chars) {
+    if (state.m_focused_edit.empty()) return false;
+    const NodeId id = focused_node(state);
+    if (id == kInvalidNode) return false;
+    auto it = state.m_edits.find(state.m_focused_edit);
+    if (it == state.m_edits.end()) return false;
+    AppState::EditState& edit = it->second;
+    if (!ime::ime_editable_delete_surrounding(edit, offset_chars, n_chars)) return false;
+    clear_selection(state.frame);
+    edit.anchor = edit.caret;
+    state.frame.node(id).caret = edit.caret;
+    notify_text_change(state, id, edit.text);
+    state.m_dirty = true;
+    state.m_needs_render = true;
+    state.m_ime_context_dirty = true;
+    reset_caret_blink(state);
+    return true;
+}
+
+void ime_sync_focus(AppState& state) {
+    std::string desired;
+    bool edit_client = false;
+    if (state.m_window_focused && state.m_ime.enabled()) {
+        if (!state.m_focused_edit.empty()) {
+            const NodeId id = focused_node(state);
+            if (id != kInvalidNode && state.frame.node(id).ime_enabled) {
+                desired = state.m_focused_edit;
+                edit_client = true;
+            }
+        } else if (state.m_focused_surface != kInvalidNode &&
+                   state.m_focused_surface < state.frame.node_count()) {
+            const Node& node = state.frame.node(state.m_focused_surface);
+            if (node.ime_enabled && node.focusable && !node.key.empty()) {
+                desired = node.key;
+            }
+        }
+    }
+    if (desired == state.m_ime.active_client()) {
+        if (desired.empty() && state.m_ime.has_client()) state.m_ime.blur_client();
+        return;
+    }
+    if (desired.empty()) {
+        if (state.m_ime.has_client()) state.m_ime.blur_client();
+        return;
+    }
+    if (edit_client) {
+        ime::ImeClientCallbacks callbacks;
+        callbacks.on_preedit = [&state](const ime::ImePreedit& preedit) {
+            ime_set_edit_preedit(state, preedit);
+        };
+        callbacks.on_preedit_clear = [&state] { ime_clear_edit_preedit(state); };
+        callbacks.on_commit = [&state](std::string_view text) {
+            ime_commit_edit(state, text);
+        };
+        callbacks.on_delete_surrounding = [&state](int offset_chars, int n_chars) {
+            return ime_delete_edit(state, offset_chars, n_chars);
+        };
+        callbacks.on_reset = [&state] { ime_clear_edit_preedit(state); };
+        state.m_ime.focus_client(desired, std::move(callbacks));
+    } else {
+        const std::string client = desired;
+        ime::ImeClientCallbacks callbacks;
+        callbacks.on_preedit = [&state](const ime::ImePreedit&) {
+            state.m_dirty = true;
+            state.m_needs_render = true;
+        };
+        callbacks.on_preedit_clear = [&state] {
+            state.m_dirty = true;
+            state.m_needs_render = true;
+        };
+        callbacks.on_commit = [&state, client](std::string_view text) {
+            const NodeId id = ime_surface_node(state, client);
+            if (id != kInvalidNode) {
+                const NodeImeState* ims = node_ime(state.frame.node(id));
+                if (ims && ims->on_commit) ims->on_commit(text);
+            }
+            state.m_dirty = true;
+            state.m_ime_context_dirty = true;
+        };
+        callbacks.on_delete_surrounding = [&state, client](int offset_chars,
+                                                          int n_chars) -> bool {
+            const NodeId id = ime_surface_node(state, client);
+            if (id == kInvalidNode) return false;
+            const NodeImeState* ims = node_ime(state.frame.node(id));
+            const bool handled =
+                ims && ims->on_delete_surrounding
+                    ? ims->on_delete_surrounding(offset_chars, n_chars)
+                    : false;
+            if (handled) {
+                state.m_dirty = true;
+                state.m_ime_context_dirty = true;
+            }
+            return handled;
+        };
+        callbacks.on_reset = [&state, client] {
+            const NodeId id = ime_surface_node(state, client);
+            if (id != kInvalidNode) {
+                const NodeImeState* ims = node_ime(state.frame.node(id));
+                if (ims && ims->on_reset) ims->on_reset();
+            }
+            state.m_dirty = true;
+            state.m_needs_render = true;
+        };
+        state.m_ime.focus_client(desired, std::move(callbacks));
+    }
+    state.m_ime_context_dirty = true;
+}
+
+void ime_update_context(AppState& state) {
+    if (!state.m_ime_context_dirty) return;
+    state.m_ime_context_dirty = false;
+    if (!state.m_ime.has_client() || !state.m_window_focused) return;
+    const std::string client(state.m_ime.active_client());
+
+    int window_x = 0, window_y = 0;
+    if (state.m_window) glfwGetWindowPos(state.m_window, &window_x, &window_y);
+    const float scale = state.m_scale > 0.0f ? state.m_scale : 1.0f;
+
+    if (!state.m_focused_edit.empty() && client == state.m_focused_edit) {
+        const NodeId id = focused_node(state);
+        auto it = state.m_edits.find(state.m_focused_edit);
+        if (id == kInvalidNode || it == state.m_edits.end()) return;
+        AppState::EditState& edit = it->second;
+        const Node& node = state.frame.node(id);
+        uint32_t anchor = edit.caret;
+        const TextSelection& selection = state.frame.selection();
+        if (selection.active && selection.single_node() && selection.anchor_node == id) {
+            anchor = std::min(selection.anchor, uint32_t(edit.text.size()));
+        }
+        ime::ImeEditableState snapshot;
+        snapshot.text = edit.text;
+        snapshot.caret = std::min(edit.caret, uint32_t(edit.text.size()));
+        snapshot.anchor = std::min(anchor, uint32_t(edit.text.size()));
+        state.m_ime.set_surrounding_text(ime::ime_editable_surrounding(
+            snapshot, state.m_ime.config().max_surrounding_chars));
+
+        const float inner_w =
+            std::max(0.0f, node.rect.w - node.style.padding.left -
+                               node.style.padding.right - node.style.border_width * 2.0f);
+        txt::TextProps props =
+            txt::props_from_style(node.style, node.resolved_font_size, node.text);
+        props.runs = node.runs;
+        const txt::Layout& layout = txt::layout(node.font, props, node.text, inner_w);
+        const txt::CaretPosition caret_pos =
+            txt::caret_position(layout, snapshot.caret);
+        float local_x = node.rect.x + node.style.padding.left +
+                        node.style.border_width + node.style.text_offset_x + caret_pos.x;
+        const float local_y = node.rect.y + node.style.padding.top +
+                              node.style.border_width + node.style.text_offset_y +
+                              float(caret_pos.line) * layout.line_height;
+        if (edit.has_preedit && !edit.preedit.text.empty()) {
+            const uint32_t cursor = std::min(edit.preedit.cursor,
+                                             uint32_t(edit.preedit.text.size()));
+            if (cursor > 0) {
+                local_x += txt::measure(node.font, props,
+                                        edit.preedit.text.substr(0, cursor), inner_w)
+                               .width;
+            }
+        }
+        ime::ImeRect rect;
+        rect.x = (float(window_x) + local_x) * scale;
+        rect.y = (float(window_y) + local_y) * scale;
+        rect.w = scale;
+        rect.h = std::max(1.0f, layout.line_height) * scale;
+        state.m_ime.set_cursor_rect(rect);
+        return;
+    }
+
+    const NodeId surf = ime_surface_node(state, client);
+    if (surf == kInvalidNode) return;
+    const Node& node = state.frame.node(surf);
+    float rx = node.rect.x, ry = node.rect.y, rw = node.rect.w, rh = node.rect.h;
+    const NodeImeState* surface_ime = node_ime(node);
+    if (surface_ime && surface_ime->on_cursor_rect) {
+        float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
+        if (surface_ime->on_cursor_rect(x, y, w, h)) {
+            rx = x;
+            ry = y;
+            rw = w;
+            rh = h;
+        }
+    }
+    ime::ImeRect rect;
+    rect.x = (float(window_x) + rx) * scale;
+    rect.y = (float(window_y) + ry) * scale;
+    rect.w = std::max(1.0f, rw) * scale;
+    rect.h = std::max(1.0f, rh) * scale;
+    state.m_ime.set_cursor_rect(rect);
+    if (surface_ime && surface_ime->on_surrounding_text) {
+        std::string text;
+        uint32_t cursor = 0, anchor = 0;
+        if (surface_ime->on_surrounding_text(text, cursor, anchor)) {
+            state.m_ime.set_surrounding_text(
+                ime::ImeSurroundingText{std::move(text), cursor, anchor});
+        }
+    }
 }
 
 std::string extract_selection_text(const Frame& frame, const TextSelection& sel) {
@@ -1705,6 +2056,7 @@ void sync_editable(AppState& state, NodeId id) {
         auto [it, inserted] = state.m_edits.try_emplace(key);
         AppState::EditState& edit = it->second;
         if (inserted) edit.text = node.text_placeholder ? "" : node.text;
+        edit.multiline = node.multiline;
 
         const bool focused = key == state.m_focused_edit;
         if (focused) state.m_focused_node = id;
@@ -1714,6 +2066,9 @@ void sync_editable(AppState& state, NodeId id) {
         node.focused = focused;
         node.caret = focused ? edit.caret : 0;
         if (node.caret > node.text.size()) node.caret = uint32_t(node.text.size());
+        // Mirror the service preedit (or clear it) into the node the renderer
+        // reads; unfocused fields drop any stale preedit state.
+        ime_sync_edit_preedit(state, id, key);
 
         TextSelection& selection = state.frame.selection();
         if (selection.anchor_node == id)
@@ -3498,6 +3853,19 @@ int App::run(const WindowOptions& options, const Theme& theme,
 
     glfwSetWindowUserPointer(window, &state);
 
+    // IME configuration is data-driven: BAMBOO_IME_CONFIG (JSON) + BAMBOO_IME*
+    // environment overrides; defaults live in bamboo::ime::defaults.
+    {
+        ime::ImeConfig ime_config;
+        std::string ime_cfg_error;
+        if (!ime::ImeConfig::load_from_env(ime_config, &ime_cfg_error)) {
+            BAMBOO_WARN("ime: config error (%s); using defaults",
+                        ime_cfg_error.c_str());
+            ime_config = ime::ImeConfig::defaults();
+        }
+        state.m_ime.configure(ime_config);
+    }
+
     const auto text_begin = std::chrono::steady_clock::now();
     if (!txt::init()) {
         BAMBOO_WARN("Text stack has no default font; text nodes will be empty");
@@ -3753,7 +4121,9 @@ int App::run(const WindowOptions& options, const Theme& theme,
                     if (auto it = st->m_edits.find(st->m_focused_edit);
                         it != st->m_edits.end()) {
                         it->second.caret = selection.focus;
+                        it->second.anchor = selection.anchor;
                         st->frame.node(selection.focus_node).caret = selection.focus;
+                        st->m_ime_context_dirty = true;
                     }
                 }
                 st->m_needs_render = true;
@@ -4286,12 +4656,17 @@ int App::run(const WindowOptions& options, const Theme& theme,
         if (node.scroll_animating) st->m_scroll_active = true;
         st->m_needs_render = true;
     });
-    // Losing focus ends an autoscroll session: the pointer is no longer over
-    // the window and the page must not keep moving on its own.
+    // Losing focus ends an autoscroll session and blurs the IME client; the
+    // pointer is no longer over the window and the page must not keep moving.
     glfwSetWindowFocusCallback(window, [](GLFWwindow* w, int focused) {
-        if (focused) return;
         auto* st = state_of(w);
-        if (st->m_autoscroll_active) stop_autoscroll(*st);
+        st->m_window_focused = focused != GLFW_FALSE;
+        if (!st->m_window_focused) {
+            if (st->m_autoscroll_active) stop_autoscroll(*st);
+        }
+        st->m_ime_context_dirty = true;
+        if (!st->m_window_focused) st->m_dirty = true;
+        ime_sync_focus(*st);
     });
     glfwSetCharCallback(window, [](GLFWwindow* w, unsigned int codepoint) {
         // Ctrl/Super+key chords are commands, not text: GLFW still delivers
@@ -4308,6 +4683,9 @@ int App::run(const WindowOptions& options, const Theme& theme,
         // A captured global shortcut swallows the text it would have produced
         // until the next key event starts a new text phase.
         if (st->m_suppress_char) return;
+        // While an IME composition is active, raw characters never reach the
+        // field or surface; committed text arrives through the IME callback.
+        if (st->m_ime.composing()) return;
         if (st->m_focused_surface != kInvalidNode &&
             offer_char_to_surface(*st, codepoint)) {
             return;
@@ -4318,12 +4696,19 @@ int App::run(const WindowOptions& options, const Theme& theme,
         if (node_id == kInvalidNode || it == st->m_edits.end()) return;
 
         AppState::EditState& edit = it->second;
+        edit.multiline = st->frame.node(node_id).multiline;
+        edit.history.push({edit.text, edit.caret, edit.caret}, "type");
         if (has_selection(st->frame, node_id)) erase_selection(*st, node_id, edit);
+        if (edit.overwrite && edit.caret < edit.text.size()) {
+            const uint32_t next = next_byte(edit.text, edit.caret);
+            edit.text.erase(edit.caret, next - edit.caret);
+        }
 
         std::string encoded;
         append_utf8(encoded, codepoint);
         edit.text.insert(edit.caret, encoded);
         edit.caret += uint32_t(encoded.size());
+        edit.anchor = edit.caret;
         clear_selection(st->frame);
         notify_text_change(*st, node_id, edit.text);
         st->m_dirty = true;
@@ -4361,6 +4746,30 @@ int App::run(const WindowOptions& options, const Theme& theme,
             // Esc stops autoscroll and does not also close the window.
             stop_autoscroll(*st);
             return;
+        }
+        // IME routing runs before global shortcuts, surfaces and fields:
+        // consumed composition keys never trigger app shortcuts or insert raw
+        // characters. Navigation/edit keys the engine declines pass through.
+        if (!st->m_focused_edit.empty() || st->m_focused_surface != kInvalidNode) {
+            ime_sync_focus(*st);
+            ime::ImeKeyEvent ime_event;
+            ime_event.key = key;
+            ime_event.scancode = scancode;
+            ime_event.action = action;
+            ime_event.mods = mods;
+#if defined(__linux__)
+            ime_event.keyval =
+                ime::keyval_from_x11_display(st->m_x11_display, scancode, mods);
+#endif
+            if (ime_event.keyval == 0) {
+                ime_event.keyval = ime::keyval_from_key(key, mods);
+            }
+            const ime::ImeKeyResult ime_result = st->m_ime.process_key_event(ime_event);
+            if (ime_result.handled) {
+                st->m_suppress_char = ime_result.suppress_text;
+                st->m_ime_context_dirty = true;
+                return;
+            }
         }
         // Application-level hooks run in the capture phase: before surfaces,
         // editable fields and the core editing shortcuts. Returning handled
@@ -4440,10 +4849,35 @@ int App::run(const WindowOptions& options, const Theme& theme,
         const auto it = st->m_edits.find(st->m_focused_edit);
         if (node_id == kInvalidNode || it == st->m_edits.end()) return;
         AppState::EditState& edit = it->second;
+        edit.multiline = st->frame.node(node_id).multiline;
         bool changed = false;
         bool text_changed = false;
+        auto record_history = [&](std::string_view token) {
+            edit.history.push({edit.text, edit.caret, edit.caret}, token);
+        };
+        auto apply_history = [&](bool redo) -> bool {
+            const bool ok = redo ? ime::ime_editable_redo(edit)
+                                 : ime::ime_editable_undo(edit);
+            if (!ok) return false;
+            clear_selection(st->frame);
+            if (edit.anchor != edit.caret) {
+                selection.anchor_node = node_id;
+                selection.focus_node = node_id;
+                selection.anchor = edit.anchor;
+                selection.focus = edit.caret;
+                selection.active = true;
+            }
+            st->frame.node(node_id).caret = edit.caret;
+            ime::ime_clear_node_preedit(st->frame.node(node_id));
+            notify_text_change(*st, node_id, edit.text);
+            st->m_dirty = true;
+            st->m_needs_render = true;
+            reset_caret_blink(*st);
+            return true;
+        };
         auto move_caret = [&](uint32_t target) {
             if (target == edit.caret) return;
+            edit.history.seal();
             if ((mods & GLFW_MOD_SHIFT) != 0) {
                 if (!selection.active || !selection.single_node() ||
                     selection.anchor_node != node_id) {
@@ -4457,6 +4891,7 @@ int App::run(const WindowOptions& options, const Theme& theme,
                 clear_selection(st->frame);
             }
             edit.caret = target;
+            edit.anchor = target;
             st->frame.node(node_id).caret = target;
             changed = true;
         };
@@ -4465,11 +4900,21 @@ int App::run(const WindowOptions& options, const Theme& theme,
             // System editing shortcuts. Global policy and the focused node's
             // own mask are both checked, so one input can opt out of Ctrl+A
             // without disabling it for the rest of the app.
+            if (key == GLFW_KEY_Z) {
+                apply_history((mods & GLFW_MOD_SHIFT) != 0);
+                return;
+            }
+            if (key == GLFW_KEY_Y) {
+                apply_history(true);
+                return;
+            }
             if (key == GLFW_KEY_A) {
                 if (shortcut_allowed(st->frame, node_id, Shortcut::SelectAll)) {
                     select_all(*st, node_id, edit);
                     edit.caret = uint32_t(edit.text.size());
+                    edit.anchor = 0;
                     st->frame.node(node_id).caret = edit.caret;
+                    edit.history.seal();
                     reset_caret_blink(*st);
                 }
                 return;
@@ -4479,7 +4924,9 @@ int App::run(const WindowOptions& options, const Theme& theme,
                     has_selection(st->frame, node_id)) {
                     const std::string copy = selected_text(*st, node_id);
                     if (!copy.empty()) glfwSetClipboardString(w, copy.c_str());
+                    record_history("");
                     erase_selection(*st, node_id, edit);
+                    edit.anchor = edit.caret;
                     notify_text_change(*st, node_id, edit.text);
                     st->m_dirty = true;
                     text_changed = true;
@@ -4490,6 +4937,7 @@ int App::run(const WindowOptions& options, const Theme& theme,
             if (key == GLFW_KEY_V) {
                 if (shortcut_allowed(st->frame, node_id, Shortcut::Paste)) {
                     if (const char* clipboard = glfwGetClipboardString(w); clipboard && *clipboard) {
+                        record_history("");
                         if (has_selection(st->frame, node_id)) {
                             erase_selection(*st, node_id, edit);
                         }
@@ -4497,6 +4945,7 @@ int App::run(const WindowOptions& options, const Theme& theme,
                             clipboard, st->frame.node(node_id).multiline);
                         edit.text.insert(edit.caret, paste);
                         edit.caret += uint32_t(paste.size());
+                        edit.anchor = edit.caret;
                         clear_selection(st->frame);
                         notify_text_change(*st, node_id, edit.text);
                         st->m_dirty = true;
@@ -4510,12 +4959,18 @@ int App::run(const WindowOptions& options, const Theme& theme,
         }
 
         switch (key) {
+            case GLFW_KEY_INSERT:
+                edit.overwrite = !edit.overwrite;
+                st->m_needs_render = true;
+                return;
             case GLFW_KEY_BACKSPACE:
                 if (has_selection(st->frame, node_id)) {
+                    record_history("erase");
                     erase_selection(*st, node_id, edit);
                     changed = true;
                     text_changed = true;
                 } else if (edit.caret > 0) {
+                    record_history("erase");
                     const uint32_t previous = previous_byte(edit.text, edit.caret);
                     edit.text.erase(previous, edit.caret - previous);
                     edit.caret = previous;
@@ -4525,10 +4980,12 @@ int App::run(const WindowOptions& options, const Theme& theme,
                 break;
             case GLFW_KEY_DELETE:
                 if (has_selection(st->frame, node_id)) {
+                    record_history("erase");
                     erase_selection(*st, node_id, edit);
                     changed = true;
                     text_changed = true;
                 } else if (edit.caret < edit.text.size()) {
+                    record_history("erase");
                     const uint32_t next = next_byte(edit.text, edit.caret);
                     edit.text.erase(edit.caret, next - edit.caret);
                     changed = true;
@@ -4554,6 +5011,7 @@ int App::run(const WindowOptions& options, const Theme& theme,
                     return;
                 }
                 if (!st->frame.node(node_id).multiline) break;
+                record_history("");
                 if (has_selection(st->frame, node_id)) {
                     erase_selection(*st, node_id, edit);
                 }
@@ -4590,6 +5048,7 @@ int App::run(const WindowOptions& options, const Theme& theme,
 
         if (changed) {
             if (text_changed) {
+                edit.anchor = edit.caret;
                 notify_text_change(*st, node_id, edit.text);
                 st->m_dirty = true;
             } else {
@@ -4614,6 +5073,26 @@ int App::run(const WindowOptions& options, const Theme& theme,
     // A run configuration can ask for the inspector without touching app code.
     if (devtools::enabled()) devtools::open();
 
+    // Start the selected IME backend (IBus/XIM/fake/none). Failure falls back
+    // to auto/none inside ImeService, so normal typing always keeps working.
+    {
+        state.m_ime.set_wake_callback([] { glfwPostEmptyEvent(); });
+        ime::ImeHostContext host;
+        host.x11_display = state.m_x11_display;
+        host.x11_window = state.m_x11_window;
+        std::string ime_start_error;
+        const bool ime_ok = state.m_ime.start(host, &ime_start_error);
+        if (!ime_ok) {
+            BAMBOO_WARN("ime: start failed (%s); continuing without IME",
+                        ime_start_error.c_str());
+        } else if (!ime_start_error.empty()) {
+            BAMBOO_WARN("ime: %s", ime_start_error.c_str());
+        } else if (state.m_ime.started()) {
+            BAMBOO_INFO("ime: backend '%s' active",
+                        std::string(state.m_ime.backend_name()).c_str());
+        }
+    }
+
     bool gpu_ready = false;
     bool was_iconified = false;
     while (!glfwWindowShouldClose(window)) {
@@ -4621,6 +5100,15 @@ int App::run(const WindowOptions& options, const Theme& theme,
         state.pump_xi_events();
 #endif
         glfwPollEvents();
+        // Drain backend worker events (commit/preedit/candidates), keep the
+        // active client/focus in sync and refresh surrounding/cursor context.
+        if (state.m_ime.poll()) {
+            state.m_dirty = true;
+            state.m_ime_context_dirty = true;
+        }
+        if (state.m_scroll_active) state.m_ime_context_dirty = true;
+        ime_sync_focus(state);
+        ime_update_context(state);
         {
             const bool iconified = glfwGetWindowAttrib(window, GLFW_ICONIFIED) != 0;
             if (iconified && !was_iconified && gpu_ready) state.m_renderer.trim_memory();
@@ -5214,6 +5702,9 @@ int App::run(const WindowOptions& options, const Theme& theme,
             state.m_dirty = false;
             state.m_scroll_window_changed = false;
             state.m_reflow = false;
+            // Layout/rects may have moved the caret: refresh IME context.
+            state.m_ime_context_dirty = true;
+            ime_update_context(state);
             // Moving the highlight rebuilds the chrome, so it needs another
             // pass rather than just another paint.
             if (inspector_moved) state.m_dirty = true;
@@ -5495,6 +5986,7 @@ int App::run(const WindowOptions& options, const Theme& theme,
     }
 
     // Release everything that points into module code before it is unmapped.
+    state.m_ime.stop();
     if (state.m_hot) {
         detach_module_state(state);
         state.m_hot.reset();

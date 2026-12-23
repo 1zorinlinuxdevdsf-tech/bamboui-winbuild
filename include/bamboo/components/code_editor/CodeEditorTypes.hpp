@@ -377,6 +377,9 @@ struct CodeEditorProps {
     // both, Enter between a pair expands). Hosts customize the rule table
     // per editor via set/add_editor_autopair*; this only toggles it.
     bool auto_pair = true;
+    // When false the host IME service ignores composition/commit for this
+    // editor surface; normal keyboard input is unchanged either way.
+    bool ime_enabled = true;
     // Legacy flags kept for source compatibility with the previous editor;
     // the editor's own selection model supersedes them.
     bool selectable = true;

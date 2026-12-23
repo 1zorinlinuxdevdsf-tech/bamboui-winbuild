@@ -72,6 +72,27 @@ row.child(slider::build(vol));
 
 Los inputs siguen la misma idea con texto: el campo edita un buffer del host y avisa con `on_text_change` antes del siguiente build, así que quien filtra (la búsqueda de la galería) reacciona con el valor fresco.
 
+## IME y estado del host
+
+El servicio IME (`bamboo::ime::ImeService`) y el buffer de edición viven en
+`AppState` (`src/core/app.cpp`), no en la vista: sobreviven a rebuilds y a
+hot-reload, y se consultan con `ui.ime()` (`Ui::ime()` devuelve `nullptr` en
+hosts headless que no lo conectan). El texto en composición (preedit),
+`composing()`, `active_client()`, `candidates()` y `capabilities()` salen del
+servicio; el preedit visible se espeja en `Node::ime_state` para el renderer y
+en el `code_editor` se lee con `ui.ime()->preedit_for(editor_name)`.
+
+Los campos editables guardan texto, caret, selección, modo overwrite,
+historial undo/redo (`ImeEditHistory`, con coalescing por token) y preedit en
+`ime::ImeEditableState` (`include/bamboo/ime/ImeText.hpp`); las operaciones
+`ime_editable_commit`, `ime_editable_delete_surrounding`,
+`ime_editable_undo/redo` y `ime_editable_surrounding` son las mismas que usa
+el host y las que se prueban headless. La configuración se carga al arrancar
+(`ImeConfig::load_from_env`) y no depende del estado de la vista; las apps
+pueden escuchar `ui.ime()->set_on_event`/`set_on_commit`/`set_on_preedit` para
+volcar eventos a `State` o a su propio modelo. El detalle de arquitectura,
+reglas de teclado y límites está en [Entrada IME](input-ime.md).
+
 ## Dónde NO guardar estado
 
 - En un static o un global del fichero de la vista: muere o se reinicia con el módulo recargable, y es la causa número uno de «se me reseteó todo al guardar».

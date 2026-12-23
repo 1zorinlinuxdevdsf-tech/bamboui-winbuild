@@ -8,6 +8,7 @@
 #include <bamboo/ui/style.hpp>
 #include <bamboo/ui/scroll.hpp>
 #include <bamboo/ui/theme.hpp>
+#include <algorithm>
 #include <functional>
 #include <initializer_list>
 #include <string>
@@ -579,6 +580,67 @@ public:
     }
     Element& text_placeholder(bool value = true) {
         detail::frame().node(m_id).text_placeholder = value;
+        return *this;
+    }
+
+    // ── IME (Input Method Editor) integration ───────────────────────────────
+    // Per-field opt-out: components default to true so the host service can
+    // route composition/commit here. Setting false leaves normal typing intact.
+    Element& ime_enabled(bool value = true) {
+        detail::frame().node(m_id).ime_enabled = value;
+        return *this;
+    }
+    // Inline preedit overlay consumed by the text renderer (editable nodes and
+    // tests). `cursor` is a UTF-8 byte offset inside `text`.
+    Element& ime_preedit(std::string_view text, uint32_t cursor = 0,
+                         bool underline = true) {
+        Node& n = detail::frame().node(m_id);
+        NodeImeState& ims = ensure_node_ime(n);
+        ims.preedit_text = std::string(text);
+        ims.preedit_cursor = std::min(cursor, uint32_t(ims.preedit_text.size()));
+        ims.preedit_visible = !ims.preedit_text.empty();
+        ims.preedit_underline = underline;
+        if (!ims.preedit_visible) {
+            ims.preedit_text.clear();
+            ims.preedit_cursor = 0;
+        }
+        return *this;
+    }
+    Element& clear_ime_preedit() {
+        Node& n = detail::frame().node(m_id);
+        if (!n.ime_state) return *this;
+        NodeImeState& ims = *n.ime_state;
+        ims.preedit_text.clear();
+        ims.preedit_cursor = 0;
+        ims.preedit_has_selection = false;
+        ims.preedit_selection_start = 0;
+        ims.preedit_selection_end = 0;
+        ims.preedit_visible = false;
+        ims.preedit_underline = false;
+        return *this;
+    }
+    // Surface IME hooks (focusable components own their buffer/selection).
+    Element& on_ime_commit(std::function<void(std::string_view)> fn) {
+        ensure_node_ime(detail::frame().node(m_id)).on_commit = std::move(fn);
+        return *this;
+    }
+    Element& on_ime_delete_surrounding(std::function<bool(int, int)> fn) {
+        ensure_node_ime(detail::frame().node(m_id)).on_delete_surrounding =
+            std::move(fn);
+        return *this;
+    }
+    Element& on_ime_reset(std::function<void()> fn) {
+        ensure_node_ime(detail::frame().node(m_id)).on_reset = std::move(fn);
+        return *this;
+    }
+    Element& on_ime_cursor_rect(std::function<bool(float&, float&, float&, float&)> fn) {
+        ensure_node_ime(detail::frame().node(m_id)).on_cursor_rect = std::move(fn);
+        return *this;
+    }
+    Element& on_ime_surrounding_text(
+        std::function<bool(std::string&, uint32_t&, uint32_t&)> fn) {
+        ensure_node_ime(detail::frame().node(m_id)).on_surrounding_text =
+            std::move(fn);
         return *this;
     }
 

@@ -221,6 +221,26 @@ struct CssHoverTransition {
 // Running FLIP animation state, owned by FlipTracker/Node (defined in Flip.hpp).
 struct FlipRun;
 
+// Optional per-node IME data, heap-allocated only for nodes touched by IME
+// (preedit overlay or focusable-surface hooks). Keeping it out of Node's
+// inline footprint preserves the retained-scene node size budget; recycled
+// nodes retain the allocation so steady-state frames do not allocate.
+struct NodeImeState {
+    std::string preedit_text{};
+    uint32_t preedit_cursor = 0; // UTF-8 byte offset inside preedit_text
+    bool preedit_has_selection = false;
+    uint32_t preedit_selection_start = 0;
+    uint32_t preedit_selection_end = 0;
+    bool preedit_visible = false;
+    bool preedit_underline = false;
+    std::function<void(std::string_view)> on_commit{};
+    std::function<bool(int offset_chars, int n_chars)> on_delete_surrounding{};
+    std::function<void()> on_reset{};
+    std::function<bool(float& x, float& y, float& w, float& h)> on_cursor_rect{};
+    std::function<bool(std::string& text, uint32_t& cursor, uint32_t& anchor)>
+        on_surrounding_text{};
+};
+
 struct Node {
     NodeKind kind = NodeKind::Container;
     Style style{};
@@ -344,6 +364,12 @@ struct Node {
     bool pointer_events_none = false;
     bool focused = false;
     uint32_t caret = 0; // UTF-8 byte offset into text
+    // IME state (host/service managed). Editable nodes render preedit inline
+    // using Theme::ime_preedit* tokens; ime_enabled is set per field by
+    // components (input/multilineinput/code_editor/terminal) and user API.
+    // The heavier preedit text/hooks live in the optional ime_state box.
+    bool ime_enabled = true;
+    std::unique_ptr<NodeImeState> ime_state{};
     std::vector<NodeId> children{};
     NodeId parent = kInvalidNode;
     Rect rect{};
@@ -571,6 +597,13 @@ enum class UpdateMode : uint8_t {
 
 // Per-frame element storage. Nodes are recycled between frames: capacity is
 // retained, so steady-state frames do not allocate.
+inline NodeImeState& ensure_node_ime(Node& node) {
+    if (!node.ime_state) node.ime_state = std::make_unique<NodeImeState>();
+    return *node.ime_state;
+}
+
+inline const NodeImeState* node_ime(const Node& node) { return node.ime_state.get(); }
+
 class Frame {
 public:
     void begin(float width, float height, uint32_t generation);

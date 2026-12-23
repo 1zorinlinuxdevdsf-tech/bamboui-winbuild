@@ -1952,14 +1952,42 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
     }
 
     if (node.kind == NodeKind::Text && (!node.text.empty() || node.editable)) {
+        // Inline IME preedit: compose the display string so the composition is
+        // drawn at the caret and pushes the following text instead of
+        // overlapping it. Editable nodes from input/multilineinput have no
+        // rich runs; surfaces (code editor) render their own preedit runs.
+        const NodeImeState* ims =
+            (node.editable && node.focused) ? node_ime(node) : nullptr;
+        const bool has_preedit = ims && ims->preedit_visible &&
+                                 !ims->preedit_text.empty() && node.runs.empty();
+        std::string preedit_display{};
+        std::string_view display_text = node.text;
+        uint32_t display_caret = node.caret;
+        uint32_t preedit_begin = 0;
+        uint32_t preedit_end = 0;
+        uint32_t preedit_insert_at = 0;
+        if (has_preedit) {
+            const uint32_t insert_at = std::min(node.caret, uint32_t(node.text.size()));
+            preedit_insert_at = insert_at;
+            preedit_display.reserve(node.text.size() + ims->preedit_text.size());
+            preedit_display.append(node.text, 0, insert_at);
+            preedit_begin = uint32_t(preedit_display.size());
+            preedit_display += ims->preedit_text;
+            preedit_end = uint32_t(preedit_display.size());
+            preedit_display.append(node.text, insert_at, std::string::npos);
+            display_text = preedit_display;
+            const uint32_t pcursor =
+                std::min(ims->preedit_cursor, uint32_t(ims->preedit_text.size()));
+            display_caret = insert_at + pcursor;
+        }
         txt::TextProps props =
-            txt::props_from_style(style, node.resolved_font_size, node.text);
-        props.runs = node.runs;
+            txt::props_from_style(style, node.resolved_font_size, display_text);
+        if (!has_preedit) props.runs = node.runs;
         const float inner_w = std::max(
             0.0f, box.w - style.padding.left - style.padding.right - style.border_width * 2.0f);
 
         const txt::Layout& layout =
-            cached_text(frame, id, node.font, props, node.text, inner_w);
+            cached_text(frame, id, node.font, props, display_text, inner_w);
         const float base_x = box.x + style.padding.left + style.border_width +
                              style.text_offset_x;
         const float base_y = box.y + style.padding.top + style.border_width +
@@ -2034,6 +2062,15 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
                 sel_hi = UINT32_MAX;
                 in_selection = true;
             }
+            if (in_selection && has_preedit) {
+                const uint32_t shift = uint32_t(ims->preedit_text.size());
+                auto map_offset = [&](uint32_t offset) -> uint32_t {
+                    if (offset == UINT32_MAX) return offset;
+                    return offset > preedit_insert_at ? offset + shift : offset;
+                };
+                sel_lo = map_offset(sel_lo);
+                if (sel_hi != UINT32_MAX) sel_hi = map_offset(sel_hi);
+            }
         }
         if (in_selection) {
             for (size_t li = 0; li < layout.lines.size(); ++li) {
@@ -2103,7 +2140,7 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
             emit_filled_polygon(verts, 4.0f, sc.r / 255.0f, sc.g / 255.0f,
                                 sc.b / 255.0f, sc.a / 255.0f, clip, has_clip, tris);
         }
-        const txt::CaretPosition caret_position = txt::caret_position(layout, node.caret);
+        const txt::CaretPosition caret_position = txt::caret_position(layout, display_caret);
         uint32_t text_grad_id = 0;
         if (paint_style.text_gradient && paint_style.gradient.enabled && !node.text.empty()) {
             const size_t base = m_text_gradients.size();
@@ -2170,6 +2207,49 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
             const float line_top = base_y + float(i) * layout.line_height;
             const float baseline = line_top + line.baseline;
 
+            // Preedit background / selection / underline geometry for this line
+            // (colors are theme tokens; no literal colors here).
+            float preedit_x0 = 0.0f, preedit_x1 = 0.0f, preedit_sel_x0 = 0.0f,
+                  preedit_sel_x1 = 0.0f;
+            bool has_line_preedit = false;
+            bool has_line_preedit_sel = false;
+            if (has_preedit) {
+                const uint32_t sel_begin =
+                    ims->preedit_has_selection
+                        ? preedit_begin + std::min(ims->preedit_selection_start,
+                                                   uint32_t(ims->preedit_text.size()))
+                        : 0;
+                const uint32_t sel_end =
+                    ims->preedit_has_selection
+                        ? preedit_begin + std::min(ims->preedit_selection_end,
+                                                   uint32_t(ims->preedit_text.size()))
+                        : 0;
+                for (const auto& glyph : line.glyphs) {
+                    const float gx0 = x + glyph.x;
+                    const float gx1 = gx0 + glyph.advance;
+                    if (glyph.byte >= preedit_begin && glyph.byte < preedit_end) {
+                        if (!has_line_preedit) preedit_x0 = gx0;
+                        preedit_x1 = gx1;
+                        has_line_preedit = true;
+                    }
+                    if (ims->preedit_has_selection && sel_end > sel_begin &&
+                        glyph.byte >= sel_begin && glyph.byte < sel_end) {
+                        if (!has_line_preedit_sel) preedit_sel_x0 = gx0;
+                        preedit_sel_x1 = gx1;
+                        has_line_preedit_sel = true;
+                    }
+                }
+                if (has_line_preedit && theme.ime_preedit_background.visible()) {
+                    fill_rect(preedit_x0, line_top, preedit_x1 - preedit_x0,
+                              layout.line_height, Radius4{2.0f, 2.0f, 2.0f, 2.0f},
+                              theme.ime_preedit_background);
+                }
+                if (has_line_preedit_sel && theme.ime_preedit_selection.visible()) {
+                    fill_rect(preedit_sel_x0, line_top, preedit_sel_x1 - preedit_sel_x0,
+                              layout.line_height, Radius4{2.0f, 2.0f, 2.0f, 2.0f},
+                              theme.ime_preedit_selection);
+                }
+            }
 
             for (const auto& span : line.spans) {
                 const TextRun& run = run_at(span.run);
@@ -2238,7 +2318,12 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
                 instance.uv[1] = entry->v0;
                 instance.uv[2] = entry->u1;
                 instance.uv[3] = entry->v1;
-                write_color(instance.color, color_for(run), op);
+                Color glyph_color = color_for(run);
+                if (has_preedit && glyph.byte >= preedit_begin &&
+                    glyph.byte < preedit_end && theme.ime_preedit.visible()) {
+                    glyph_color = theme.ime_preedit;
+                }
+                write_color(instance.color, glyph_color, op);
                 write_clip(instance.clip, clip, has_clip);
                 instance.params[0] = entry->color ? 1.0f : 0.0f;
                 if (text_grad_id != 0u) instance.params[2] = float(text_grad_id);
@@ -2246,13 +2331,23 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
                 glyphs.push_back(instance);
             }
 
+            if (has_preedit && has_line_preedit && ims->preedit_underline &&
+                theme.ime_preedit_underline.visible()) {
+                fill_rect(preedit_x0, baseline + 1.5f, preedit_x1 - preedit_x0, 1.5f,
+                          Radius4{0.5f, 0.5f, 0.5f, 0.5f},
+                          theme.ime_preedit_underline);
+            }
+
+            const Color caret_color =
+                has_preedit && theme.ime_preedit.visible() ? theme.ime_preedit
+                                                           : text_color;
             if (node.editable && node.focused && frame.caret_visible() &&
                 i == caret_position.line) {
                 const float caret_w = 1.0f;
                 const float caret_h = std::max(1.0f, layout.line_height - 4.0f);
                 const float caret_x = snap_pixel(x + caret_position.x, scale);
                 const float caret_y = snap_pixel(line_top + 2.0f, scale);
-                fill_rect(caret_x, caret_y, caret_w, caret_h, Radius4{}, text_color);
+                fill_rect(caret_x, caret_y, caret_w, caret_h, Radius4{}, caret_color);
             }
         }
 
@@ -2262,7 +2357,10 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
             const float caret_h = std::max(1.0f, props.size * 1.2f - 4.0f);
             const float caret_x = snap_pixel(base_x, scale);
             const float caret_y = snap_pixel(base_y + 2.0f, scale);
-            fill_rect(caret_x, caret_y, caret_w, caret_h, Radius4{}, text_color);
+            const Color caret_color =
+                has_preedit && theme.ime_preedit.visible() ? theme.ime_preedit
+                                                           : text_color;
+            fill_rect(caret_x, caret_y, caret_w, caret_h, Radius4{}, caret_color);
         }
     }
 
@@ -3322,6 +3420,15 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
                 combine(n.editable ? 1 : 0);
                 combine(n.focused ? 1 : 0);
                 combine(uint64_t(n.caret));
+                if (const NodeImeState* ims = node_ime(n)) {
+                    combines(ims->preedit_text);
+                    combine(uint64_t(ims->preedit_cursor));
+                    combine(ims->preedit_visible ? 1 : 0);
+                    combine(ims->preedit_underline ? 1 : 0);
+                    combine(ims->preedit_has_selection ? 1 : 0);
+                    combine(uint64_t(ims->preedit_selection_start));
+                    combine(uint64_t(ims->preedit_selection_end));
+                }
                 combines(n.key);
                 combine(uint64_t(n.children.size()));
                 combine(uint32_t(n.shape_paint.kind));

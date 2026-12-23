@@ -47,6 +47,14 @@ Comportamientos verificados en el sistema:
   id distinto del nombre de carpeta o formato inválido abortan la
   configuración señalando el componente.
 
+Los componentes editables (`input`, `multilineinput`, `code_editor`,
+`terminal`) declaran además el prop booleano `ime_enabled` (default `true`),
+leído en su `api/ui` y aplicado con `Element::ime_enabled()`; apagarlo deja el
+campo sin cliente IME sin cambiar el teclado normal. Es el único dato de
+manifiesto relacionado con IME; la configuración del servicio (backend,
+timeouts, preedit) vive en `ImeConfig` (JSON/env, ver
+[Entrada IME](../guides/input-ime.md)), no en `component.json`.
+
 ## Clips de animación
 
 | Campo | Tipo | Significado |

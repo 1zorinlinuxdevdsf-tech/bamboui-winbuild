@@ -93,6 +93,19 @@ Detalle en [Sombras](../guides/shadows.md).
 `image_path(path)`, `image_fit(Stretch/Contain/Cover)`
 `editable(bool)`, `multiline(bool)`, `selection_bezier(bool)` (esquinas redondeadas en la selección)
 
+## IME por nodo
+
+`ime_enabled(bool)` (default `true`) habilita/deshabilita el cliente IME del
+campo o superficie. `ime_preedit(text, cursor, underline)` /
+`clear_ime_preedit()` escriben el overlay inline en `Node::ime_state`
+(`NodeImeState`: `preedit_text`, `preedit_cursor`, selección, visibilidad y
+subrayado; el renderer usa los tokens `Theme::ime_preedit*`). Hooks de
+superficie enfocable: `on_ime_commit(fn(std::string_view))`,
+`on_ime_delete_surrounding(fn(offset, n) -> bool)`, `on_ime_reset(fn)`,
+`on_ime_cursor_rect(fn(x, y, w, h) -> bool)` y
+`on_ime_surrounding_text(fn(text, cursor, anchor) -> bool)`. Detalle en
+[Entrada IME](../guides/input-ime.md).
+
 ## Resize y splits
 
 `resizable` / `resize_grip(bool)` / `resize_key(k)` / `resize_limits(min_w, min_h)`
@@ -173,6 +186,9 @@ con la flecha prohibida el puntero se oculta. Detalle en
 `focusable(bool)` marca el nodo como superficie con teclado propio (necesita `key()`): un press sobre él o un descendiente le da el foco; `Ui::request_focus(key)` lo enfoca por código y `Ui::surface_focused(key)` lo consulta. Sus handlers, ofrecidos antes que los campos del host:
 `on_key(fn(key, action, mods) -> bool consume)`, `on_char(fn(codepoint) -> bool consume)`,
 `on_pointer_down/move/up(fn(x, y local))` (down implica captura hasta el release).
+Los hooks IME de superficie son `on_ime_commit`, `on_ime_delete_surrounding`,
+`on_ime_reset`, `on_ime_cursor_rect` y `on_ime_surrounding_text` (ver
+[IME por nodo](#ime-por-nodo)).
 Detalle en [Crear un componente](../components/creating-a-component.md).
 
 ## Atajos por nodo

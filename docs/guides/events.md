@@ -250,6 +250,37 @@ Un menú contextual de editor se construye con estas tres preguntas
 `can_cut/copy/paste` para habilitar sus filas, y cada fila llama a la
 acción homónima: menú y teclado nunca divergen.
 
+## Entrada IME durante el teclado
+
+`App::run` arranca el `bamboo::ime::ImeService` (`Ui::ime()` lo expone);
+la configuración sale de `BAMBOO_IME_CONFIG`/`BAMBOO_IME*` (ver
+[Entrada IME](input-ime.md) y [Variables de entorno](../reference/environment-variables.md)).
+Cuando un campo editable o una superficie enfocable con `ime_enabled` tiene
+el foco:
+
+- Las teclas pasan primero por `ImeService::process_key_event`, **antes** de
+  los hooks globales de teclado, de las superficies y del editor. Si el
+  backend IME consume la tecla, se descarta el carácter crudo de GLFW y no se
+  disparan atajos.
+- Durante una composición (`composing()`), `Escape` cancela y se consume sin
+  quitar el foco; un carácter imprimible que el motor no maneje se descarta;
+  `Backspace`/flechas/`Home`/`End`/`Enter`/`Tab` que el motor no consuma
+  cancelan la composición y siguen su camino normal al editor.
+- Al confirmar (`CommitText`), el texto entra por el callback del campo o de
+  la superficie (`on_ime_commit`), no por `glfwSetCharCallback`.
+- Al cambiar de campo, hacer blur, cerrar/abrir foco de ventana o cancelar,
+  el servicio hace `Reset`/`FocusOut`, limpia el preedit y actualiza
+  `set_surrounding_text`/`set_cursor_rect`.
+
+Los componentes editables exponen `ime_enabled` (prop booleano y
+`Element::ime_enabled(bool)`); `false` deja el camino normal intacto. Las
+superficies personalizadas usan `on_ime_commit`, `on_ime_delete_surrounding`,
+`on_ime_reset`, `on_ime_cursor_rect`, `on_ime_surrounding_text` y
+`Element::ime_preedit()`/`clear_ime_preedit()` (ver
+[API de Element](../reference/element-api.md)). Los callbacks de app son
+`ui.ime()->set_on_event/set_on_commit/set_on_preedit/set_on_candidates` y la
+consulta de estado `composing()`, `preedit()`, `preedit_for()`, `candidates()`.
+
 ## Temporizadores
 
 `Ui::schedule_after(seconds, callback)` ejecuta un callback en el hilo

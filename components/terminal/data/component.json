@@ -60,6 +60,10 @@
     "mouse": {
       "type": "boolean",
       "default": true
+    },
+    "ime_enabled": {
+      "type": "boolean",
+      "default": true
     }
   },
   "animations": {

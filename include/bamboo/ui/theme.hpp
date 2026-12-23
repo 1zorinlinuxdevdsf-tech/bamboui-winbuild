@@ -66,6 +66,16 @@ struct Theme {
     Color minimap_viewport_active{};
     Color minimap_viewport_border{};
 
+    // Inline IME composition (preedit) and candidate surfaces. Components and
+    // the renderer read these; no preedit/candidate color is hardcoded.
+    Color ime_preedit{};
+    Color ime_preedit_underline{};
+    Color ime_preedit_background{};
+    Color ime_preedit_selection{};
+    Color ime_candidate_background{};
+    Color ime_candidate_text{};
+    Color ime_candidate_selected{};
+
     // Theme defaults when a theme does not declare its own radius tokens.
     // Scrakk theme manifests can still override every one of these.
     float radius_xs = 5.0f;

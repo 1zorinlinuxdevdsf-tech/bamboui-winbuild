@@ -64,6 +64,26 @@ el checklist de seguridad están en
 | `BAMBOO_DEVTOOLS_BIN` | `src/devtools/devtools.cpp` | Ruta explícita del binario bamboo_devtools (si no, junto al ejecutable de la app). |
 | `BAMBOO_DEVTOOLS_LAYOUT_OVERLAY` | `src/devtools/devtools.cpp` | Distinto de `0` activa el overlay de rects de layout y resaltado de overflow al abrir devtools; luego se puede togglear desde la API o el comando `overlay` del protocolo (ver [Devtools](../guides/devtools.md)). |
 
+### IME (`bamboo::ime`)
+
+| Variable | Dónde | Qué hace |
+| --- | --- | --- |
+| `BAMBOO_IME_CONFIG` | `src/ime/config.cpp` | Ruta de un JSON de configuración IME (`{"ime": {...}}` o el objeto directo). Se carga antes de los overrides de entorno. |
+| `BAMBOO_IME` | `src/ime/config.cpp` | Interruptor maestro (`1/true/on/yes` vs `0/false/off/no`). `false` usa backend `none` y no toca el teclado normal. |
+| `BAMBOO_IME_BACKEND` | `src/ime/config.cpp` | Backend: `auto`, `ibus`, `xim`, `fake`, `none` (y `windows`/`macos` en su plataforma). |
+| `BAMBOO_IME_AUTO_ORDER` | `src/ime/config.cpp` | Lista separada por comas/vacío del orden de auto-detección (`auto_order`). |
+| `BAMBOO_IME_IBUS_ADDRESS` | `src/ime/config.cpp` | Dirección D-Bus explícita del bus privado IBus. |
+| `BAMBOO_IME_IBUS_SERVICE_NAME` / `BAMBOO_IME_IBUS_OBJECT_PATH` / `BAMBOO_IME_IBUS_CLIENT_NAME` | `src/ime/config.cpp` | Nombre de servicio, ruta raíz y `client_name` de `CreateInputContext`. |
+| `BAMBOO_IME_IBUS_CONNECT_TIMEOUT_MS` / `BAMBOO_IME_IBUS_CALL_TIMEOUT_MS` | `src/ime/config.cpp` | Timeouts de conexión/llamadas D-Bus (1..10000). |
+| `BAMBOO_IME_PREEDIT_VISIBLE` / `BAMBOO_IME_PREEDIT_UNDERLINE` | `src/ime/config.cpp` | Visibilidad del preedit inline y subrayado. |
+| `BAMBOO_IME_MAX_SURROUNDING_CHARS` | `src/ime/config.cpp` | Tamaño máximo (caracteres) del texto circundante enviado al IME; `0` = sin límite. |
+| `BAMBOO_IME_TRACE` | `src/ime/ibus_backend.cpp` | Distinto de vacío imprime en nivel trace cada señal IBus recibida (útil con `BAMBOO_IME_TRACE=1`). |
+| `BAMBOO_IME_XIM_FORCE` | `src/ime/xim_backend.cpp` | Fuerza el backend XIM fuera de `auto`; requiere `DISPLAY` y un host que llame a `filter_x11_event`/`lookup_utf8` (GLFW no lo engancha). |
+
+IBus descubre su bus privado leyendo también `IBUS_ADDRESS` del entorno y los
+ficheros de `~/.config/ibus/bus/` (variables externas al toolkit). Detalle en
+[Entrada IME](../guides/input-ime.md).
+
 ### Ejemplos / apps
 
 Leídas en `examples/effects_lab/main.cpp`: `BAMBOO_VSYNC` (`0`/otro valor
@@ -95,6 +115,7 @@ configuración de app.
 | `BAMBOO_HOT_DEBOUNCE_MS` | 25 | `cmake/BambooHot.cmake` | Periodo de silencio tras la última edición antes de compilar. |
 | `BAMBOO_CLANG_ROOT` | vacío | `cmake/BambooHot.cmake` | Raíz de una instalación LLVM/Clang para el REPL (o la variable de entorno habitual de Clang). |
 | `BAMBOO_VENDOR_DEPS` | ON | `cmake/BambooVendored.cmake` | Compila GLFW y HarfBuzz dentro de libbamboo.so en vez de depender de las .so del sistema. |
+| `BAMBOO_IME_IBUS` | ON | `CMakeLists.txt` | Backend IBus opcional vía `pkg-config gio-2.0`; con `OFF` o sin la lib el resto compila y `ibus` informa no disponible. |
 | `BAMBOO_SHARED` | ON | `CMakeLists.txt` | Se conserva por compatibilidad: BamboUI siempre construye la librería compartida. |
 | `BAMBOO_WISE_PAGE` | ruta del example wise | `CMakeLists.txt` | Página generada del ejemplo de porte con hot-reload F5; solo afecta a ese ejemplo opt-in. |
 

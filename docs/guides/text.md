@@ -131,7 +131,22 @@ intermedios y añade un salto cuando cambia el padre. El visor diff del
 para permitir seleccionar y copiar texto entre líneas además de la selección
 de línea por número.
 
+## Composición IME (preedit inline)
+
+Los campos editables (`input`, `multilineinput`) y el `code_editor` integran
+el servicio IME del host (`bamboo::ime::ImeService`): el texto en composición
+(preedit) se dibuja **inline en el caret**, con el texto confirmado detrás, y
+al confirmar se inserta en el buffer con selección/overwrite/undo/redo
+normales. El preedit se guarda en el árbol (`NodeImeState`, accesible como
+`node.ime_state`) y el renderer lo pinta con los tokens del tema
+`Theme::ime_preedit`, `ime_preedit_underline`, `ime_preedit_background` e
+`ime_preedit_selection`; no hay colores literales en el componente. El prop
+`ime_enabled` (default `true`) permite apagar IME por campo sin tocar el
+tecleo normal. Arquitectura, backends, configuración JSON/env y límites en
+[Entrada IME](input-ime.md).
+
 ## Siguientes pasos
 
 - [Estado](state.md) — que el texto derive de estado legible.
+- [Entrada IME](input-ime.md) — composición, preedit inline y backends.
 - Página del componente: [text](../components/text.md).

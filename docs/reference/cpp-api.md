@@ -33,10 +33,10 @@ necesitas su API tipada o su lógica, como hace el ejemplo con
 
 | Cabecera | Contenido |
 | --- | --- |
-| `app.hpp` | `WindowOptions`, la interfaz `Ui` (tema, registro, escala, tamaño, `pointer_position`/`held_modifiers`, repaint/bindings (`refresh_bindings`), foco de editables y de superficies (`request_focus`/`surface_focused`/`focus_edit`), hooks globales de teclado (`add_global_key_handler`/`remove_global_key_handler`, `focused_surface_key`, `text_input_focused`, `caret_visible`), portapapeles completo (`can_*`/`get_clipboard_text`/`set_clipboard_text`), diálogo de fichero (`pick_file`), temporizadores, overlay de ventana, controles de ventana, estado, splits, scroll (`scroll_offset`/`scroll_offset_x`/`set_scroll_offset`/`set_scroll_offset_x`) y anim) y `App::run` (dos sobrecargas). `request_paint`/`set_paint_update`/`find` son escape hatch avanzado/legacy; los bindings (`Element::bind_*` + `Signal`/`State`) son el camino recomendado. |
+| `app.hpp` | `WindowOptions`, la interfaz `Ui` (tema, registro, escala, tamaño, `pointer_position`/`held_modifiers`, repaint/bindings (`refresh_bindings`), foco de editables y de superficies (`request_focus`/`surface_focused`/`focus_edit`), hooks globales de teclado (`add_global_key_handler`/`remove_global_key_handler`, `focused_surface_key`, `text_input_focused`, `caret_visible`), `ime()` (servicio IME del host), portapapeles completo (`can_*`/`get_clipboard_text`/`set_clipboard_text`), diálogo de fichero (`pick_file`), temporizadores, overlay de ventana, controles de ventana, estado, splits, scroll (`scroll_offset`/`scroll_offset_x`/`set_scroll_offset`/`set_scroll_offset_x`) y anim) y `App::run` (dos sobrecargas). `request_paint`/`set_paint_update`/`find` son escape hatch avanzado/legacy; los bindings (`Element::bind_*` + `Signal`/`State`) son el camino recomendado. |
 | `embedded.hpp` | `Embedded`: modos attach/overlay/offscreen, tick/render y reenvío de input del host. |
 | `embedded_c.h` | (en la raíz de bamboo) ABI C: handles opacos y helpers de construcción de vistas sin C++. |
-| `frame.hpp` | `Frame`, `Node` y `UpdateMode`: la arena por frame, rects (con `kLayoutOverflowEpsilon`/`rect_overflows_parent` para diagnóstico), selección de texto, regiones de enlace, callbacks por nodo, flag `layout_dirty`, bindings pendientes (`BindingSpec`: style/text/bounds + fuentes Signal/State) y el modo de update diagnóstico (`global`/`structural`/`layout-incremental`/`paint(bindings)`/`manual`, `update_mode_name`). `Frame::pointer()` da la posición del puntero que vio el host, para efectos de paint que la usan (luz de cursor del cristal). Lo consumes vía `Element`, rara vez directo. |
+| `frame.hpp` | `Frame`, `Node` y `UpdateMode`: la arena por frame, rects (con `kLayoutOverflowEpsilon`/`rect_overflows_parent` para diagnóstico), selección de texto, regiones de enlace, callbacks por nodo, `NodeImeState`/`ime_state` (preedit y hooks IME opcionales fuera del footprint inline), flag `layout_dirty`, bindings pendientes (`BindingSpec`: style/text/bounds + fuentes Signal/State) y el modo de update diagnóstico (`global`/`structural`/`layout-incremental`/`paint(bindings)`/`manual`, `update_mode_name`). `Frame::pointer()` da la posición del puntero que vio el host, para efectos de paint que la usan (luz de cursor del cristal). Lo consumes vía `Element`, rara vez directo. |
 | `events.hpp` | `PointerEvent` / `KeyEvent` para hosts que conducen su propio input. |
 | `keyboard.hpp` | `KeyMod`, `KeyAction`, `GlobalKeyEvent`, `KeyResult`, `GlobalKeyHandler`: el contrato del hook de teclado global que se registra en `Ui`. |
 | `state.hpp` | `State`: el almacén del host (float/int/bool/string por clave, con hook de cambio por clave y tracking de lecturas durante `build()` para bindings retenidos). |
@@ -124,6 +124,24 @@ rectangular por run (radio 0 = cuadrado) que usan las celdas de terminal y
 cualquier resaltado rectangular; el `chip` existente sigue siendo el fondo
 redondeado de menciones. El índice completo, id a id, está en
 [Índice de componentes](../components/README.md).
+
+## IME — `include/bamboo/ime/`
+
+| Cabecera | Contenido |
+| --- | --- |
+| `ImeTypes.hpp` | `ImeEvent`/`ImeEventType`, `ImePreedit`, `ImeSurroundingText`, `ImeRect`, `ImeKeyEvent`/`ImeKeyResult`, `ImeCandidateList`, `ImeCapabilities`, `ImeBackendState`, `ImeHostContext`. |
+| `ImeConfig.hpp` | `ImeConfig` (`enabled`, `backend`, `auto_order`, `ibus`, `preedit`, `max_surrounding_chars`), `defaults::k*`, parseo/validación JSON, `from_file`, `apply_env`, `load_from_env`. |
+| `ImeBackend.hpp` | Contrato `ImeBackend` y `ImeBackendRegistry` (`register_backend`, `create`, `resolve`, `available`, `names`). |
+| `ImeService.hpp` | `ImeService`, `ImeClientCallbacks`: foco entre clientes, máquina de estados de composición, `process_key_event`, `poll`, `dispatch_event`, callbacks de app (`set_on_event/commit/preedit/candidates`), estado (`composing`, `preedit`, `preedit_for`, `candidates`). |
+| `ImeText.hpp` | UTF-8 byte/carácter, `ImeEditableState`, `ime_editable_commit/delete_surrounding/undo/redo/surrounding`, `ImeEditHistory` (coalescing), aplicación al nodo (`ime_editable_apply_node`, `ime_apply_node_preedit`). |
+| `ImeKeyMap.hpp` | `keyval_from_key`, `ibus_state_from_mods`, `keyval_is_printable`, `keyval_from_x11_display`. |
+| `FakeImeBackend.hpp` | Backend determinista de test con inyección de preedit/commit/candidatos y contadores. |
+| `IbusImeBackend.hpp` | Backend IBus real (GIO/D-Bus opcional); `bus_address()`, `context_path()`. |
+| `XimImeBackend.hpp` | Backend XIM preparado con `filter_x11_event`/`lookup_utf8`. |
+
+`Ui::ime()` devuelve `bamboo::ime::ImeService*` (el host `App::run` lo crea,
+configura desde entorno y arranca; los `TestUi` headless devuelven `nullptr`
+salvo que lo conecten). Ver [Entrada IME](../guides/input-ime.md).
 
 ## Animación — `include/bamboo/anim/`
 

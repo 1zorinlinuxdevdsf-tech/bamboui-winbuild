@@ -60,6 +60,7 @@ int main() {
 | [Actualizaciones retenidas y bindings](guides/retained-updates.md) | Escena retenida, clasificación paint/layout/estructural/global, layout incremental, `Element::bind_*`, daño explícito y fallbacks. |
 | [Guía de decisión: default, bindings y paint-only manual](guides/paint-only-guide.md) | Tres niveles (default automático recomendado, paint-only manual avanzado, legacy rebuild fallback), checklist de seguridad, trazas y qué estadísticas son comparables. |
 | [Eventos e input](guides/events.md) | Click, hover, drag, texto editable, atajos, foco y portapapeles vía `Ui`. |
+| [Entrada IME](guides/input-ime.md) | Servicio `bamboo::ime`: composición, preedit inline, backends IBus/XIM/fake/none (Windows/macOS preparados), configuración JSON/env, integración con campos/editor y matriz de soporte. |
 | [Atajos globales](guides/global-shortcuts.md) | Hook de teclado a nivel ventana: handlers en captura, contexto de foco, supresión de texto y caret de superficies. |
 | [Scroll](guides/scroll.md) | `ScrollOptions`, barras cápsula, eje horizontal, `auto_bottom` y virtualización. |
 | [Sombras](guides/shadows.md) | El sistema único de sombras: presets, dirección, dispersión por eje, intensidad y opacidad. |

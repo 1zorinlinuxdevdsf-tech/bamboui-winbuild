@@ -40,6 +40,9 @@ struct InputProps {
     bool enable_copy = true;
     bool enable_cut = true;
     bool enable_paste = true;
+    // When false this field ignores the host IME service (composition/commit)
+    // and keeps the normal keyboard path.
+    bool ime_enabled = true;
 
     // Scroll behavior, sharing the scroll component's ScrollProps API.
     // Defaults: the text auto-scrolls horizontally to keep the caret visible

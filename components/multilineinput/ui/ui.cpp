@@ -40,6 +40,7 @@ multilineinput::MultilineInputProps to_multiline_props(const Props& props) {
     out.enable_copy = props.boolean("enable_copy", out.enable_copy);
     out.enable_cut = props.boolean("enable_cut", out.enable_cut);
     out.enable_paste = props.boolean("enable_paste", out.enable_paste);
+    out.ime_enabled = props.boolean("ime_enabled", out.ime_enabled);
     out.scroll = scroll::from_props(props, out.scroll);
     // The multiline field owns its viewport dimensions; keep only the shared
     // scrollbar/scroll behavior from the scroll component's prop names.

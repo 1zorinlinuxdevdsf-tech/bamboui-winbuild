@@ -49,6 +49,13 @@ Theme Theme::dark() {
     t.minimap_viewport_hover = with_alpha(t.fg_muted, 0.40f);
     t.minimap_viewport_active = with_alpha(t.fg_muted, 0.52f);
     t.minimap_viewport_border = with_alpha(t.fg_muted, 0.45f);
+    t.ime_preedit = t.primary;
+    t.ime_preedit_underline = t.primary;
+    t.ime_preedit_background = with_alpha(t.primary, 0.12f);
+    t.ime_preedit_selection = with_alpha(t.primary, 0.28f);
+    t.ime_candidate_background = with_alpha(t.surface_alt, 0.96f);
+    t.ime_candidate_text = t.fg;
+    t.ime_candidate_selected = with_alpha(t.primary, 0.28f);
     return t;
 }
 
@@ -95,6 +102,13 @@ Theme Theme::light() {
     t.minimap_viewport_hover = with_alpha(t.fg_muted, 0.40f);
     t.minimap_viewport_active = with_alpha(t.fg_muted, 0.52f);
     t.minimap_viewport_border = with_alpha(t.fg_muted, 0.45f);
+    t.ime_preedit = t.primary;
+    t.ime_preedit_underline = t.primary;
+    t.ime_preedit_background = with_alpha(t.primary, 0.12f);
+    t.ime_preedit_selection = with_alpha(t.primary, 0.28f);
+    t.ime_candidate_background = with_alpha(t.surface_alt, 0.96f);
+    t.ime_candidate_text = t.fg;
+    t.ime_candidate_selected = with_alpha(t.primary, 0.28f);
     return t;
 }
 
