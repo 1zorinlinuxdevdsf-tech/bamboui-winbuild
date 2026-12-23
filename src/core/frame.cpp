@@ -55,6 +55,7 @@ NodeId Frame::create(NodeKind kind, std::string_view text) {
     // A recycled slot must not inherit the previous tenant's raster image:
     // its owner cleared image_path, but the dynamic buffer kept rendering.
     n.image_rgba.reset();
+    n.custom_paint.reset();
     n.image_rgba_width = 0;
     n.image_rgba_height = 0;
     n.image_generation = 0;

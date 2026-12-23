@@ -1,5 +1,9 @@
 #include <bamboo/components/effects/EffectsSyntax.hpp>
 
+#include <bamboo/core/log.hpp>
+#include <bamboo/effects/PostEffectChain.hpp>
+#include <bamboo/json/json.hpp>
+
 #include <cctype>
 #include <string_view>
 
@@ -72,6 +76,8 @@ EffectProps from_props(const Props& props) {
     out.vibrancy_tint = props.string("vibrancy_tint", out.vibrancy_tint);
     out.vibrancy_tint_opacity = static_cast<float>(
         props.number("vibrancy_tint_opacity", out.vibrancy_tint_opacity));
+    out.custom_effect = props.string("custom_effect", out.custom_effect);
+    out.custom_params = props.string("custom_params", out.custom_params);
     return out;
 }
 
@@ -127,6 +133,30 @@ void apply(Element& element, const EffectProps& props) {
     } else if (props.kind == "blur") {
         effect.kind = EffectKind::Blur;
         effect.blur = props.blur;
+    } else if (props.kind == "custom" || props.kind == "custom_post" ||
+               props.kind == "post_process") {
+        std::vector<std::pair<std::string, double>> numbers;
+        std::vector<std::pair<std::string, std::string>> colors;
+        if (!props.custom_params.empty()) {
+            bamboo::json::Parser parser(props.custom_params);
+            std::string err;
+            auto parsed = parser.parse(&err);
+            if (parsed && parsed->kind == bamboo::json::Value::Kind::Object) {
+                for (const auto& [key, value] : parsed->object) {
+                    if (value.kind == bamboo::json::Value::Kind::Number)
+                        numbers.emplace_back(key, value.number);
+                    else if (value.kind == bamboo::json::Value::Kind::String)
+                        colors.emplace_back(key, value.string);
+                }
+            } else {
+                BAMBOO_ERROR("effects: invalid custom_params JSON: %s", err.c_str());
+            }
+        }
+        effect = bamboo::effects::make_post_effect(props.custom_effect, numbers, colors);
+        effect.mask_top = props.mask_top;
+        effect.mask_bottom = props.mask_bottom;
+        element.effect(effect);
+        return;
     } else {
         effect.kind = EffectKind::None;
     }

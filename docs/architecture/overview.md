@@ -76,6 +76,24 @@ paint, y las dibuja en un único render pass WebGPU. El orden de capas
 blur se ejecutan como barreras sobre la escena ya pintada. Detalle en
 [Renderer](renderer.md).
 
+## Superficies GPU custom y post-proceso
+
+Además de las cuatro familias base, un nodo puede llevar un `CustomPaintSource`
+(`include/bamboo/ui/custom_paint.hpp`): `shader_surface` (WGSL data-driven),
+`canvas` (Canvas2D compilado a los batches SDF/triángulos/glifos/imágenes) o
+`scene3d` (render offscreen con depth). El renderer emite una barrera
+`EffectKind::CustomSurface` que renderiza/compila el contenido y lo compone
+con `Style` (opacidad, transform 2D/3D, clip, radio, clip-path y filtros
+posteriores); la firma `content_signature(now)` entra en el snapshot de daño
+para repintar solo el rect del nodo y `paint_hz` programa el despertar del
+host. Los efectos post-proceso WGSL (`shaders/effects/<id>/effect.json`) usan
+el mismo mecanismo de barreras post-contenido que grain, con pases ping-pong
+sobre targets scratch. La capa pública `bamboo::gpu`
+([Guía GPU](../guides/gpu-layer.md)) separa estos módulos de Dawn interno.
+`Style::text_gradient` permite rellenar glifos con un `Gradient` (incluido uno
+animado por CSS `background-image`) mediante un storage buffer de gradientes
+en `shaders/text.wgsl`.
+
 ## Actualizaciones sin rebuild
 
 `Element::bind_style/bg/opacity/text_color/border_color/text/bounds` adjuntan
@@ -129,6 +147,9 @@ animación solo-paint no reconstruyen ni hacen layout.
   debe quedar dentro de una caja fija compatible.
 - El motor de bindings no hace tracking implícito de dependencias: las fuentes
   (`Signal`/claves de `State`) se declaran al adjuntar el binding.
+- Las superficies GPU custom y los post-procesos tienen límites propios
+  documentados en sus guías (HDR no soportado en shader surf, blend normal en
+  Canvas2D, 8 luces/un pase en Scene3D, 12 pases por barrera de efecto).
 - El paint-only manual (`set_paint_update`/`request_paint`) es un escape hatch
   avanzado para hot paths estáticos; no es el camino por defecto y no
   actualiza layout/hitboxes/foco/scroll/hijos.

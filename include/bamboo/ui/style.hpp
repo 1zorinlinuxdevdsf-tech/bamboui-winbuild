@@ -89,7 +89,21 @@ inline GridTemplate equal_tracks(int n) {
     return out;
 }
 
-enum class EffectKind : uint8_t { None, Blur, LiquidGlass, Grain, BorderBeam, Vibrancy, ContentFilter, BackdropFilter };
+enum class EffectKind : uint8_t {
+    None,
+    Blur,
+    LiquidGlass,
+    Grain,
+    BorderBeam,
+    Vibrancy,
+    ContentFilter,
+    BackdropFilter,
+    // Internal renderer barriers: custom GPU surfaces (shader/canvas/scene3d)
+    // and data-driven post-process effect chains. They are never stored in
+    // Style::effect; the paint walk emits them as barrier ops.
+    CustomSurface,
+    CustomPost,
+};
 
 // Film grain + ordered dithering over the element's already painted content.
 // Unlike blur/glass (which replace the backdrop *behind* the node), grain is a
@@ -175,8 +189,14 @@ struct Effect {
     Grain grain{};
     BorderBeam border_beam{};
     Vibrancy vibrancy{};
+    // Data-driven post-process chain (shaders/effects/<id>/effect.json):
+    // applied to the node's own painted content after children, like grain.
+    // post_params packs the resolved uniform block (8 vec4 slots).
+    std::string post_effect_id{};
+    float post_params[32]{};
 
     [[nodiscard]] bool enabled() const {
+        if (kind == EffectKind::CustomPost) return !post_effect_id.empty();
         if (kind == EffectKind::LiquidGlass) return true;
         if (kind == EffectKind::Grain) {
             return grain.intensity > 0.0f || grain.dither > 0.0f;
@@ -264,6 +284,9 @@ struct Style {
     Color bg = colors::transparent;
     // Painted instead of `bg` when enabled; the border keeps its own color.
     Gradient gradient{};
+    // When true on a Text node, the text glyphs itself is filled by `gradient`
+    // (CSS background-clip:text behavior) instead of `text_color`.
+    bool text_gradient = false;
     float opacity = 1.0f;
     // Paint layer. Zero follows tree order; a non-zero index paints the whole
     // subtree after the base tree in ascending order and wins hit-testing

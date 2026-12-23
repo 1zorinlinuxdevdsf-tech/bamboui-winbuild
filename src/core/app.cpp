@@ -10,6 +10,10 @@
 #include <bamboo/core/dragdrop.hpp>
 #include <bamboo/core/log.hpp>
 #include <bamboo/core/shortcuts.hpp>
+#include <bamboo/components/shader_surface/ShaderSurfaceLibrary.hpp>
+#include <bamboo/effects/PostEffectLibrary.hpp>
+#include <bamboo/scene3d/SceneLibrary.hpp>
+#include <bamboo/canvas/CanvasPreset.hpp>
 #include <bamboo/devtools/devtools.hpp>
 #include <bamboo/ui/paint_visibility.hpp>
 #include <bamboo/ui/signal.hpp>
@@ -4901,6 +4905,12 @@ int App::run(const WindowOptions& options, const Theme& theme,
         if (devtools::attached() || state.m_hot) {
             if (state.anim().poll_assets()) state.m_dirty = true;
             if (state.m_manifests.poll()) state.m_dirty = true;
+            bool gpu_assets_changed = false;
+            gpu_assets_changed |= shadersurface::poll_assets();
+            gpu_assets_changed |= effects::poll_assets();
+            gpu_assets_changed |= scene3d::poll_assets();
+            gpu_assets_changed |= canvas::poll_assets();
+            if (gpu_assets_changed) state.m_dirty = true;
         }
         run_scheduled(state);
         // Paint transitions (hover) only need a repaint. State clips are
@@ -4915,7 +4925,10 @@ int App::run(const WindowOptions& options, const Theme& theme,
         // rebuilds are suppressed there, otherwise the press fade freezes mid
         // gesture and snaps after the release.
         advance_hover(state);
-        advance_motion(state);
+        // Off-screen motion players are intentionally not sampled; when a
+        // scroll or layout repaint brings one into view, sample it on that
+        // render frame instead of waiting for an unrelated animation deadline.
+        advance_motion(state, state.m_needs_render && !state.m_motion_nodes.empty());
         advance_transitions(state);
         advance_flip(state);
         update_caret_blink(state);

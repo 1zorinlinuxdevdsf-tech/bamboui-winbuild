@@ -23,6 +23,18 @@ struct Glyph {
 @group(0) @binding(2) var atlas_tex: texture_2d<f32>;
 @group(0) @binding(3) var atlas_sampler: sampler;
 
+struct TextGradient {
+    box: vec4<f32>,
+    c_from: vec4<f32>,
+    c_to: vec4<f32>,
+    mid0: vec4<f32>,
+    mid1: vec4<f32>,
+    pos: vec4<f32>,
+    info: vec4<f32>,
+    axis: vec4<f32>,
+};
+@group(0) @binding(4) var<storage, read> text_gradients: array<TextGradient>;
+
 // The colour arrives as a flat varying, so a glyph fragment samples the atlas
 // and nothing else: no storage-buffer load per pixel.
 struct VSOut {
@@ -160,14 +172,42 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     if (in.params.x > 0.5) {
         return vec4<f32>(mask.rgb * in.color.a, mask.a * in.color.a);
     }
+    var fill = in.color;
+    if (in.params.z > 0.5) {
+        let gi = u32(in.params.z + 0.5) - 1u;
+        let g = text_gradients[gi];
+        let size = max(vec2<f32>(g.box.z, g.box.w), vec2<f32>(0.0001, 0.0001));
+        let uv = (in.world - g.box.xy) / size;
+        if (g.box.z > 0.0 && g.box.w > 0.0) {
+            var t = 0.0;
+            if (g.info.x > 0.5) {
+                let c = g.axis.xy;
+                let rr = max(g.axis.zw, vec2<f32>(0.0001, 0.0001));
+                t = clamp(length((uv - c) / rr), 0.0, 1.0);
+            } else {
+                t = clamp(dot(uv - vec2<f32>(0.5), g.axis.xy) + 0.5, 0.0, 1.0);
+            }
+            let p0 = g.pos.x; let p1 = g.pos.y; let p2 = g.pos.z; let p3 = g.pos.w;
+            if (g.info.y < 2.5) {
+                fill = mix(g.c_from, g.c_to, clamp((t - p0) / max(p1 - p0, 0.0001), 0.0, 1.0));
+            } else if (g.info.y < 3.5) {
+                if (t <= p1) { fill = mix(g.c_from, g.mid0, clamp((t - p0) / max(p1 - p0, 0.0001), 0.0, 1.0)); }
+                else { fill = mix(g.mid0, g.c_to, clamp((t - p1) / max(p2 - p1, 0.0001), 0.0, 1.0)); }
+            } else {
+                if (t <= p1) { fill = mix(g.c_from, g.mid0, clamp((t - p0) / max(p1 - p0, 0.0001), 0.0, 1.0)); }
+                else if (t <= p2) { fill = mix(g.mid0, g.mid1, clamp((t - p1) / max(p2 - p1, 0.0001), 0.0, 1.0)); }
+                else { fill = mix(g.mid1, g.c_to, clamp((t - p2) / max(p3 - p2, 0.0001), 0.0, 1.0)); }
+            }
+        }
+    }
     let cov = mask.rgb;
     let alpha = max(cov.r, max(cov.g, cov.b));
-    let k = light_on_dark_contrast(GRAYSCALE_ENHANCED_CONTRAST, in.color.rgb);
+    let k = light_on_dark_contrast(GRAYSCALE_ENHANCED_CONTRAST, fill.rgb);
     let corrected = apply_alpha_correction(enhance_contrast(alpha, k),
-                                          color_brightness(in.color.rgb),
+                                          color_brightness(fill.rgb),
                                           GAMMA_RATIOS);
     // Keep the per-channel shape of the mask while the overall opacity follows
     // the corrected coverage.
     let ratio = select(0.0, corrected / max(alpha, 1e-5), alpha > 0.0);
-    return vec4<f32>(in.color.rgb * cov * ratio, in.color.a * corrected);
+    return vec4<f32>(fill.rgb * cov * ratio, fill.a * corrected);
 }

@@ -2,6 +2,7 @@
 #include <bamboo/anim/CssEvents.hpp>
 #include <bamboo/anim/CssTransitions.hpp>
 #include <bamboo/ui/cursor.hpp>
+#include <bamboo/ui/custom_paint.hpp>
 #include <bamboo/ui/style.hpp>
 #include <bamboo/ui/text_run.hpp>
 #include <array>
@@ -238,6 +239,9 @@ struct Node {
     std::vector<RectPaint> paint_rects{};
     // Raster image source. Empty for normal nodes; image components use this.
     std::string image_path{};
+    // Optional GPU custom surface (shader surface, Canvas2D, Scene3D). Null
+    // for ordinary nodes: zero cost on the paint path.
+    std::shared_ptr<const CustomPaintSource> custom_paint{};
     // Host-owned dynamic RGBA8 buffer (video frames, live previews). When set
     // it wins over image_path; the renderer keeps one persistent texture per
     // image_key and re-uploads only when image_generation changes.

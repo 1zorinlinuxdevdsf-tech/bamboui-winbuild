@@ -301,9 +301,12 @@ features activas, pool `pmr` para el mapa de paths, `string_view`/estamps en
 vez de `unordered_map` por nodo para subtrees saltados, clustering de damage
 en rejilla 8×8 sólo cuando hay >40 rects (sin colapsar todo a un rect que
 dispare full repaint; umbral de área al 85 %) y fast-path de traslación de
-scroll con loops/efectos dentro del contenido o como overlays dañados. El
-fast-path tolera descendientes animados/overlays fijos añadiéndolos como
-damage local en vez de abortar a snapshot completo.
+scroll con loops dentro del contenido y overlays dañados. El fast-path tolera
+descendientes animados/overlays fijos añadiéndolos como damage local en vez
+de abortar a snapshot completo; con efectos presentes
+(`frame_has_any_effect`) se desactiva la traslación y se usa el camino de daño
+normal para no reprocesar píxeles ya filtrados (ver
+[Efectos post-proceso](custom-effects.md)).
 
 Tamaños medidos: `sizeof(Style)=2392 B` (1328 B en `fabe7de`) y
 `sizeof(Node)=7160 B` (8176 B en `124b1db`, 4928 B en `fabe7de`). La captura
@@ -335,6 +338,39 @@ residuo honesto de paint (~+0,08 ms med, +17 % avg frente a la base fresca)
 por las instancias más grandes de 28 `vec4` y los chequeos de features
 extendidas en el paint walk; no se implementó el pipeline compacto ni se
 redujo `Style` a 1,3–1,6 KB.
+
+## Verificación de la rama GPU / Canvas2D / Scene3D
+
+Medición puntual de la rama `feat/gpu-shader-canvas-3d` en esta máquina
+(Release, build `build/`, sesión con carga de fondo; los absolutos no son
+comparables con las tablas v4 históricas, sirven para verificar que el camino
+sin las features nuevas no cambia de orden y que los benches siguen pasando).
+No se hizo un worktree A/B de la base en esta sesión, así que no se afirma una
+mejora/regresión porcentual contra `51c8567`.
+
+```text
+./build/bamboo_layout_bench 300
+layout_bench nodes=191 iterations=300 allocs_per_pass=0.0 bytes_per_pass=0 ms_per_pass=0.4474 total_ms=134.23
+
+./build/bamboo_layout_anim_bench 300
+layout_anim_bench nodes=5 iterations=300 anim_ms_per_pass=0.0054 allocs_per_pass=0.00 bytes_per_pass=0.0 full_layout_ms_per_pass=0.0011 noop_relayout_ms_per_pass=0.00003
+```
+
+`bamboo_deep_tree_bench_example` con `DISPLAY=:1 BENCH_FPS=1 BAMBOO_BENCH=1`
+durante 6 s (escena de 391 nodos, 66 draw calls, 130 rects, 290 glifos; los
+frames de animación usan el camino retenido por bindings):
+
+| Corrida | `total_ms` arranque | `paint_ms` | `upload_ms` | FPS observados (`BENCH_FPS`) |
+| --- | ---: | ---: | ---: | --- |
+| default (parcial) | 380,47 | 3,98 | 48,73 | 27,6 · 41,8 · 41,8 · 39,8 (mediana ~39,8) |
+| `BAMBOO_PARTIAL=0` | 272,58 | 2,54 | 31,67 | 35,5 · 40,4 · 41,0 · 42,0 (mediana ~40,4) |
+
+El arranque incluye compilación perezosa de pipelines en la primera ventana
+(las dos corridas son procesos nuevos); la diferencia entre ellas es ruido de
+carga/compilación y no se usa como conclusión de rendimiento. `deep_tree_bench`
+no contiene nodos `custom_paint`, efectos WGSL nuevos ni Canvas/Scene3D, y los
+19 tests (13 previos + 6 nuevos) pasan con `ctest --test-dir build
+--output-on-failure`.
 
 ## Siguientes pasos
 

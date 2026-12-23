@@ -2,6 +2,10 @@
 #include <bamboo/ui/element.hpp>
 #include <bamboo/ui/style.hpp>
 
+#include <string_view>
+#include <utility>
+#include <vector>
+
 namespace bamboo::effects {
 
 // Applies a backdrop blur to an element: everything painted behind it is
@@ -34,5 +38,13 @@ Element& border_beam(Element& element, const BorderBeam& params = {});
 // Vibrancy/material: blur sigma plus saturation, brightness, contrast and an
 // optional tint. The iOS/Windows material look over any backdrop.
 Element& vibrancy(Element& element, float sigma, const Vibrancy& params = {});
+
+// Applies a data-driven post-process chain (shaders/effects/<id>/effect.json)
+// to the element's own painted content (after children), like grain but with
+// arbitrary WGSL passes and ping-pong targets. Uniform overrides are validated
+// and clamped against the manifest schema.
+Element& post_process(Element& element, std::string_view effect_id,
+                      const std::vector<std::pair<std::string, double>>& numbers = {},
+                      const std::vector<std::pair<std::string, std::string>>& colors = {});
 
 } // namespace bamboo::effects

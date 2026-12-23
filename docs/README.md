@@ -35,7 +35,7 @@ int main() {
 2. **Primera ventana** — [Quick start](getting-started/quickstart.md): el `main.cpp` mínimo y qué hace cada línea.
 3. **Primera app real** — [Tu primera app](getting-started/your-first-app.md): un contador con slider y switch controlados desde el estado del host.
 4. **Layout** — [Layout](guides/layout.md): `div()`, `row()`, `col()`, flex, block y grid sin salir de `Element`.
-5. **Componentes** — [Índice de componentes](components/README.md): los 27 componentes descubiertos por carpeta, con sus props exactas.
+5. **Componentes** — [Índice de componentes](components/README.md): los 35 componentes descubiertos por carpeta, con sus props exactas.
 
 ## Mapa de la documentación
 
@@ -69,8 +69,14 @@ int main() {
 | [Animaciones y transiciones CSS](guides/css-animations.md) | Paridad CSS Animations/Transitions: timing functions, esquema v2, propiedades animables, composición, transiciones opt-in, convertidor CSS→JSON y límites del renderer. |
 | [Animaciones de layout, auto y FLIP](guides/css-layout-animations.md) | Canales de layout animables, `auto` con `interpolate_size`, relayout incremental por subárbol y `Element::layout_transition` paint-only. |
 | [Transiciones generales, eventos y timelines de scroll](guides/css-timelines-events.md) | `CssTransitionRuntime`, callbacks `animationstart/end/iteration/cancel` y `transitionrun/end`, y timelines `scroll()`/`view()` con `animation-range`. |
-| [Efectos de renderer CSS](guides/css-render-effects.md) | Transform 2D/3D proyectado, cadenas `filter`/`backdrop-filter`, `clip-path` SDF y gradientes lineales/radiales animables. |
-| [Catálogo de animaciones](guides/animations-catalog.md) | Los 116 clips (13 históricos + 66 nuevos + 37 CSS v2): id, trigger, qué hace, componente que los reproduce e inspiración con enlaces; galería `examples/anim_gallery/`. |
+| [Efectos de renderer CSS](guides/css-render-effects.md) | Transform 2D/3D proyectado, cadenas `filter`/`backdrop-filter`, `clip-path` SDF y gradientes lineales/radiales animables; incluye `text_gradient` (background-clip:text). |
+| [Catálogo de animaciones](guides/animations-catalog.md) | Los 117 clips (13 históricos + 66 nuevos + 38 CSS v2): id, trigger, qué hace, componente que los reproduce e inspiración con enlaces; galería `examples/anim_gallery/`. |
+| [Capa GPU pública](guides/gpu-layer.md) | `bamboo::gpu`: Device, recursos, errores WGSL, PipelineCache, límites JSON, render passes custom y offscreen. |
+| [Shader surfaces](guides/shader-surfaces.md) | Presets WGSL `shaders/surfaces/*.json + .wgsl`, uniforms, componente `shader_surface`, daño local/paint_hz y placeholder de error. |
+| [Canvas 2D](guides/canvas-2d.md) | API imperativa `Canvas2D`, compilación al batch SDF/triángulos/glifos/imágenes, presets JSON y componente `canvas`. |
+| [Scene 3D](guides/scene-3d.md) | Módulo `scene3d` sobre `bamboo::gpu`: mallas, cámara, luces, depth, materiales custom, instancing y `scenes/*.json`. |
+| [Efectos post-proceso](guides/custom-effects.md) | `shaders/effects/<id>/effect.json`, pases WGSL ping-pong, `PostEffectChain` y CRT/dither/bloom. |
+| [Portar React Bits](guides/porting-reactbits.md) | Los 5 componentes portados, atribución MIT + Commons Clause v1.0, mapeo a BamboUI y límites. |
 | [Imágenes, iconos y formas](guides/images-icons-shapes.md) | `imagecontainer`, `gifviewer`, el pack de iconos SVG, `shapes` y blur de fondo. |
 | [Embebido](guides/embedding.md) | `Embedded::offscreen/overlay/attach`, el ABI C y cuándo no usar `App::run()`. |
 | [Hot-reload](guides/hot-reload.md) | Editar la vista con la ventana abierta: módulo compartido, REPL en proceso y contrato ABI. |
@@ -82,7 +88,7 @@ int main() {
 
 | Documento | Qué cubre |
 | --- | --- |
-| [Índice de componentes](components/README.md) | Los 27 ids de `components/*/data/component.json`, su namespace tipado y su página. |
+| [Índice de componentes](components/README.md) | Los 35 ids de `components/*/data/component.json`, su namespace tipado y su página. |
 | [Crear un componente](components/creating-a-component.md) | El contrato de carpeta `data/api/syntax/logic/ui`, el manifiesto y el entry C. |
 | Una página por componente (`components/<id>.md`) | Props exactas del manifiesto (tipo y default), API tipada mínima y ejemplo real de `examples/text/cards/`. |
 
@@ -92,7 +98,7 @@ int main() {
 | --- | --- |
 | [API C++](reference/cpp-api.md) | Mapa de cabeceras públicas en `include/bamboo/`. |
 | [API de `Element`](reference/element-api.md) | Todos los mutadores fluidos, agrupados por familia. |
-| [Manifiestos](reference/manifests.md) | Cada campo de `component.json` y de un clip de animación. |
+| [Manifiestos](reference/manifests.md) | Cada campo de `component.json`, clips de animación y manifiestos GPU (`shaders/surfaces`, `shaders/effects`, `scenes`, `canvas`). |
 | [Variables de entorno](reference/environment-variables.md) | Cada `BAMBOO_*` que el runtime o CMake lee de verdad, y dónde. |
 
 ### Arquitectura

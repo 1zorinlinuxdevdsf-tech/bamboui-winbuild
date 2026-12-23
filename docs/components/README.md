@@ -2,7 +2,7 @@
 title: "Índice de componentes"
 group: components
 order: 0
-summary: "Los 27 componentes descubiertos por carpeta en components/, su namespace tipado y el enlace a su página con las props exactas del manifiesto."
+summary: "Los 35 componentes descubiertos por carpeta en components/, su namespace tipado y el enlace a su página con las props exactas del manifiesto (incluye shader_surface, canvas, scene3d y 5 ports de React Bits)."
 ---
 
 # Índice de componentes
@@ -34,6 +34,14 @@ Hay dos caminos para crearlos: por el registro genérico (`ui.components().creat
 | `scroll` | Scroll | `bamboo::scroll::build / apply` | [scroll.md](scroll.md) |
 | `select` | Select | `bamboo::select::build(ui, props)` | [select.md](select.md) |
 | `shapes` | Shapes | `bamboo::shapes::build(ShapesProps)` | [shapes.md](shapes.md) |
+| `shader_surface` | Shader Surface | `bamboo::shadersurface::build(ShaderSurfaceProps)` | [shader_surface.md](shader_surface.md) |
+| `canvas` | Canvas 2D | `bamboo::canvas::build(CanvasProps)` | [canvas.md](canvas.md) |
+| `scene3d` | Scene 3D | `bamboo::scene3d::build(Scene3DProps)` | [scene3d.md](scene3d.md) |
+| `aurora` | Aurora (React Bits) | `bamboo::aurora::build(AuroraProps)` | [aurora.md](aurora.md) |
+| `tilted_card` | Tilted Card (React Bits) | `bamboo::tiltedcard::build_with_state(TiltedCardProps)` | [tilted_card.md](tilted_card.md) |
+| `shiny_text` | Shiny Text (React Bits) | `bamboo::shinytext::build(ShinyTextProps, Ui*)` | [shiny_text.md](shiny_text.md) |
+| `count_up` | Count Up (React Bits) | `bamboo::countup::build(CountUpProps, Ui*)` | [count_up.md](count_up.md) |
+| `spotlight_card` | Spotlight Card (React Bits) | `bamboo::spotlightcard::build_with_state(SpotlightCardProps)` | [spotlight_card.md](spotlight_card.md) |
 | `slider` | Slider | `bamboo::slider::build(SliderProps)` | [slider.md](slider.md) |
 | `switch` | Switch | `bamboo::toggle::build(props, ui)` | [switch.md](switch.md) |
 | `terminal` | Terminal | `bamboo::terminal::build(ui, props)` | [terminal.md](terminal.md) |
@@ -46,6 +54,10 @@ Hay dos caminos para crearlos: por el registro genérico (`ui.components().creat
 - **Centinela -1**: en radios y sombras, -1 pide el valor del tema o del preset; 0 es literal. **String vacío** en un color pide el token por defecto de esa prop.
 - **Necesita Ui**: algunos builders reciben `Ui&` porque leen o escriben estado del host o reproducen un clip. La pagina de cada uno lo dice.
 - **Props de sombra**: button, contextmenu, input, select, tooltip y overlay comparten el bloque shadow_* (ver [Sombras](../guides/shadows.md)).
+
+## Componentes GPU y portados
+
+`shader_surface`, `canvas` y `scene3d` son componentes-superficie: su nodo lleva un `CustomPaintSource` (`include/bamboo/ui/custom_paint.hpp`) que el renderer compila en el batch existente o en un target offscreen y compone con `Style`. `aurora`, `tilted_card`, `shiny_text`, `count_up` y `spotlight_card` son ports de React Bits (MIT + Commons Clause License Condition v1.0, Copyright (c) 2026 David Haz); cada manifiesto documenta `attribution`/`license`/`source` y ver [Portar React Bits](../guides/porting-reactbits.md).
 
 ## Crear el tuyo
 

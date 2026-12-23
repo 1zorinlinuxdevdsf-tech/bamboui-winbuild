@@ -1,0 +1,21 @@
+{
+  "id": "shiny_text",
+  "name": "Shiny Text",
+  "version": "0.1.0",
+  "entry": "shiny_text",
+  "description": "Texto con degradado animado tipo metal brillante (port de React Bits ShinyText): el motor CSS (clip shiny_text/loop/shine) anima background-image y el renderer de glifos lo usa como relleno (background-clip:text). fuente: https://reactbits.dev/text-animations/shiny-text — licencia: MIT + Commons Clause v1.0, Copyright (c) 2026 David Haz.",
+  "attribution": "React Bits ShinyText — https://reactbits.dev/text-animations/shiny-text",
+  "license": "MIT + Commons Clause License Condition v1.0 (Copyright (c) 2026 David Haz)",
+  "source": "https://github.com/DavidHDev/react-bits",
+  "props": {
+    "text": { "type": "string", "default": "Shiny Text" },
+    "color": { "type": "string", "default": "#b5b5b5" },
+    "shine_color": { "type": "string", "default": "#ffffff" },
+    "size": { "type": "number", "default": 22 },
+    "angle": { "type": "number", "default": 110 },
+    "bold": { "type": "boolean", "default": true }
+  },
+  "animations": {
+    "loop": "shiny_text/loop/shine"
+  }
+}

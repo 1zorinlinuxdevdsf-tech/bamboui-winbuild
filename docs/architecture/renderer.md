@@ -223,3 +223,39 @@ despierte solo cuando el siguiente frame de GIF toca.
 
 - [Layout y texto](layout-and-text.md) — qué llega ya medido al paint.
 - [Benchmarks](../guides/benchmarks.md) — fases device/surface/pipelines solapadas con el build.
+
+
+## Capa GPU pública, superficies custom y efectos data-driven
+
+`include/bamboo/gpu/` (implementación en `src/gpu/`) expone una API modular
+sobre Dawn: `Device`, `Buffer/Texture/TextureView/Sampler`, `ShaderModule`
+con diagnósticos de compilación, `PipelineCache` por hash de WGSL+estado,
+`BindGroupLayout/BindGroup`, `OffscreenTarget`, `CommandEncoder/RenderPass` y
+`GpuLimits` parseables desde JSON. El renderer crea un wrapper de su device
+activo (`src/gpu/bridge.*`) solo para los módulos nuevos; el camino caliente
+de rects/glifos/imágenes sigue usando Dawn directo sin coste añadido cuando no
+hay nodos custom.
+
+En `Renderer::paint()` un nodo con `Node::custom_paint` añade:
+- Para `Canvas2D` (`paint_canvas_batches`, `src/render/canvas_batches.cpp`):
+  instancias SDF (`RectInstance`), triángulos con máscara de borde, glifos e
+  imágenes directamente a los batches existentes, con clip/transform/opacidad.
+- Para shader surfaces / Scene3D: una barrera `EffectKind::CustomSurface` que
+  renderiza a un target offscreen (RGBA8; Scene3D con Depth32Float) usando
+  `bamboo::gpu`, y compone con el pipeline `shaders/surface.wgsl` (SDF de
+  radios, clip-path, quad proyectado 2D/3D, opacidad). Los targets y pipelines
+  se cachean por preset/params/tamaño; `content_signature(now)` cuantiza
+  `paint_hz` en el snapshot de daño, por lo que el repintado es local al rect
+  del nodo. Un WGSL inválido produce placeholder coloreado y log, nunca crash.
+- Para efectos post-proceso (`EffectKind::CustomPost`, `src/render/effects/
+  custom_effect.cpp`): captura la región del nodo, ejecuta los pases del
+  manifiesto sobre dos targets scratch ping-pong (cada pase lee la salida
+  previa y la entrada original) y compone con la máscara de esquinas.
+
+`shaders/text.wgsl` añade un binding storage `text_gradients` con estructura
+de 8 `vec4` por gradiente; cuando `Style::text_gradient` está activo (o un clip
+CSS anima `background-image` sobre un nodo de texto) el renderer asigna un id
+de gradiente (`GlyphInstance::params[2]`) y el fragment shader mezcla las
+hasta 4 paradas en el espacio del nodo antes de aplicar cobertura/subpíxel.
+El coste sin `text_gradient` es una rama `params.z > 0.5` nunca tomada; el
+tamaño de `GlyphInstance` no crece.

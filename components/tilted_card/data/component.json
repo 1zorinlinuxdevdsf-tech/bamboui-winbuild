@@ -1,0 +1,33 @@
+{
+  "id": "tilted_card",
+  "name": "Tilted Card",
+  "version": "0.1.0",
+  "entry": "tilted_card",
+  "description": "Tarjeta con inclinación 3D real que sigue al puntero y reflejo/glare radial (port de React Bits TiltedCard). Usa transform 3D proyectado del renderer y bindings retenidos con Signals. fuente: https://reactbits.dev/components/tilted-card — licencia: MIT + Commons Clause v1.0, Copyright (c) 2026 David Haz.",
+  "attribution": "React Bits TiltedCard — https://reactbits.dev/components/tilted-card",
+  "license": "MIT + Commons Clause License Condition v1.0 (Copyright (c) 2026 David Haz)",
+  "source": "https://github.com/DavidHDev/react-bits",
+  "props": {
+    "width": { "type": "number", "default": 280 },
+    "height": { "type": "number", "default": 170 },
+    "radius": { "type": "number", "default": -1 },
+    "padding": { "type": "number", "default": 16 },
+    "max_tilt": { "type": "number", "default": 12 },
+    "perspective": { "type": "number", "default": 800 },
+    "scale_hover": { "type": "number", "default": 1.04 },
+    "glare": { "type": "number", "default": 0.45 },
+    "title": { "type": "string", "default": "Tilted Card" },
+    "subtitle": { "type": "string", "default": "Move the pointer to tilt" },
+    "surface": { "type": "string", "default": "" },
+    "title_color": { "type": "string", "default": "" },
+    "subtitle_color": { "type": "string", "default": "" },
+    "border_color": { "type": "string", "default": "" },
+    "glare_color": { "type": "string", "default": "#ffffff" },
+    "title_size": { "type": "number", "default": 15 },
+    "subtitle_size": { "type": "number", "default": 11 }
+  },
+  "animations": {
+    "press": "global/click/tap_pop",
+    "enter": "global/enter/pop_in"
+  }
+}

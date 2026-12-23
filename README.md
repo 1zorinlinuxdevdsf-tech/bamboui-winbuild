@@ -39,7 +39,9 @@ P0 — skeleton + renderer + text.
 | Text | FreeType + HarfBuzz, inline markdown, instanced glyph quads, R8 atlas |
 | Layout | flex row/column with CSS-compatible shrink (default on, scroll-exempt), grow/basis, wrap, min/max, aspect-ratio, auto-margins, relative/absolute (padding box), block and grid (tracks/fr/auto-fill/span), `fit_content()` |
 | Reactivity | `Signal<T>` + `Ui::state()` + retained bindings, automatic paint/layout/structural classification |
-| Components | folder discovery + `data/component.json`; `base` (window surface) and `text` |
+| Components | 35 folders discovered by `data/component.json`: base, text, inputs, editors, effects, shapes, dynamicimage, plus `shader_surface`, `canvas`, `scene3d` and five ported React Bits components (`aurora`, `tilted_card`, `shiny_text`, `count_up`, `spotlight_card`) |
+| GPU layer | `include/bamboo/gpu/`: public Dawn wrapper (resources, WGSL error diagnostics, `PipelineCache` by content hash, data-driven `GpuLimits`, custom render passes and offscreen targets) |
+| GPU surfaces | `shader_surface` presets (`shaders/surfaces/*.json + *.wgsl`), native `Canvas2D` compiled to existing SDF/triangle/glyph/image batches, `Scene3D` offscreen renderer (depth, lights, unlit/lit/custom WGSL, instancing) and data-driven WGSL post effects (`shaders/effects/*/effect.json`) |
 
 Known gaps: `clip()` is parsed but not enforced, draw order is rects-then-glyphs
 per frame, no MSAA (analytic AA only). The retained scene reuses geometry and
@@ -126,7 +128,9 @@ shaders/                         WGSL, compiled into a header at configure time
 examples/                        host windows that consume components
 ```
 
-Animations are data too: 116 JSON clips live in `animations/` (79 legacy v1 state/hover/press/click/entrance/loop clips plus 37 CSS schema v2 clips covering layout, auto sizes, scroll timelines, 3D transforms, filter chains, clip-path and animated gradients), are validated and embedded by CMake, and are catalogued with sources and triggers in [docs/guides/animations-catalog.md](docs/guides/animations-catalog.md). `examples/anim_gallery/` (`bamboo_anim_gallery_example`) shows every clip with real interaction. See [docs/guides/animations.md](docs/guides/animations.md) for the runtime (progress/direct channels, opt-in hover interpolation, generic manifest wiring, lift) and [docs/guides/css-animations.md](docs/guides/css-animations.md) for CSS Animations/Transitions parity (timing functions, keyframes, composition, transitions and the `bamboo_anim_css2json` converter).
+Animations are data too: 117 JSON clips live in `animations/` (79 legacy v1 state/hover/press/click/entrance/loop clips plus 38 CSS schema v2 clips covering layout, auto sizes, scroll timelines, 3D transforms, filter chains, clip-path, animated gradients and the ported `shiny_text/loop/shine`), are validated and embedded by CMake, and are catalogued with sources and triggers in [docs/guides/animations-catalog.md](docs/guides/animations-catalog.md). `examples/anim_gallery/` (`bamboo_anim_gallery_example`) shows every clip with real interaction. See [docs/guides/animations.md](docs/guides/animations.md) for the runtime (progress/direct channels, opt-in hover interpolation, generic manifest wiring, lift) and [docs/guides/css-animations.md](docs/guides/css-animations.md) for CSS Animations/Transitions parity (timing functions, keyframes, composition, transitions and the `bamboo_anim_css2json` converter).
+
+GPU, Canvas 2D, Scene 3D, post effects and the five ported components are demonstrated in `examples/gpu_showcase` (`bamboo_gpu_showcase_example`). Guides: [GPU layer](docs/guides/gpu-layer.md), [Shader surfaces](docs/guides/shader-surfaces.md), [Canvas 2D](docs/guides/canvas-2d.md), [Scene 3D](docs/guides/scene-3d.md), [Custom effects](docs/guides/custom-effects.md) and [Porting React Bits](docs/guides/porting-reactbits.md).
 
 See the [official documentation](docs/README.md) — start with [Creating a component](docs/components/creating-a-component.md) for the folder and manifest contract, and the [component index](docs/components/README.md) for every component and its props.
 

@@ -1,0 +1,31 @@
+{
+  "id": "spotlight_card",
+  "name": "Spotlight Card",
+  "version": "0.1.0",
+  "entry": "spotlight_card",
+  "description": "Tarjeta con foco radial que sigue el puntero mediante gradiente radial SDF y bindings retenidos (port de React Bits SpotlightCard). fuente: https://reactbits.dev/components/spotlight-card — licencia: MIT + Commons Clause v1.0, Copyright (c) 2026 David Haz.",
+  "attribution": "React Bits SpotlightCard — https://reactbits.dev/components/spotlight-card",
+  "license": "MIT + Commons Clause License Condition v1.0 (Copyright (c) 2026 David Haz)",
+  "source": "https://github.com/DavidHDev/react-bits",
+  "props": {
+    "width": { "type": "number", "default": 280 },
+    "height": { "type": "number", "default": 170 },
+    "radius": { "type": "number", "default": -1 },
+    "padding": { "type": "number", "default": 16 },
+    "intensity": { "type": "number", "default": 0.18 },
+    "spotlight_size": { "type": "number", "default": 180 },
+    "title": { "type": "string", "default": "Spotlight Card" },
+    "subtitle": { "type": "string", "default": "Hover to move the light" },
+    "title_color": { "type": "string", "default": "" },
+    "subtitle_color": { "type": "string", "default": "" },
+    "surface": { "type": "string", "default": "" },
+    "spotlight_color": { "type": "string", "default": "" },
+    "border_color": { "type": "string", "default": "" },
+    "title_size": { "type": "number", "default": 15 },
+    "subtitle_size": { "type": "number", "default": 11 }
+  },
+  "animations": {
+    "enter": "global/enter/fade_up",
+    "click": "global/css/ripple_expand"
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "id": "count_up",
+  "name": "Count Up",
+  "version": "0.1.0",
+  "entry": "count_up",
+  "description": "Contador animado con formato (separador, decimales, compacto, prefijo/sufijo) y easing data-driven del runtime de animaciones (port de React Bits CountUp). El valor se actualiza con Signal + bind_text retenido, sin rebuild. fuente: https://reactbits.dev/text-animations/count-up — licencia: MIT + Commons Clause v1.0, Copyright (c) 2026 David Haz.",
+  "attribution": "React Bits CountUp — https://reactbits.dev/text-animations/count-up",
+  "license": "MIT + Commons Clause License Condition v1.0 (Copyright (c) 2026 David Haz)",
+  "source": "https://github.com/DavidHDev/react-bits",
+  "props": {
+    "name": { "type": "string", "default": "count_up" },
+    "from": { "type": "number", "default": 0 },
+    "to": { "type": "number", "default": 1000 },
+    "value": { "type": "number", "default": -1 },
+    "duration": { "type": "number", "default": 1.6 },
+    "delay": { "type": "number", "default": 0.2 },
+    "easing": { "type": "string", "default": "out_cubic" },
+    "prefix": { "type": "string", "default": "" },
+    "suffix": { "type": "string", "default": "" },
+    "separator": { "type": "string", "default": "," },
+    "decimals": { "type": "number", "default": 0 },
+    "compact": { "type": "boolean", "default": false },
+    "size": { "type": "number", "default": 28 },
+    "bold": { "type": "boolean", "default": true },
+    "color": { "type": "string", "default": "" },
+    "auto_play": { "type": "boolean", "default": true }
+  },
+  "animations": {
+    "enter": "global/enter/fade_up"
+  }
+}
