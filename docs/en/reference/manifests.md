@@ -162,6 +162,31 @@ Each pass receives `EffectUniforms` (160 bytes: resolution, texel_size, time, sc
 
 `components/<id>/data/component.json` manifests may include the informational fields `attribution`, `license`, and `source` (used by the React Bits ported components: MIT + Commons Clause License Condition v1.0, Copyright (c) 2026 David Haz). The central parser ignores unknown keys; tests and documentation verify that those fields exist in the five ported components.
 
+## App identity — `app.bamboo.json`
+
+Each application declares its identity in `assets/app.bamboo.json` (path
+configurable in CMake through `bamboo_app_metadata(... MANIFEST ...)`). It is
+the single source for `.desktop`, icons, metainfo, `.ico`, `.icns`, `.rc`,
+`Info.plist`, and embedded identity. The C++ parser (`AppManifest.hpp`) and
+CMake validation reject unknown keys and type errors; the full guide is in
+[App identity and window icon](../guides/app-icon-identity.md).
+
+| Field | Type | Required | Validation / use |
+| --- | --- | --- | --- |
+| `id` | string | Yes | Reverse-DNS without `.desktop`; derives `app_id`, `<id>.desktop`, `Icon=`, `WM_CLASS`, `StartupWMClass`, and AppUserModelID. |
+| `name` | string | Yes | Visible name (`Name=`). |
+| `comment` | string | Yes | `Comment=` and AppStream `summary`. |
+| `generic_name` | string | No | `.desktop` `GenericName=`. |
+| `categories` | array | No | freedesktop categories `[A-Za-z0-9-]+`. |
+| `mime_types` | array | No | Unique `type/subtype` entries (`MimeType=` and `<mediatype>`). |
+| `keywords` | array | No | Words without `;` (`Keywords=` and `<keyword>`). |
+| `exec`, `exec_args` | string, array | No | `Exec=` command (defaults to `name`; CMake `EXEC` override) and arguments with `%F`/`%U` codes; literal `%` escapes as `%%`. |
+| `actions` | object array | No | Unique `{id, name, args}`; emits `Actions=` and `[Desktop Action <id>]` groups. |
+| `startup_notify`, `terminal`, `install_user_desktop` | bool | No | Named defaults `false`. |
+| `version`, `license`, `homepage`, `developer_name` | string | No | Metadata for AppStream, `Info.plist`, `.rc`, and metainfo. |
+| `wm_class` | string | No | Discouraged override; defaults to the last segment of `id`. |
+| `icon` | object | Yes | `master` relative PNG, square, power-of-two side; optional `svg`/`symbolic` SVGs; `sizes` (default `16,24,32,48,64,128,256`); optional `name` override. |
+
 ## Next steps
 
 - [Creating a component](../components/creating-a-component.md) — the folder contract.

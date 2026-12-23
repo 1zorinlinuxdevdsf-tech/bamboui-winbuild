@@ -27,6 +27,9 @@ Declared in `CMakeLists.txt`:
 | `bamboo_border_resize_example` | Minimal resize between two panels. |
 | `bamboo_layout_system_example` | Full example IDE, **conditional**: only if `examples/layout_system/app/main.cpp` exists in the tree (absent today; CMake guards it with `if(EXISTS…)`). |
 | `bamboo_devtools` | The inspector binary (its own process). |
+| `bamboo_icon_probe_example` | App identity + icon test bench (`examples/icon_probe/`) with embedded identity and two icons. |
+| `bamboo_iconpack` | App metadata CLI (`validate`, `generate`, `install-user`, `remove-user`) shared by build and runtime. |
+| `<target>_install_user` / `install-user` | Installs `.desktop`, icons, and metainfo into `$XDG_DATA_HOME` without root. |
 | `bamboo_layout_tests` | Dedicated layout engine suite (also via `ctest -R layout`). |
 | `bamboo_layout_bench` | Layout microbench (allocations/bytes/ms per pass); see [Layout](../guides/layout.md#measuring-the-engine). |
 | `bamboo_wise_port` | Only if `BAMBOO_HOT` is enabled and `BAMBOO_WISE_PAGE` exists: the port example with reload. |
@@ -44,6 +47,8 @@ Several executables, registered in CTest in `CMakeLists.txt`:
 | `retained` | `tests/retained_test.cpp` | Retained scene, change classification, incremental layout of fixed boxes, and bindings. |
 | `hot_reload` | `tests/hot_reload_test.cpp` | Compiles real modules at runtime, edits the source, recompiles, and swaps: the same path as a window on save. |
 | `repl_reload` | `tests/repl_reload_test.cpp` | Only with BAMBOO_HOT and REPL available: opens a session against the example's real sources, edits a declaration, and checks that only the changed part was re-parsed and that a broken save rolls back. |
+| `app_identity` | `tests/app_identity_test.cpp` | App identity: manifest/validation, derivation, `.desktop`/metainfo/rc/plist, PNG/ICO/ICNS, XDG/install/ownership/packaging, fake backends, CLI, embedded identity, and ES/EN parity of this guide. |
+| `app_metadata_tool` | `tests/app_metadata_test.cmake` | `bamboo_iconpack` CLI, CMake staging, `cmake --install`, `BambooInstallUser.cmake`, `BambooAppDir.cmake`, and configure failure on an invalid manifest. |
 
 `text_break`, `layout`, `retained`, and the effects/cursor/markdown tests always run. `hot_reload` and `repl_reload` depend on `BAMBOO_HOT` (and the latter on the in-process compiler): if your build omits them, ctest says so in the list instead of failing silently.
 
@@ -70,6 +75,8 @@ The porter is a separate CMake project inside the tree:
 cmake -S port -B port/build && cmake --build port/build
 port/tests/run.sh        # diff dorado + chequeo de sintaxis en ambos modos
 ```
+
+For the app identity, window icon, and desktop artifact system, see [App identity and window icon](../guides/app-icon-identity.md).
 
 ## Next steps
 

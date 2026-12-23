@@ -101,6 +101,24 @@ This leaves exactly the headers + `libbamboo.so` (+ the `.pc` generated from `cm
 
 If your app does not use CMake, link the library and add `include/` (and the build's generated directory, if you compile against the tree without installing).
 
+### App metadata and desktop integration
+
+An app with its own identity declares `assets/app.bamboo.json` and calls
+`bamboo_app_metadata(<target> MANIFEST ... EMBED_RUNTIME_IDENTITY)` after
+`include(cmake/BambooAppMetadata.cmake)`. That generates and, with
+`cmake --install`, installs `.desktop`, hicolor icons, and metainfo into the
+standard prefix; for rootless development, `install-user` writes into
+`$XDG_DATA_HOME` (`~/.local/share`). The `build/bamboo_iconpack` CLI supports
+`validate`, `generate`, `install-user`, and `remove-user`. See
+[App identity and window icon](../guides/app-icon-identity.md).
+
+```bash
+cmake --build build --target bamboo_icon_probe_example
+cmake --build build --target install-user   # $XDG_DATA_HOME, no root
+./build/bamboo_icon_probe_example --install-desktop
+desktop-file-validate "$HOME/.local/share/applications/dev.bamboui.IconProbe.desktop"
+```
+
 ## Limits
 
 - The tree is tested on **Linux** (X11/Wayland). We do not document platforms as available that the tree does not exercise.

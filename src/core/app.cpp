@@ -19,6 +19,9 @@
 #include <bamboo/ime/ImeKeyMap.hpp>
 #include <bamboo/ime/ImeService.hpp>
 #include <bamboo/ime/ImeText.hpp>
+#include <bamboo/platform/desktop/AppIdentity.hpp>
+#include <bamboo/platform/desktop/Backend.hpp>
+#include <bamboo/platform/desktop/IconTheme.hpp>
 #include <bamboo/ui/paint_visibility.hpp>
 #include <bamboo/ui/signal.hpp>
 
@@ -813,6 +816,11 @@ struct AppState final : Ui {
     void* m_x11_display = nullptr;
     void* m_xi_display = nullptr; // private 2nd X connection (XI2 raw press times)
     unsigned long m_drag_press_time = 0; // X server time of last raw left press
+    desktop::AppIdentity m_identity{};
+    desktop::AppIcon m_current_icon{};
+    desktop::WindowHandle m_window_handle{};
+    std::string m_desktop_backend{};
+    std::thread::id m_ui_thread_id = std::this_thread::get_id();
 
     Theme& theme() override { return Theme::current(); }
     ComponentRegistry& components() override { return m_components; }
@@ -874,6 +882,36 @@ struct AppState final : Ui {
     [[nodiscard]] unsigned long long x11_window() const override { return m_x11_window; }
     [[nodiscard]] void* x11_display() const override { return m_x11_display; }
 
+    bool set_window_icon(const desktop::AppIcon& icon) override {
+        if (std::this_thread::get_id() != m_ui_thread_id) {
+            BAMBOO_WARN("set_window_icon: must be called on the UI thread");
+            return false;
+        }
+        if (!m_window) return false;
+        const desktop::BackendResult result =
+            desktop::apply_window_icon(icon, m_window_handle);
+        if (!result.ok) {
+            if (result.supported) {
+                BAMBOO_WARN("set_window_icon: %s", result.detail.c_str());
+            }
+            return false;
+        }
+        m_current_icon = icon;
+        return true;
+    }
+    [[nodiscard]] const desktop::AppIcon* window_icon() const override {
+        if (m_current_icon.bitmaps.empty() && m_current_icon.svg.empty() &&
+            m_current_icon.symbolic_svg.empty()) {
+            return nullptr;
+        }
+        return &m_current_icon;
+    }
+    [[nodiscard]] const desktop::AppIdentity* app_identity() const override {
+        return m_identity.valid() ? &m_identity : nullptr;
+    }
+    [[nodiscard]] std::string_view desktop_backend_name() const override {
+        return m_desktop_backend;
+    }
 
     void focus_edit(std::string key) override {
         m_focus_request = std::move(key);
@@ -3757,6 +3795,45 @@ int App::run(const WindowOptions& options, std::function<Element(Ui&)> build) {
     return run(options, Theme::current(), std::move(build));
 }
 
+namespace {
+
+desktop::AppIdentity resolve_app_identity(const WindowOptions& options) {
+    if (!options.app.app_id.empty()) return options.app;
+    if (const desktop::AppIdentity* embedded = desktop::embedded_app_identity()) {
+        if (embedded->valid()) return *embedded;
+    }
+    return {};
+}
+
+desktop::WindowHandle make_window_handle(GLFWwindow* window,
+                                         const gpu::Context::NativeSurface& native,
+                                         bool native_ok) {
+    desktop::WindowHandle handle;
+    handle.glfw_window = window;
+#if defined(__linux__)
+    if (native_ok) {
+        handle.wayland = native.wayland;
+        if (native.wayland) {
+            handle.wayland_display = native.display;
+            handle.wayland_surface = native.handle;
+        } else {
+            handle.x11_display = native.display;
+            handle.x11_window = native.x11_window;
+        }
+    }
+#elif defined(_WIN32)
+    handle.win32_hwnd = native_ok ? native.handle : glfwGetWin32Window(window);
+#elif defined(__APPLE__)
+    handle.cocoa_window = window;
+#else
+    (void)native;
+    (void)native_ok;
+#endif
+    return handle;
+}
+
+} // namespace
+
 int App::run(const WindowOptions& options, const Theme& theme,
              std::function<Element(Ui&)> build) {
     const auto startup_begin = std::chrono::steady_clock::now();
@@ -3809,6 +3886,28 @@ int App::run(const WindowOptions& options, const Theme& theme,
     // Otherwise the compositor can briefly show an empty/transparent surface.
     glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
 
+    // Identity hints must be set before the native window is created: GLFW
+    // copies them into XClassHint (WM_CLASS) and xdg_toplevel.set_app_id.
+    state.m_identity = resolve_app_identity(options);
+    if (state.m_identity.valid()) {
+        desktop::prepare_process_identity(state.m_identity);
+        const desktop::WindowIdentityHints hints =
+            desktop::window_identity_hints(state.m_identity);
+#ifdef GLFW_X11_CLASS_NAME
+        if (!hints.x11_class_name.empty()) {
+            glfwWindowHintString(GLFW_X11_CLASS_NAME, hints.x11_class_name.c_str());
+        }
+        if (!hints.x11_instance_name.empty()) {
+            glfwWindowHintString(GLFW_X11_INSTANCE_NAME, hints.x11_instance_name.c_str());
+        }
+#endif
+#ifdef GLFW_WAYLAND_APP_ID
+        if (!hints.wayland_app_id.empty()) {
+            glfwWindowHintString(GLFW_WAYLAND_APP_ID, hints.wayland_app_id.c_str());
+        }
+#endif
+    }
+
     GLFWwindow* window = glfwCreateWindow(options.width, options.height,
                                           options.title.c_str(), nullptr, nullptr);
     if (!window) {
@@ -3822,6 +3921,56 @@ int App::run(const WindowOptions& options, const Theme& theme,
     native_ok = state.m_gpu.capture_native(window, native);
     state.m_x11_window = native.x11_window;
     state.m_x11_display = native.display;
+    state.m_window_handle = make_window_handle(window, native, native_ok);
+    if (state.m_identity.valid()) {
+        const desktop::BackendResult identity_result =
+            desktop::apply_window_identity(state.m_identity, state.m_window_handle);
+        if (!identity_result.backend.empty()) {
+            state.m_desktop_backend = identity_result.backend;
+        }
+        if (!identity_result.ok && identity_result.supported) {
+            BAMBOO_WARN("desktop identity (%s): %s", state.m_desktop_backend.c_str(),
+                        identity_result.detail.c_str());
+        }
+        if (!state.m_identity.icon.bitmaps.empty()) {
+#if !defined(__APPLE__)
+            // GLFW's native window icon path (X11 _NET_WM_ICON / Win32
+            // WM_SETICON); never call it on Wayland or macOS where it is
+            // unsupported and reports GLFW_FEATURE_UNAVAILABLE.
+            if (!state.m_window_handle.wayland) {
+                std::vector<GLFWimage> images;
+                for (const auto& bitmap : state.m_identity.icon.bitmaps) {
+                    if (!bitmap.valid()) continue;
+                    GLFWimage image{};
+                    image.width = bitmap.width;
+                    image.height = bitmap.height;
+                    image.pixels = const_cast<unsigned char*>(bitmap.rgba.data());
+                    images.push_back(image);
+                }
+                if (!images.empty()) {
+                    glfwSetWindowIcon(window, int(images.size()), images.data());
+                }
+            }
+#endif
+            const desktop::BackendResult icon_result =
+                desktop::apply_window_icon(state.m_identity.icon, state.m_window_handle);
+            if (icon_result.ok) {
+                state.m_current_icon = state.m_identity.icon;
+            } else if (icon_result.supported) {
+                BAMBOO_WARN("window icon (%s): %s", icon_result.backend.c_str(),
+                            icon_result.detail.c_str());
+            }
+        }
+        if (state.m_identity.install_user_desktop) {
+            const desktop::DesktopInstallResult install =
+                desktop::install_desktop_integration(state.m_identity);
+            if (!install.ok) {
+                BAMBOO_WARN("desktop integration: %s", install.message.c_str());
+            } else if (install.skipped) {
+                BAMBOO_INFO("desktop integration: %s", install.message.c_str());
+            }
+        }
+    }
     gpu_native_ready.release();
 
     // Keep the window hidden until the first frame is built, laid out and
@@ -6004,6 +6153,27 @@ int App::run(const WindowOptions& options, const Theme& theme,
     glfwDestroyWindow(window);
     glfwTerminate();
     return 0;
+}
+
+bool App::install_desktop_integration(const desktop::AppIdentity& identity,
+                                      std::string* error) {
+    const desktop::DesktopInstallResult result =
+        desktop::install_desktop_integration(identity);
+    if (!result.ok) {
+        if (error) *error = result.message;
+        return false;
+    }
+    return true;
+}
+
+bool App::remove_desktop_integration(std::string_view app_id, std::string* error) {
+    const desktop::DesktopInstallResult result =
+        desktop::remove_desktop_integration(std::string(app_id));
+    if (!result.ok) {
+        if (error) *error = result.message;
+        return false;
+    }
+    return true;
 }
 
 } // namespace bamboo

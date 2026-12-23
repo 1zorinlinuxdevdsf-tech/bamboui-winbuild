@@ -1,0 +1,30 @@
+{
+  "$schema": "https://bamboui.dev/schema/app.bamboo.json",
+  "id": "dev.bamboui.IconProbe",
+  "name": "IconProbe",
+  "comment": "BamboUI app identity and window icon test bench",
+  "generic_name": "Identity Probe",
+  "categories": ["Development"],
+  "mime_types": [],
+  "keywords": ["bamboui", "icon", "identity", "probe"],
+  "exec": "bamboo_icon_probe_example",
+  "exec_args": ["%F"],
+  "actions": [
+    {
+      "id": "toggle-icon",
+      "name": "Toggle Window Icon",
+      "args": ["--toggle-icon"]
+    }
+  ],
+  "startup_notify": false,
+  "terminal": false,
+  "version": "0.1.0",
+  "license": "MIT",
+  "developer_name": "BamboUI",
+  "icon": {
+    "master": "icon.png",
+    "svg": "icon.svg",
+    "symbolic": "icon-symbolic.svg",
+    "sizes": [16, 24, 32, 48, 64, 128, 256]
+  }
+}
