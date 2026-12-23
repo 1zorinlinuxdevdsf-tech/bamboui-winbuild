@@ -19,6 +19,7 @@ include(cmake/BambooComponents.cmake)
 include(cmake/BambooIcons.cmake)
 include(cmake/BambooAnims.cmake)
 include(cmake/BambooShaders.cmake)
+include(cmake/BambooAppMetadata.cmake)
 
 # ── Shaders → header ────────────────────────────────────────────────────────
 set(BAMBOO_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
@@ -336,7 +337,17 @@ set(BAMBOO_CORE_SOURCES
     src/component/watch.cpp
     src/devtools/devtools.cpp
     src/devtools/server.cpp src/devtools/inspector.cpp
+    src/platform/desktop/backend.cpp
 )
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    list(APPEND BAMBOO_CORE_SOURCES
+        src/platform/desktop/x11.cpp
+        src/platform/desktop/wayland.cpp)
+elseif(WIN32)
+    list(APPEND BAMBOO_CORE_SOURCES src/platform/desktop/win32.cpp)
+elseif(APPLE)
+    list(APPEND BAMBOO_CORE_SOURCES src/platform/desktop/macos.mm)
+endif()
 
 # ── Components (discovered from components/<id>/data/component.json) ────────
 bamboo_scan_components(BAMBOO_COMPONENT_SOURCES BAMBOO_COMPONENT_TABLE)
@@ -437,6 +448,7 @@ endif()
 
 target_link_libraries(bamboo
     PRIVATE
+        bamboo_desktop_core
         bamboo_dawn
         PkgConfig::GLFW3
         ${BAMBOO_HARFBUZZ}
@@ -444,6 +456,13 @@ target_link_libraries(bamboo
         Threads::Threads
         ${CMAKE_DL_LIBS}
 )
+if(WIN32)
+    # SetCurrentProcessExplicitAppUserModelID (src/platform/desktop/win32.cpp).
+    target_link_libraries(bamboo PRIVATE shell32)
+endif()
+if(APPLE)
+    target_link_libraries(bamboo PRIVATE "-framework Cocoa")
+endif()
 
 # Optional IBus backend dependency: gio-2.0 provides GDBus. Without it the
 # rest of the IME module still compiles and the IBus backend reports
@@ -829,6 +848,20 @@ add_custom_command(TARGET bamboo_layout_system_example POST_BUILD
     COMMENT "Copying builtin extensions")
 endif()
 
+# ── IconProbe (app identity + window icon test bench) ───────────────────────
+add_executable(bamboo_icon_probe_example examples/icon_probe/main.cpp)
+target_link_libraries(bamboo_icon_probe_example PRIVATE bamboo)
+target_compile_definitions(bamboo_icon_probe_example PRIVATE
+    BAMBOO_ICON_PROBE_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples/icon_probe/assets")
+bamboo_app_metadata(bamboo_icon_probe_example
+    MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/examples/icon_probe/assets/app.bamboo.json"
+    EMBED_RUNTIME_IDENTITY)
+add_custom_command(TARGET bamboo_icon_probe_example POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/examples/icon_probe/assets"
+        "$<TARGET_FILE_DIR:bamboo_icon_probe_example>/assets"
+    COMMENT "Copying IconProbe assets")
+
 # ── Devtools ────────────────────────────────────────────────────────────────────────────────
 # The inspector is its own app: a separate process the core spawns on demand
 # and feeds with the tree it just laid out. It links the same library and the
@@ -1038,6 +1071,33 @@ target_include_directories(bamboo_ime_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/
 target_compile_definitions(bamboo_ime_tests PRIVATE
     BAMBOO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME ime COMMAND bamboo_ime_tests)
+
+# App identity + desktop integration tests (parser, golden artifacts, XDG
+# install/remove, containers, backend registry, docs ES/EN parity).
+set(BAMBOO_TEST_GENERATED_IDENTITY
+    "${CMAKE_CURRENT_BINARY_DIR}/appmeta/bamboo_icon_probe_example/generated/app_identity.generated.cpp")
+set_source_files_properties("${BAMBOO_TEST_GENERATED_IDENTITY}" PROPERTIES GENERATED TRUE)
+add_executable(bamboo_app_identity_tests
+    tests/app_identity_test.cpp
+    "${BAMBOO_TEST_GENERATED_IDENTITY}")
+target_link_libraries(bamboo_app_identity_tests PRIVATE bamboo)
+target_include_directories(bamboo_app_identity_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_definitions(bamboo_app_identity_tests PRIVATE
+    BAMBOO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    BAMBOO_ICONPACK_TOOL="$<TARGET_FILE:bamboo_iconpack>"
+    BAMBOO_APPMETA_TEST_STAGING="${CMAKE_CURRENT_BINARY_DIR}/appmeta/bamboo_icon_probe_example")
+add_dependencies(bamboo_app_identity_tests bamboo_icon_probe_example_app_metadata)
+add_test(NAME app_identity COMMAND bamboo_app_identity_tests)
+
+add_test(NAME app_metadata_tool
+    COMMAND ${CMAKE_COMMAND}
+        "-DTOOL=$<TARGET_FILE:bamboo_iconpack>"
+        "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+        "-DBINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/app_metadata_test.cmake")
+
+bamboo_app_metadata_finalize_install_user()
 
 # ── Install ─────────────────────────────────────────────────────────────────
 # `cmake --install build --prefix <dir>` produces one folder with exactly what

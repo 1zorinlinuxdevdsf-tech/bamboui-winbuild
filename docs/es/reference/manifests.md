@@ -163,6 +163,31 @@ Cada pase recibe `EffectUniforms` (160 bytes: resolution, texel_size, time, scal
 
 Los manifiestos `components/<id>/data/component.json` pueden incluir los campos informativos `attribution`, `license` y `source` (usados por los componentes portados de React Bits: MIT + Commons Clause License Condition v1.0, Copyright (c) 2026 David Haz). El parser central ignora claves desconocidas; las pruebas y la documentación verifican que esos campos existen en los cinco componentes portados.
 
+## Identidad de app — `app.bamboo.json`
+
+Cada aplicación declara su identidad en `assets/app.bamboo.json` (ruta
+configurable en CMake con `bamboo_app_metadata(... MANIFEST ...)`). Es la
+fuente única para `.desktop`, iconos, metainfo, `.ico`, `.icns`, `.rc`,
+`Info.plist` e identidad embebida. El parser C++ (`AppManifest.hpp`) y la
+validación de CMake rechazan claves desconocidas y errores de tipo; la guía
+completa está en [Identidad de app e icono de ventana](../guides/app-icon-identity.md).
+
+| Campo | Tipo | Requerido | Validación / uso |
+| --- | --- | --- | --- |
+| `id` | string | Sí | Reverse-DNS sin `.desktop`; deriva `app_id`, `<id>.desktop`, `Icon=`, `WM_CLASS`, `StartupWMClass` y AppUserModelID. |
+| `name` | string | Sí | Nombre visible (`Name=`). |
+| `comment` | string | Sí | `Comment=` y `summary` AppStream. |
+| `generic_name` | string | No | `GenericName=` del `.desktop`. |
+| `categories` | array | No | Categorías freedesktop `[A-Za-z0-9-]+`. |
+| `mime_types` | array | No | Tipos `type/subtype` únicos (`MimeType=` y `<mediatype>`). |
+| `keywords` | array | No | Palabras sin `;` (`Keywords=` y `<keyword>`). |
+| `exec`, `exec_args` | string, array | No | Comando de `Exec=` (default `name`; override `EXEC` en CMake) y argumentos con códigos `%F`/`%U`; `%` literal se escapa `%%`. |
+| `actions` | array de objeto | No | `{id, name, args}` únicos; genera `Actions=` y grupos `[Desktop Action <id>]`. |
+| `startup_notify`, `terminal`, `install_user_desktop` | bool | No | Defaults nombrados `false`. |
+| `version`, `license`, `homepage`, `developer_name` | string | No | Metadatos para AppStream, `Info.plist`, `.rc` y metainfo. |
+| `wm_class` | string | No | Override desaconsejado; default último segmento del `id`. |
+| `icon` | objeto | Sí | `master` PNG relativo cuadrado de lado potencia de dos; `svg`/`symbolic` SVG opcionales; `sizes` (default `16,24,32,48,64,128,256`); `name` override opcional. |
+
 ## Siguientes pasos
 
 - [Crear un componente](../components/creating-a-component.md) — el contrato de carpeta.

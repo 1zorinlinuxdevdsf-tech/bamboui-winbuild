@@ -98,6 +98,20 @@ disables or enables vsync; the app enables it by default), `BAMBOO_LAB_W` and
 | --- | --- | --- |
 | `BAMBOO_NODE_MODULES` | `src/icons/icon_pack.cpp` | Alternative node_modules root for icon pack discovery. |
 
+### App identity and desktop integration (XDG)
+
+| Variable | Where | What it does |
+| --- | --- | --- |
+| `XDG_DATA_HOME` | `src/platform/desktop/icon_theme.cpp` | Root of the user integration (`applications/`, `icons/hicolor/`, `metainfo/`, state in `bamboo/desktop-integration/`); falls back to `~/.local/share` when missing or non-absolute. |
+| `XDG_DATA_DIRS` | `src/platform/desktop/icon_theme.cpp` | Colon-separated data directory list; falls back to `/usr/local/share:/usr/share`. |
+| `XDG_CONFIG_HOME` | `src/platform/desktop/icon_theme.cpp` | Exposed in `XdgPaths`; falls back to `~/.config`. |
+| `XDG_CACHE_HOME` | `src/platform/desktop/icon_theme.cpp` | Exposed in `XdgPaths`; falls back to `~/.cache`. |
+| `FLATPAK_ID` | `src/platform/desktop/icon_theme.cpp` | Detects Flatpak; `install_desktop_integration`/`remove_desktop_integration` do not write to `$HOME` (`skipped=true`) unless `allow_packaged`. |
+| `SNAP` | `src/platform/desktop/icon_theme.cpp` | Detects Snap with the same no-op behavior toward `$HOME`. |
+| `APPIMAGE` | `src/platform/desktop/icon_theme.cpp` | Detects AppImage running from a mounted AppDir. |
+
+Details in [App identity and window icon](../guides/app-icon-identity.md).
+
 ### Blur (effects)
 
 Read in `src/render/effects/blur/blur_effect.cpp` to tune the blur path

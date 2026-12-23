@@ -34,7 +34,7 @@ log, shortcuts, color, element, layout, signal, style, scroll, theme, units) and
 
 | Header | Contents |
 | --- | --- |
-| `app.hpp` | `WindowOptions`, the `Ui` interface (theme, registry, scale, size, `pointer_position`/`held_modifiers`, repaint/bindings (`refresh_bindings`), editable and surface focus (`request_focus`/`surface_focused`/`focus_edit`), global keyboard hooks (`add_global_key_handler`/`remove_global_key_handler`, `focused_surface_key`, `text_input_focused`, `caret_visible`), `ime()` (host IME service), full clipboard (`can_*`/`get_clipboard_text`/`set_clipboard_text`), file dialog (`pick_file`), timers, window overlay, window controls, state, splits, scroll (`scroll_offset`/`scroll_offset_x`/`set_scroll_offset`/`set_scroll_offset_x`), and anim) and `App::run` (two overloads). `request_paint`/`set_paint_update`/`find` are advanced/legacy escape hatches; bindings (`Element::bind_*` + `Signal`/`State`) are the recommended path. |
+| `app.hpp` | `WindowOptions` (including `WindowOptions::app` of type `desktop::AppIdentity`), the `Ui` interface (theme, registry, scale, size, `pointer_position`/`held_modifiers`, repaint/bindings (`refresh_bindings`), editable and surface focus (`request_focus`/`surface_focused`/`focus_edit`), global keyboard hooks (`add_global_key_handler`/`remove_global_key_handler`, `focused_surface_key`, `text_input_focused`, `caret_visible`), `ime()` (host IME service), full clipboard (`can_*`/`get_clipboard_text`/`set_clipboard_text`), file dialog (`pick_file`), timers, window overlay, window controls, identity/icon (`set_window_icon`, `window_icon`, `app_identity`, `desktop_backend_name`), state, splits, scroll (`scroll_offset`/`scroll_offset_x`/`set_scroll_offset`/`set_scroll_offset_x`), and anim) and `App::run` (two overloads) plus `App::install_desktop_integration`/`remove_desktop_integration`. `request_paint`/`set_paint_update`/`find` are advanced/legacy escape hatches; bindings (`Element::bind_*` + `Signal`/`State`) are the recommended path. |
 | `embedded.hpp` | `Embedded`: attach/overlay/offscreen modes, tick/render, and host input forwarding. |
 | `embedded_c.h` | (at the bamboo root) C ABI: opaque handles and helpers to build views without C++. |
 | `frame.hpp` | `Frame`, `Node`, and `UpdateMode`: the per-frame arena, rects (with `kLayoutOverflowEpsilon`/`rect_overflows_parent` for diagnostics), text selection, link regions, per-node callbacks, `NodeImeState`/`ime_state` (optional preedit and IME hooks outside the inline footprint), the `layout_dirty` flag, pending bindings (`BindingSpec`: style/text/bounds + Signal/State sources), and the diagnostic update mode (`global`/`structural`/`layout-incremental`/`paint(bindings)`/`manual`, `update_mode_name`). `Frame::pointer()` gives the pointer position the host saw, for paint effects that use it (glass cursor light). You consume it via `Element`, rarely directly. |
@@ -143,6 +143,21 @@ for mentions. The complete index, id by id, is in
 `Ui::ime()` returns `bamboo::ime::ImeService*` (the `App::run` host creates it,
 configures it from the environment, and starts it; headless `TestUi` instances
 return `nullptr` unless they wire it). See [IME input](../guides/input-ime.md).
+
+## App identity and desktop — `include/bamboo/platform/desktop/`
+
+| Header | Contents |
+| --- | --- |
+| `AppIdentity.hpp` | `IconBitmap`, `AppIcon`, `DesktopAction`, `DesktopOptions`, `AppIdentity`, `WindowIdentityHints`, `defaults`, `valid_app_id`, `valid_icon_name`, `derive_wm_class`, `resolved_wm_class`, `resolved_icon_name`, `desktop_file_name`, `metainfo_file_name`, `window_identity_hints`, `embedded_app_identity`, `set_embedded_app_identity`. |
+| `AppManifest.hpp` | `AppManifest`, `parse_app_manifest`, `load_app_manifest`, `load_manifest_icon` (strict parsing and master PNG loading). |
+| `DesktopEntry.hpp` | `desktop_escape_string`, `desktop_exec_argument`, `desktop_exec_line`, `render_desktop_entry`, `render_metainfo_xml`, `render_win32_rc`, `render_info_plist`, `render_flatpak_manifest`, `render_snapcraft_yaml`, `version_tuple`. |
+| `IconImage.hpp` | `decode_png_bitmap`, `load_png_bitmap_file`, `encode_png_bitmap`, `resize_icon_bitmap`, `build_ico`, `build_icns`, `icns_type_for_size`. |
+| `IconTheme.hpp` | `XdgPaths`, `xdg_paths_from_env`, `xdg_data_home_from_env`, `xdg_data_dirs_from_env`, `PackagingEnvironment`, `detect_packaging_environment`, `DesktopInstallOptions`, `DesktopInstallResult`, `install_desktop_integration`, `remove_desktop_integration`, `hicolor_icon_relpaths`, `desktop_entry_is_managed`. |
+| `Backend.hpp` | `WindowHandle`, `BackendResult`, `DesktopBackend`, `select_desktop_backend`, `apply_window_identity`, `apply_window_icon`, `set_test_desktop_backend`. |
+
+`WindowOptions::app` is applied before and after creating the window; the full
+guide (manifest, platform matrix, tooling, and pilots) is in
+[App identity and window icon](../guides/app-icon-identity.md).
 
 ## Animation — `include/bamboo/anim/`
 

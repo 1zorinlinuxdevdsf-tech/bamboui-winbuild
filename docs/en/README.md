@@ -63,6 +63,7 @@ int main() {
 | [Decision guide: default, bindings, and manual paint-only](guides/paint-only-guide.md) | Three tiers (recommended automatic default, advanced manual paint-only, legacy rebuild fallback), safety checklist, traces, and which statistics are comparable. |
 | [Events and input](guides/events.md) | Click, hover, drag, editable text, shortcuts, focus, and clipboard via `Ui`. |
 | [IME input](guides/input-ime.md) | `bamboo::ime` service: composition, inline preedit, IBus/XIM/fake/none backends (Windows/macOS prepared), JSON/env configuration, field/editor integration, and support matrix. |
+| [App identity and window icon](guides/app-icon-identity.md) | Single `app.bamboo.json` manifest, `AppIdentity`/`AppIcon`/`Ui::set_window_icon` API, X11/Wayland/Win32/macOS backends, `bamboo_iconpack` + `bamboo_app_metadata` tooling, XDG user integration, and IconProbe/LuxuryCam pilots. |
 | [Global shortcuts](guides/global-shortcuts.md) | Window-level keyboard hook: capture handlers, focus context, text suppression, and surface caret. |
 | [Scroll](guides/scroll.md) | `ScrollOptions`, capsule bars, horizontal axis, `auto_bottom`, and virtualization. |
 | [Shadows](guides/shadows.md) | The single shadow system: presets, direction, per-axis spread, intensity, and opacity. |

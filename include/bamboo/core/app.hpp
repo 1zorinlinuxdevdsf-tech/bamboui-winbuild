@@ -3,6 +3,7 @@
 #include <bamboo/component/registry.hpp>
 #include <bamboo/core/keyboard.hpp>
 #include <bamboo/core/state.hpp>
+#include <bamboo/platform/desktop/AppIdentity.hpp>
 #include <bamboo/ui/element.hpp>
 #include <bamboo/ui/signal.hpp>
 #include <bamboo/ui/theme.hpp>
@@ -36,6 +37,11 @@ struct WindowOptions {
     bool vsync = false;
     bool native_titlebar = true; // false = frameless window (custom titlebar)
     std::string font_path{};     // empty → bundled Inter, then system fallback
+    // App identity applied before and after window creation: GLFW WM_CLASS /
+    // Wayland app_id hints, desktop file/id hints and multi-scale window icon.
+    // Empty app_id falls back to the identity embedded by
+    // bamboo_app_metadata(<target> EMBED_RUNTIME_IDENTITY), if any.
+    desktop::AppIdentity app{};
 };
 
 // Per-frame context handed to the root view and to every component.
@@ -170,6 +176,15 @@ public:
     [[nodiscard]] virtual unsigned long long x11_window() const { return 0; }
     [[nodiscard]] virtual void* x11_display() const { return nullptr; }
 
+    // ── App identity and window icon ──────────────────────────────────────
+    // Replaces the window icon at runtime on the UI thread without changing
+    // app_id/WM_CLASS. Returns false when the platform/backend rejects it
+    // (for example Wayland without xdg_toplevel_icon_v1, or a non-UI thread).
+    virtual bool set_window_icon(const desktop::AppIcon& /*icon*/) { return false; }
+    [[nodiscard]] virtual const desktop::AppIcon* window_icon() const { return nullptr; }
+    [[nodiscard]] virtual const desktop::AppIdentity* app_identity() const { return nullptr; }
+    [[nodiscard]] virtual std::string_view desktop_backend_name() const { return {}; }
+
     // Window controls (available when the host is a desktop window).
     virtual void window_minimize() {}
     virtual void window_maximize() {}
@@ -235,6 +250,15 @@ public:
     // app's own source is applied to the window that is already open.
     static int run(const WindowOptions& options, const Theme& theme,
                    std::function<Element(Ui&)> build);
+
+    // Installs/removes the per-user XDG desktop integration (applications/
+    // <id>.desktop, hicolor icons, metainfo.xml) under $XDG_DATA_HOME.
+    // Returns false and fills `error` on failure; inside Flatpak/Snap/AppImage
+    // this is a no-op unless forced through bamboo::desktop options.
+    static bool install_desktop_integration(const desktop::AppIdentity& identity,
+                                            std::string* error = nullptr);
+    static bool remove_desktop_integration(std::string_view app_id,
+                                           std::string* error = nullptr);
 };
 
 } // namespace bamboo

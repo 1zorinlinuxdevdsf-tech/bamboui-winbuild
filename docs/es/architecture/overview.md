@@ -133,6 +133,23 @@ del caret. Los editables guardan su buffer/undo/redo en `ImeEditableState`
 (`include/bamboo/ime/ImeText.hpp`). Detalle completo en
 [Entrada IME](../guides/input-ime.md).
 
+## Identidad de aplicación e icono
+
+El arranque aplica la identidad de la app (`WindowOptions::app`, o la identidad
+embebida generada por `bamboo_app_metadata` en `app_identity.generated.cpp`)
+en dos momentos: antes de `glfwCreateWindow`, fijando los hints
+`GLFW_X11_CLASS_NAME`, `GLFW_X11_INSTANCE_NAME` y `GLFW_WAYLAND_APP_ID`; y
+después de crear la ventana, con el backend de plataforma
+(`src/platform/desktop/{x11,wayland,win32}.cpp`, `macos.mm`), que escribe
+`WM_CLASS`, `_GTK_APPLICATION_ID`, `_KDE_NET_WM_DESKTOP_FILE`, `_NET_WM_ICON`
+multiescala, `WM_SETICON` o el icono del Dock según corresponda. El mismo
+manifiesto `app.bamboo.json` alimenta `bamboo_iconpack`, que genera `.desktop`,
+metainfo, iconos hicolor, `.ico`, `.icns`, `.rc` e `Info.plist`; la integración
+de usuario (`App::install_desktop_integration`/`Ui::set_window_icon`) vive en
+`src/platform/desktop/icon_theme.cpp` y `src/core/app.cpp`. Detalle, matriz de
+plataformas y límites en
+[Identidad de app e icono de ventana](../guides/app-icon-identity.md).
+
 ## Lo que corre en paralelo
 
 El arranque solapa el worker de GPU (device, surface y pipelines de Dawn) con
