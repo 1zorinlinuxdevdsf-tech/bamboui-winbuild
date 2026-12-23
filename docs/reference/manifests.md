@@ -56,7 +56,7 @@ Comportamientos verificados en el sistema:
 | `scope` | string | Dueño del clip: global o el id del componente. Debe coincidir con el prefijo del id. |
 | `target` | string | Quién puede reproducirlo: asterisco para cualquiera, o el id de un solo componente. |
 | `role` | string | state, feedback, enter, exit, transition o loop (vocabulario del sistema). |
-| `trigger` | string | Opcional en el parser; presente en los 117 clips del árbol (79 v1 + 38 CSS v2). Vocabulario cerrado: `hover`, `press`, `click`, `toggle`, `loop`, `enter`, `exit`, `state`, `manual`. Un valor desconocido lo rechaza el parser y CMake. |
+| `trigger` | string | Opcional en el parser; presente en los 116 clips del árbol (79 v1 + 37 CSS v2). Vocabulario cerrado: `hover`, `press`, `click`, `toggle`, `loop`, `enter`, `exit`, `state`, `manual`. Un valor desconocido lo rechaza el parser y CMake. |
 | `description` | string | Obligatorio en los clips del árbol (lo valida CMake). La galería y el catálogo lo leen como texto visible. |
 | `inspiration` | string | Opcional, recomendado: etiqueta de la fuente y enlace separados por ` — `. Lo muestran la galería y el catálogo. |
 | `tick_rate` | number | Frames por segundo en la tabla almacenada (los clips del árbol usan 120, o 60 en loops). |
@@ -109,8 +109,10 @@ v2 toma el campo superior o, si falta, `true` cuando `iteration_count` es
 | `shader` | string | No | Fichero WGSL hermano (default `<id>.wgsl`). |
 | `entry` | object | Sí | `{"vertex":"vs_main","fragment":"fs_main"}`; ambas funciones deben existir en el WGSL. |
 | `resolution_scale` | number | No | `[0.125, 4]` (default 1). |
+| `alpha_mode` | string | No | `straight` (default) o `premultiplied`; los shaders React Bits emiten RGB premultiplicado y el compositor no lo multiplica dos veces. |
+| `pointer` | object | No | `{interactive: bool, ease?: s, enter_ease?: s, leave_ease?: s}`; activa el repintado por puntero y el estado genérico `pointer_smooth` (constantes de easing en segundos, >=0). |
 | `paint_hz` | number | No | `>= 0` (default 0 = estático; >0 cadencia de frames). |
-| `uniforms` | object | Sí | Clave → `{type: number\|color, default, min?, max?, slot 0..7, component 0..3}`; sin solapes slot/componente; colores hex con component 0; `min<=max`. Los números se clampan a `[min,max]`; los colores aceptan hex o token de tema al sobreescribir. |
+| `uniforms` | object | Sí | Clave → `{type: number\|color, default, min?, max?, slot 0..15, component 0..3}`; sin solapes slot/componente; colores hex con component 0; `min<=max`. Los números se clampan a `[min,max]`; los colores aceptan hex o token de tema al sobreescribir. El bloque WGSL estándar tiene `params: array<vec4<f32>,16>` y `pointer_smooth: vec4<f32>`. |
 
 ### Post effect — `shaders/effects/<id>/effect.json` + pases WGSL
 
@@ -119,7 +121,7 @@ Mismos campos comunes (`id` = carpeta, `schema=1`, `name/description/attribution
 | Campo | Tipo | Validación / uso |
 | --- | --- | --- |
 | `passes` | array | No vacío, máximo 12; cada elemento `{shader, vertex?, fragment?}` con el `.wgsl` hermano existente y las funciones `fn <entry>(` presentes. |
-| `uniforms` | object | Igual que shader surfaces (slots 0..7, componentes 0..3, sin solapes, defaults obligatorios). |
+| `uniforms` | object | Igual que shader surfaces (slots 0..7 en post effects, componentes 0..3, sin solapes, defaults obligatorios). |
 
 Cada pase recibe `EffectUniforms` (160 bytes: resolution, texel_size, time, scale, pads, params[8]) y bindings 1 `src_tex`, 2 sampler, 3 `input_tex`; el ejecutor ping-pong está en `src/render/effects/custom_effect.cpp`. Los parámetros de override se pasan a `effects::make_post_effect`/`effects::post_process` o por el componente `effects` (`kind: "custom"`, `custom_effect`, `custom_params` JSON).
 
@@ -152,7 +154,7 @@ Los manifiestos `components/<id>/data/component.json` pueden incluir los campos 
 
 - [Crear un componente](../components/creating-a-component.md) — el contrato de carpeta.
 - [Animaciones](../guides/animations.md) — cómo se reproducen.
-- [Catálogo de animaciones](../guides/animations-catalog.md) — los 117 clips del árbol con enlaces e inspiración.
+- [Catálogo de animaciones](../guides/animations-catalog.md) — los 116 clips del árbol con enlaces e inspiración.
 - [Animaciones y transiciones CSS](../guides/css-animations.md) — schema 2, timing functions, composición, transiciones y convertidor.
 - [Animaciones de layout, auto y FLIP](../guides/css-layout-animations.md) — canales de layout, `auto` y transiciones de layout paint-only.
 - [Transiciones generales, eventos y timelines de scroll](../guides/css-timelines-events.md) — runtime general, callbacks y `scroll()/view()`.

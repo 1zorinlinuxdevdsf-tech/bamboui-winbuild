@@ -2,52 +2,53 @@
 title: "Aurora (`aurora`)"
 group: components
 order: 303
-summary: "Fondo Aurora animado portado de React Bits usando el preset WGSL `aurora` de shader_surface. Fuente: React Bits, MIT + Commons Clause v1.0, Copyright (c) 2026 David Haz."
+summary: "Fondo Aurora 1:1 portado de React Bits sobre el preset WGSL `aurora` (OKLCH, snoise2, capas, puntero). Fuente: React Bits, MIT + Commons Clause v1.0, Copyright (c) 2026 David Haz."
 ---
 
 # Aurora (`aurora`)
 
-Fondo Aurora animado portado de React Bits usando el preset WGSL `aurora` de shader_surface. Fuente: React Bits, MIT + Commons Clause v1.0, Copyright (c) 2026 David Haz.
+Fondo Aurora portado **1:1** de [React Bits Aurora](https://reactbits.dev/backgrounds/aurora) (`src/content/Backgrounds/Aurora/Aurora.jsx`). El componente envuelve el preset `shader_surface` `aurora` (WGSL, `shaders/surfaces/aurora.wgsl`), traducido directamente del fragment shader GLSL original: `snoise2` con permute/mod289, conversión sRGB→OKLab→OKLCH con `unwrapHues`, 3 capas de cortinas, `smootherstep`, `glow`/`brightness`/`blend`/`wave_height`/`scale`, reach del puntero y dither de salida premultiplicado.
 
 - Manifiesto: `components/aurora/data/component.json`
-- Cabecera pública: `include/bamboo/components/aurora/`
+- Cabeceras: `include/bamboo/components/aurora/{AuroraTypes,AuroraLogic,AuroraApi}.hpp`
 
-## Props del manifiesto
+## Props (nombres reales de React Bits en snake_case)
 
-| Prop | Tipo | Default |
-| --- | --- | --- |
-| `width` | number | `360` |
-| `height` | number | `200` |
-| `radius` | number | `0` |
-| `opacity` | number | `1` |
-| `color_a` | string | `"#7c5cff"` |
-| `color_b` | string | `"#2ee6d6"` |
-| `color_c` | string | `"#ff5fa2"` |
-| `background` | string | `"#06070d"` |
-| `speed` | number | `0.45` |
-| `amplitude` | number | `0.34` |
-| `density` | number | `2.3` |
-| `intensity` | number | `1.0` |
-| `paint_hz` | number | `-1` |
-| `paused` | boolean | `false` |
-| `pointer_follow` | boolean | `false` |
+| Prop | Tipo | Default | Nota |
+| --- | --- | --- | --- |
+| `color_stop_1` .. `color_stop_5` | string | `#5227FF`, `#7cff67`, `#5227FF`, `#7cff67`, `#5227FF` | `colorStops` (hasta 5); por defecto 3 activas |
+| `stop_count` | number | `3` | Número de paradas activas (1..5) |
+| `amplitude` | number | `1` | Amplitud de las ondas de la cortina |
+| `blend` | number | `0.5` | Suavidad del borde de cada capa |
+| `speed` | number | `1` | Multiplicador temporal (`uTime = time * speed`) |
+| `wave_height` | number | `0.45` | Mapea React Bits `height` (altura de la cresta) |
+| `scale` | number | `1` | Escala del ruido |
+| `glow` | number | `0.6` | Resplandor/softness de la cortina |
+| `brightness` | number | `1` | Brillo final (0..2) |
+| `layers` | number | `1` | Capas (1..3) |
+| `direction` | string | `"top"` | `top` \| `bottom` (flip vertical) |
+| `mouse_interaction` | boolean | `true` | Reach que sigue al puntero |
+| `intro` | boolean | `true` | Revelado de 2.4 s |
+| `opacity` | number | `1` | Opacidad global |
+| `light_mode` | boolean | `false` | Salida para fondo claro |
+| `width` / `height` / `radius` / `paused` / `paint_hz` | number/bool | `360` / `200` / `0` / `false` / `-1` | Extensión BamboUI |
+| `color_a` / `color_b` / `color_c` | string | `""` | Alias legacy → `color_stop_1..3` si no están vacíos |
+| `intensity` | number | `-1` | Alias legacy → `brightness` si `>= 0` |
 
-
-## Uso
+## Uso y mapeo
 
 ```cpp
-Element a = ui.components().create("aurora", ui,
-    Props{}.set("width", 320.0).set("height", 170.0).set("radius", 10.0)
-           .set("speed", 0.6).set("color_a", "#7c5cff"));
-// o tipado:
-aurora::AuroraProps p; p.width = 320; p.height = 170;
-Element b = aurora::build(p);
+#include <bamboo/components/aurora/AuroraApi.hpp>
+aurora::AuroraProps p;
+p.width = 360; p.height = 160; p.color_stops[0] = "#5227FF";
+p.layers = 2; p.wave_height = 0.45f;
+Element el = aurora::build(p);
+// registro:
+Element reg = ui.components().create("aurora", ui,
+    Props{}.set("width", 360.0).set("height", 160.0).set("speed", 1.0));
 ```
-Aurora envuelve `shader_surface` con el preset `aurora` y cualquiera de sus uniforms (`speed`, `amplitude`, `density`, `intensity`, `color_a/b/c`, `background`). `pointer_follow` activa el seguimiento del puntero. Animación de entrada: `global/enter/fade_up`.
-
-Los defaults de color y rango viven en `components/aurora/data/component.json` (registro) y `shaders/surfaces/aurora.json` (preset WGSL); la lógica C++ no duplica hex ni cotas. Por API tipada, los colores vacíos (`AuroraProps{}` por defecto) heredan los defaults del preset `aurora`, mientras que el registro inyecta los del manifiesto del componente; las claves de props y el preset están centralizados en `bamboo::aurora::contract` (`AuroraTypes.hpp`).
+Mapeo desde la versión aproximada anterior: `color_a/b/c → color_stop_1..3`, `intensity → brightness`, `density` eliminado (React Bits no lo tiene), `background` eliminado (el fondo es transparente salvo `light_mode`), `height` (píxeles del box) → `wave_height` (altura de cresta) + `width/height` para el layout.
 
 ## Fuente y licencia
 
-Port de **React Bits Aurora** — https://reactbits.dev/backgrounds/aurora · MIT + Commons Clause License Condition v1.0, Copyright (c) 2026 David Haz. Reimplementación WGSL propia inspirada en el componente; ver [Portar React Bits](../guides/porting-reactbits.md).
-
+Port 1:1 de **React Bits Aurora** — https://reactbits.dev/backgrounds/aurora · MIT + Commons Clause License Condition v1.0, Copyright (c) 2026 David Haz. Ver [Portar React Bits](../guides/porting-reactbits.md).

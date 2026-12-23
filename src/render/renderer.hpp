@@ -350,6 +350,11 @@ private:
     wgpu::Buffer m_text_gradient_buffer;
     uint64_t m_text_gradient_capacity = 0;
     std::vector<float> m_text_gradients;
+    // Extended gradient stops for text: each stop is 8 floats (premultiplied
+    // RGBA + position + padding). Indexed from TextGradient.info.zw.
+    wgpu::Buffer m_text_gradient_stop_buffer;
+    uint64_t m_text_gradient_stop_capacity = 0;
+    std::vector<float> m_text_gradient_stops;
     wgpu::Buffer m_image_buffer;
     uint64_t m_rect_capacity = 0;
     uint64_t m_glyph_capacity = 0;
@@ -489,6 +494,13 @@ private:
         wgpu::BindGroup uniform_bg;
         wgpu::TextureView uniform_bound_view;
         uint64_t manifest_hash = 0;
+        // Generic pointer easing state for shader surfaces (normalized local
+        // 0..1 + presence); only used when the manifest enables interaction.
+        float pointer_x = 0.5f;
+        float pointer_y = 0.5f;
+        float pointer_presence = 0.0f;
+        bool pointer_initialized = false;
+        double pointer_last_time = 0.0;
         bool failed = false;
         bool logged_error = false;
         uint32_t last_used_frame = 0;

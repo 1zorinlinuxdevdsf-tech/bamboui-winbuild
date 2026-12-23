@@ -8,6 +8,7 @@
 #include <bamboo/ui/shadow.hpp>
 #include <bamboo/ui/units.hpp>
 #include <cstdint>
+#include <memory>
 #include <string>
 
 namespace bamboo {
@@ -284,6 +285,10 @@ struct Style {
     Color bg = colors::transparent;
     // Painted instead of `bg` when enabled; the border keeps its own color.
     Gradient gradient{};
+    // Optional extended text-gradient stop list (up to 16 stops, linear only).
+    // When set, the renderer's text pipeline samples these stops while the
+    // angle/axis still come from `gradient`.
+    std::shared_ptr<const TextGradientStops> text_gradient_stops{};
     // When true on a Text node, the text glyphs itself is filled by `gradient`
     // (CSS background-clip:text behavior) instead of `text_color`.
     bool text_gradient = false;

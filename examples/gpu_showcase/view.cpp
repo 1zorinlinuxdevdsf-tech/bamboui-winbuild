@@ -178,12 +178,12 @@ Element build(Ui& ui) {
     title.text_size(19.0f).font_weight(FontWeight::SemiBold).text_color(th.fg)
         .text_selectable(false).line_clamp(1).text_wrap(TextWrap::NoWrap);
     root.child(title);
-    root.child(label("Módulos GPU públicos, shader surfaces data-driven, canvas vectorial, escena 3D con profundidad, post-proceso WGSL y 5 componentes portados.",
+    root.child(label("Fondos y componentes React Bits 1:1, render GPU offscreen, Canvas2D nativo, escena 3D con profundidad, post-proceso WGSL y showcase de los 5 ports.",
                      10.5f, th.fg_muted));
 
-    // ── 1. Shader surface presets (data-driven) ────────────────────────────
-    root.child(section_title("1 · Shader Surface presets",
-                             "shaders/surfaces/<id>.json + .wgsl embebidos; render offscreen tamaño nodo×escala, daño local y paint_hz.",
+    // ── 1. React Bits backgrounds (WGSL surfaces + Canvas2D sims) ─────────
+    root.child(section_title("1 · React Bits backgrounds (réplicas 1:1)",
+                             "5 fondos WGSL (aurora, galaxy, orb, plasma, ripple_grid) + 3 fondos Canvas2D con física real (dot_grid, particles, waves), atribución MIT + Commons Clause en cada manifiesto.",
                              th));
     shadersurface::library().load();
     std::vector<const shadersurface::ShaderSurfaceManifest*> presets =
@@ -199,10 +199,16 @@ Element build(Ui& ui) {
         sp.height = 138.0f;
         sp.radius = 10.0f;
         Element surface = shadersurface::build(sp);
-        shader_grid.child(card(preset->name,
-                               preset->attribution.empty() ? preset->description
-                                                           : preset->attribution,
-                               surface, th, preset->id));
+        shader_grid.child(card(preset->name, preset->attribution, surface, th, preset->id));
+    }
+    for (const char* id : {"dot_grid", "particles", "waves"}) {
+        const Manifest* man = ui.components().manifest(id);
+        if (!man) continue;
+        Element bg = ui.components().create(
+            id, ui,
+            Props{}.set("width", double(kCardWidth)).set("height", 138.0).set("radius", 10.0));
+        shader_grid.child(card(man->name, "React Bits " + man->name + " · Canvas2D · simulación 1:1",
+                               bg, th, id));
     }
     root.child(shader_grid);
 
@@ -285,7 +291,7 @@ Element build(Ui& ui) {
     {
         Props p;
         p.set("width", double(kCardWidth)).set("height", 145.0).set("radius", 10.0);
-        ported_grid.child(card("aurora", "shader surface preset 'aurora' + colores/amplitud data-driven",
+        ported_grid.child(card("aurora", "React Bits Aurora 1:1 · OKLCH + snoise2 + 3 capas",
                                ui.components().create("aurora", ui, p), th, "React Bits"));
     }
     {
@@ -297,9 +303,13 @@ Element build(Ui& ui) {
         sp.size = 30.0f;
         sp.color = "fg_muted";
         sp.shine_color = "fg";
+        sp.speed = 2.0f;
+        sp.angle = 120.0f;
+        sp.shine_width = 40.0f;
+        sp.softness = 0.8f;
         Element shiny = shinytext::build(sp, &ui);
         host.child(shiny);
-        ported_grid.child(card("shiny_text", "gradiente animado CSS clip shiny_text/loop/shine sobre glifos",
+        ported_grid.child(card("shiny_text", "React Bits ShinyText 1:1 · falloff 14 paradas + blend lineal 2.2",
                                host, th, "React Bits"));
     }
     {
@@ -310,37 +320,61 @@ Element build(Ui& ui) {
         cp.name = "showcase_count";
         cp.from = 0.0;
         cp.to = 12345.0;
-        cp.duration = 2.2f;
-        cp.delay = 0.1f;
-        cp.easing = "out_cubic";
+        cp.duration = 2.0f;
+        cp.delay = 0.0f;
+        cp.easing = "easeOut";
+        cp.separator = ",";
         cp.prefix = "$";
         cp.suffix = " USD";
+        cp.decimals = 0;
         cp.size = 28.0f;
         cp.color = kCountUpColor;
-        cp.auto_play = true;
+        cp.start_when = true;
         host.child(countup::build(cp, ui));
-        host.child(label("Signal + bind_text retenido · easing del runtime", 9.5f, th.fg_muted));
-        ported_grid.child(card("count_up", "contador con formato + easing data-driven",
+        host.child(label("React Bits CountUp 1:1 · Signal + bind_text + easeOut/expo/spring", 9.5f, th.fg_muted));
+        ported_grid.child(card("count_up", "contador 1:1 con formato y easing reales",
                                host, th, "React Bits"));
     }
     {
         Element host = div();
         host.w(px(kCardWidth)).h(px(166.0f));
-        auto built = tiltedcard::build_with_state(tiltedcard::TiltedCardProps{
-            .width = kCardWidth, .height = 166.0f, .radius = 10.0f,
-            .title = "TiltedCard", .subtitle = "Hover me · transform 3D real"});
+        tiltedcard::TiltedCardProps tp;
+        tp.container_width = kCardWidth;
+        tp.container_height = 166.0f;
+        tp.image_width = kCardWidth;
+        tp.image_height = 166.0f;
+        tp.radius = 10.0f;
+        tp.title = "TiltedCard";
+        tp.subtitle = "Hover me · spring 3D real";
+        tp.caption_text = "Tilted Card";
+        tp.rotate_amplitude = 12.0f;
+        tp.scale_on_hover = 1.05f;
+        tp.smoothness = 0.6f;
+        tp.glare = 0.5f;
+        tp.shadow = 0.5f;
+        tp.intro = true;
+        auto built = tiltedcard::build_with_state(tp, &ui);
         host.child(built.element);
-        ported_grid.child(card("tilted_card", "rotateX/rotateY + perspectiva + glare radial con Signals",
+        ported_grid.child(card("tilted_card", "React Bits TiltedCard 1:1 · muelles 240 Hz, tooltip, glare 4 paradas",
                                host, th, "React Bits"));
     }
     {
         Element host = div();
         host.w(px(kCardWidth)).h(px(166.0f));
-        auto built = spotlightcard::build_with_state(spotlightcard::SpotlightCardProps{
-            .width = kCardWidth, .height = 156.0f, .radius = 10.0f,
-            .title = "SpotlightCard", .subtitle = "Move the pointer · radial SDF light"});
+        spotlightcard::SpotlightCardProps scp;
+        scp.width = kCardWidth;
+        scp.height = 160.0f;
+        scp.radius = 10.0f;
+        scp.padding = 24.0f;
+        scp.title = "SpotlightCard";
+        scp.subtitle = "Move the pointer · falloff radial 1:1";
+        scp.spotlight_size = 240.0f;
+        scp.intensity = 0.15f;
+        scp.softness = 0.7f;
+        scp.theme = "dark";
+        auto built = spotlightcard::build_with_state(scp, &ui);
         host.child(built.element);
-        ported_grid.child(card("spotlight_card", "gradiente radial + bindings retenidos + ripple CSS al click",
+        ported_grid.child(card("spotlight_card", "React Bits SpotlightCard 1:1 · falloff/proximity/flare + borde",
                                host, th, "React Bits"));
     }
     root.child(ported_grid);

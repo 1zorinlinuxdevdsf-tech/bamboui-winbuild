@@ -209,6 +209,16 @@ void hash_style_full(Hasher& h, const Style& s) {
     // paint
     h.color(s.bg);
     h.gradient(s.gradient);
+    if (s.text_gradient_stops) {
+        h.scalar(s.text_gradient_stops->count);
+        for (int i = 0; i < s.text_gradient_stops->count && i < kMaxTextGradientStops; ++i) {
+            h.color(s.text_gradient_stops->stops[i].color);
+            h.f(s.text_gradient_stops->stops[i].position);
+            h.boolean(s.text_gradient_stops->stops[i].has_position);
+        }
+    } else {
+        h.scalar(-1);
+    }
     h.f(s.opacity);
     h.scalar(s.index);
     h.radius(s.radius);

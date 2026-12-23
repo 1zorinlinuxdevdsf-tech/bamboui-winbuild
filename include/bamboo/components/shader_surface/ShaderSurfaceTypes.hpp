@@ -11,7 +11,7 @@ namespace bamboo::shadersurface {
 
 // Standard surface uniform block shared by every surface WGSL preset:
 //   resolution, rect_size, time, scale, pointer, colors[4], params[8] (vec4).
-inline constexpr int kSurfaceParamSlots = 8;
+inline constexpr int kSurfaceParamSlots = 16;
 inline constexpr int kSurfaceColorSlots = 4;
 inline constexpr float kSurfaceResolutionScaleMin = 0.125f;
 inline constexpr float kSurfaceResolutionScaleMax = 4.0f;
@@ -38,6 +38,17 @@ struct ShaderSurfaceManifest {
     std::string description{};
     std::string attribution{};
     std::string license{};
+    // "straight" (default) or "premultiplied": React Bits shaders emit
+    // premultiplied RGBA, so the compositor must not multiply RGB by alpha
+    // twice. Kept as data so any preset can declare its blend convention.
+    std::string alpha_mode = "straight";
+    bool premultiplied = false;
+    // Optional generic pointer easing state maintained by the renderer when
+    // pointer_interaction is enabled. Values live as manifest metadata.
+    bool pointer_interaction = false;
+    float pointer_ease = 0.0f;        // seconds, 0 = snap to pointer
+    float pointer_enter_ease = 0.0f;  // seconds, 0 = pointer_ease
+    float pointer_leave_ease = 0.0f;  // seconds, 0 = pointer_ease
     std::string vertex_entry = "vs_main";
     std::string fragment_entry = "fs_main";
     float resolution_scale = 1.0f;

@@ -7,14 +7,24 @@ Element build_shiny_text(Ui& ui, const Props& p) {
     props.text = p.string("text", props.text);
     props.color = p.string("color", props.color);
     props.shine_color = p.string("shine_color", props.shine_color);
-    props.size = float(p.number("size", props.size));
+    props.speed = float(p.number("speed", props.speed));
+    props.delay = float(p.number("delay", props.delay));
     props.angle = float(p.number("angle", props.angle));
+    props.shine_width = float(p.number("shine_width", props.shine_width));
+    props.softness = float(p.number("softness", props.softness));
+    props.bands = int(p.number("bands", props.bands));
+    props.glow = float(p.number("glow", props.glow));
+    props.direction = p.string("direction", props.direction);
+    props.easing = p.string("easing", props.easing);
+    props.trigger = p.string("trigger", props.trigger);
+    props.yoyo = p.boolean("yoyo", props.yoyo);
+    props.follow_pointer = p.boolean("follow_pointer", props.follow_pointer);
+    props.pause_on_hover = p.boolean("pause_on_hover", props.pause_on_hover);
+    props.disabled = p.boolean("disabled", props.disabled);
+    props.size = float(p.number("size", props.size));
     props.bold = p.boolean("bold", props.bold);
-    props.animated = false; // registry wiring attaches the manifest loop below
-    Element el = shinytext::build(props);
-    el.text_gradient(shinytext::initial_gradient(props));
-    el.text_color(colors::transparent);
-    return el;
+    props.paint_hz = float(p.number("paint_hz", props.paint_hz));
+    return shinytext::build(props, &ui);
 }
 }
 BAMBOO_COMPONENT_ENTRY(shiny_text, build_shiny_text)

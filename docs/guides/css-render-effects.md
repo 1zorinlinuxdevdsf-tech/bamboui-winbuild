@@ -116,7 +116,7 @@ text`). El color de texto se pone transparente y el renderer sube un bloque de
 32 floats por nodo al storage buffer de `shaders/text.wgsl`; cada glifo lleva
 el índice del gradiente en `params[2]` y el fragment evalúa el gradiente en
 espacio local del nodo. Como `background-image` es una propiedad CSS animable,
-un clip como `animations/shiny_text/loop/shine.json` puede animar el barrido
+un clip CSS paint-only puede animar `background-image` con gradientes (el barrido de `shiny_text` se anima ahora por timer en su componente)
 sin rebuild; `Element::disable_text_gradient()` vuelve al relleno plano.
 Límite: el gradiente se calcula en el box del nodo, no por glifo ni con
 `background-size/position`; los clips CSS que fijen `background-image` sobre

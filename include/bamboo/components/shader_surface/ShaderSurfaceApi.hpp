@@ -47,7 +47,7 @@ public:
     [[nodiscard]] uint64_t content_signature(double now_seconds) const override;
     [[nodiscard]] float paint_hz() const override { return m_paint_hz; }
     [[nodiscard]] bool animated() const override { return m_animated; }
-    [[nodiscard]] bool uses_pointer() const override { return m_pointer_follow; }
+    [[nodiscard]] bool uses_pointer() const override { return m_uses_pointer; }
     [[nodiscard]] bool failed() const override { return m_failed; }
     [[nodiscard]] const std::string& error() const override { return m_error; }
 
@@ -73,6 +73,7 @@ private:
     float m_paint_hz = 0.0f;
     bool m_animated = false;
     bool m_pointer_follow = false;
+    bool m_uses_pointer = false;
     bool m_failed = false;
 };
 

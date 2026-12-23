@@ -1,139 +1,274 @@
 #include <bamboo/components/count_up/CountUpApi.hpp>
-#include <bamboo/core/app.hpp>
+#include <bamboo/anim/Timing.hpp>
 #include <bamboo/components/shader_surface/ShaderSurfaceTypes.hpp>
+#include <bamboo/core/app.hpp>
 #include <bamboo/ui/theme.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
-#include <map>
 #include <functional>
+#include <map>
+#include <memory>
 
 namespace bamboo::countup {
 
 namespace {
-constexpr std::string_view kEasingOutCubic = "out_cubic";
-constexpr std::string_view kEasingEaseOut = "easeOut";
-constexpr std::string_view kEasingEase = "ease";
-constexpr std::string_view kEasingLinear = "linear";
-constexpr std::string_view kEasingOutExpo = "out_expo";
-constexpr std::string_view kEasingExpo = "expo";
-constexpr std::string_view kEasingSpring = "spring";
-constexpr std::string_view kEasingSpringSoft = "spring_soft";
-constexpr std::string_view kEasingInOutSine = "in_out_sine";
-constexpr std::string_view kEasingSmooth = "smooth";
-constexpr std::string_view kCompactUnits[] = {"K", "M", "B", "T"};
-constexpr double kCompactThresholds[] = {1e3, 1e6, 1e9, 1e12};
+constexpr double kUnitThreshold = 0.9995;
+constexpr int kMaxDecimals = 100;
 constexpr int kMinDecimals = 0;
-constexpr int kMaxDecimals = 8;
-constexpr int kNumberBufferSize = 64;
-constexpr int kGroupingDigits = 3;
 constexpr float kMinTextSize = 6.0f;
-constexpr float kCountUpTickSeconds = 1.0f / 60.0f;
-constexpr float kOutCubicX1 = 0.33f;
-constexpr float kOutCubicY1 = 1.0f;
-constexpr float kOutCubicX2 = 0.68f;
-constexpr float kOutCubicY2 = 1.0f;
-constexpr float kSpringStiffness = 0.85f;
-constexpr float kSpringDamping = 2.2f;
+constexpr float kTickSeconds = 1.0f / 60.0f;
+constexpr double kSpringOvershoot = 0.06;
+constexpr double kSpringDamped = 3.14159265358979323846 / 0.52;
 
-anim::TimingFunction out_cubic() {
-    return anim::TimingFunction::cubic(kOutCubicX1, kOutCubicY1, kOutCubicX2, kOutCubicY2);
-}
-} // namespace
+struct ScaleInfo {
+    double size = 1.0;
+    std::string label;
+    int digits = 0;
+};
 
-anim::TimingFunction resolve_easing(std::string_view text) {
-    if (text == kEasingEaseOut || text == kEasingOutCubic) return out_cubic();
-    if (text == kEasingEase) return anim::TimingFunction::ease();
-    if (text == kEasingLinear) return anim::TimingFunction::linear();
-    if (text == kEasingExpo || text == kEasingOutExpo)
-        return anim::TimingFunction::legacy(std::string(kEasingOutExpo));
-    if (text == kEasingSpring || text == kEasingSpringSoft)
-        return anim::TimingFunction::spring(kSpringStiffness, kSpringDamping);
-    if (text == kEasingSmooth || text == kEasingInOutSine)
-        return anim::TimingFunction::legacy(std::string(kEasingInOutSine));
-    if (auto parsed = anim::parse_timing_function(text)) return *parsed;
-    return out_cubic();
+int unit_for(double value, double& size, std::string& label) {
+    struct Unit { double size; const char* label; };
+    static constexpr Unit kUnits[4] = {{1e12, "T"}, {1e9, "B"}, {1e6, "M"}, {1e3, "K"}};
+    for (const Unit& u : kUnits) {
+        if (std::fabs(value) >= u.size * kUnitThreshold) {
+            size = u.size;
+            label = u.label;
+            return 1;
+        }
+    }
+    size = 1.0;
+    label.clear();
+    return 0;
 }
 
-double sample_count(const CountUpProps& props, float progress) {
-    const float u = std::clamp(progress, 0.0f, 1.0f);
-    const float eased = resolve_easing(props.easing).evaluate(u);
-    return props.from + (props.to - props.from) * double(eased);
+ScaleInfo scale_for(double value, const CountUpProps& props, int places) {
+    ScaleInfo out;
+    const bool compact = props.format == "compact";
+    if (!compact) {
+        out.size = 1.0;
+        out.digits = places;
+        return out;
+    }
+    std::string label;
+    unit_for(value, out.size, label);
+    out.label = label;
+    if (props.decimals >= 0) {
+        out.digits = props.decimals;
+    } else if (!label.empty()) {
+        out.digits = (std::fabs(value) / out.size < 100.0) ? 1 : 0;
+    } else {
+        out.digits = places;
+    }
+    return out;
 }
 
-namespace {
-std::string group_digits(const std::string& digits, const std::string& sep) {
-    if (sep.empty()) return digits;
+struct SplitNumber {
+    bool negative = false;
+    std::string int_part;
+    std::string frac_part;
+};
+
+SplitNumber split_number(double value, int digits, double size, int decimals_opt) {
+    const double scaled = std::fabs(value) / (size > 0.0 ? size : 1.0);
+    int decimals = decimals_opt;
+    if (decimals < 0) decimals = std::min(digits, decimal_places(scaled));
+    decimals = std::clamp(decimals, 0, 100);
+    char buf[512];
+    std::snprintf(buf, sizeof(buf), "%.*f", decimals, scaled);
+    std::string fixed(buf);
+    SplitNumber out;
+    const bool nonzero = fixed.find_first_not_of("0.") != std::string::npos;
+    out.negative = value < 0.0 && nonzero;
+    const size_t dot = fixed.find('.');
+    out.int_part = dot == std::string::npos ? fixed : fixed.substr(0, dot);
+    out.frac_part = dot == std::string::npos ? std::string() : fixed.substr(dot + 1);
+    if (int(out.frac_part.size()) < digits) out.frac_part.append(size_t(digits - int(out.frac_part.size())), '0');
+    if (out.frac_part.empty()) out.int_part = out.int_part.empty() ? "0" : out.int_part;
+    return out;
+}
+
+std::string group_digits(const std::string& digits, const std::string& separator) {
+    if (separator.empty()) return digits;
     std::string out;
     int count = 0;
     for (auto it = digits.rbegin(); it != digits.rend(); ++it) {
-        if (count > 0 && count % kGroupingDigits == 0) out.insert(0, sep);
+        if (count > 0 && count % 3 == 0) out.insert(0, separator);
         out.insert(0, 1, *it);
         ++count;
     }
     return out;
 }
+
+double cubic_bezier(double x1, double y1, double x2, double y2, double t) {
+    auto bez = [](double u, double a, double b) {
+        const double inv = 1.0 - u;
+        return 3.0 * inv * inv * u * a + 3.0 * inv * u * u * b + u * u * u;
+    };
+    double lo = 0.0, hi = 1.0;
+    double u = t;
+    for (int i = 0; i < 24; ++i) {
+        const double x = bez(u, x1, x2);
+        if (std::fabs(x - t) < 1e-7) break;
+        if (x < t) lo = u; else hi = u;
+        u = 0.5 * (lo + hi);
+    }
+    return bez(u, y1, y2);
+}
+
+double spring_value(double t) {
+    if (t >= 1.0) return 1.0;
+    const double logv = std::log(std::min(0.5, std::max(0.001, kSpringOvershoot)));
+    const double zeta = -logv / std::sqrt(3.14159265358979323846 * 3.14159265358979323846 + logv * logv);
+    const double damped = kSpringDamped;
+    const double natural = damped / std::sqrt(1.0 - zeta * zeta);
+    auto raw = [&](double x) {
+        return 1.0 - std::exp(-zeta * natural * x) *
+                         (std::cos(damped * x) + ((zeta * natural) / damped) * std::sin(damped * x));
+    };
+    const double residual = 1.0 - raw(1.0);
+    return raw(t) + residual * t * t * t;
+}
 } // namespace
 
-std::string format_count(double value, const CountUpProps& props) {
-    double scaled = value;
-    std::string compact_suffix;
-    if (props.compact) {
-        const double absv = std::fabs(value);
-        for (int i = 3; i >= 0; --i) {
-            if (absv >= kCompactThresholds[i]) {
-                scaled = value / kCompactThresholds[i];
-                compact_suffix = std::string(kCompactUnits[i]);
-                break;
-            }
-        }
-    }
-    const int decimals = std::clamp(props.decimals, kMinDecimals, kMaxDecimals);
-    const bool negative = scaled < 0.0 && std::fabs(scaled) >= 0.5 * std::pow(10.0, -decimals);
-    char buf[kNumberBufferSize];
-    std::snprintf(buf, sizeof(buf), "%.*f", decimals, std::fabs(scaled));
+int decimal_places(double num) {
+    if (!std::isfinite(num)) return 0;
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "%.15g", num);
     std::string text(buf);
-    const size_t dot = text.find('.');
-    std::string int_part = dot == std::string::npos ? text : text.substr(0, dot);
-    std::string frac_part = dot == std::string::npos ? std::string() : text.substr(dot + 1);
-    std::string out = props.prefix;
-    if (negative) out += "-";
-    out += group_digits(int_part, props.separator);
-    if (!frac_part.empty()) {
-        out += ".";
-        out += frac_part;
+    int exponent = 0;
+    const size_t epos = text.find_first_of("eE");
+    std::string coeff = text;
+    if (epos != std::string::npos) {
+        exponent = std::atoi(text.c_str() + epos + 1);
+        coeff = text.substr(0, epos);
     }
-    out += compact_suffix;
-    out += props.suffix;
-    return out;
+    const size_t dot = coeff.find('.');
+    const int fraction = dot == std::string::npos ? 0 : int(coeff.size() - dot - 1);
+    return std::clamp(fraction - exponent, 0, kMaxDecimals);
+}
+
+double ease_count(std::string_view easing, double t) {
+    t = std::clamp(t, 0.0, 1.0);
+    if (easing == "linear") return t;
+    if (easing == "easeOut" || easing == "out_cubic" || easing.empty()) {
+        return cubic_bezier(0.33, 1.0, 0.68, 1.0, t);
+    }
+    if (easing == "expo" || easing == "out_expo") {
+        return t >= 1.0 ? 1.0 : (1.0 - std::pow(2.0, -10.0 * t)) / (1.0 - std::pow(2.0, -10.0));
+    }
+    if (easing == "spring" || easing == "spring_soft") return spring_value(t);
+    if (easing == "ease") return cubic_bezier(0.25, 0.1, 0.25, 1.0, t);
+    if (auto parsed = anim::parse_timing_function(std::string(easing))) return double(parsed->evaluate(float(t)));
+    return cubic_bezier(0.33, 1.0, 0.68, 1.0, t);
+}
+
+std::string format_count(double value, const CountUpProps& props) {
+    const int places = props.decimals >= 0 ? props.decimals
+                                           : std::max(decimal_places(props.from), decimal_places(props.to));
+    const ScaleInfo scale = scale_for(value, props, places);
+    const SplitNumber parts = split_number(value, scale.digits, scale.size, props.decimals);
+    std::string body;
+    if (parts.negative) body += "-";
+    body += group_digits(parts.int_part, props.separator);
+    if (!parts.frac_part.empty()) {
+        body += ".";
+        body += parts.frac_part;
+    }
+    return props.prefix + body + scale.label + props.suffix;
+}
+
+double sample_count(const CountUpProps& props, float progress) {
+    const double start = props.direction == "down" ? props.to : props.from;
+    const double end = props.direction == "down" ? props.from : props.to;
+    const double eased = ease_count(props.easing, std::clamp(double(progress), 0.0, 1.0));
+    return start + (end - start) * eased;
 }
 
 void CountUpState::reset(const CountUpProps& props) {
-    from = props.from;
-    to = props.to;
+    from = props.direction == "down" ? props.to : props.from;
+    to = props.direction == "down" ? props.from : props.to;
     duration = std::max(0.0f, props.duration);
     delay = std::max(0.0f, props.delay);
-    easing = resolve_easing(props.easing);
+    easing = props.easing;
     started = false;
     finished = false;
     timer_pending = false;
     start_time = 0.0;
-    value.set(props.from);
+    value.set(from);
 }
 
 bool CountUpState::advance_seconds(double elapsed, const CountUpProps& props) {
     if (elapsed < double(delay)) {
-        value.set(props.from);
+        value.set(from);
+        finished = false;
         return false;
     }
-    const float p = duration > 0.0f ? float((elapsed - double(delay)) / double(duration)) : 1.0f;
-    const float u = std::clamp(p, 0.0f, 1.0f);
-    const double v = props.from + (props.to - props.from) * double(easing.evaluate(u));
-    value.set(v);
-    finished = p >= 1.0f;
+    const double raw = duration > 0.0f ? (elapsed - double(delay)) / double(duration) : 1.0;
+    const double u = std::clamp(raw, 0.0, 1.0);
+    const double eased = ease_count(props.easing, u);
+    value.set(from + (to - from) * eased);
+    finished = raw >= 1.0;
     return finished;
 }
+
+namespace {
+std::map<std::string, std::shared_ptr<CountUpState>, std::less<>> g_states;
+
+struct Playback : std::enable_shared_from_this<Playback> {
+    std::shared_ptr<CountUpState> state;
+    Ui* ui = nullptr;
+    CountUpProps props;
+    bool scheduled = false;
+
+    void schedule() {
+        if (!ui || !ui->anim().live() || scheduled) return;
+        scheduled = true;
+        auto self = shared_from_this();
+        const float period = kTickSeconds;
+        ui->schedule_after(period, [self]() {
+            self->scheduled = false;
+            if (!self->ui || !self->ui->anim().live()) return;
+            const double elapsed = self->ui->anim().now() - self->state->start_time;
+            const bool done = self->state->advance_seconds(elapsed, self->props);
+            if (done) {
+                self->state->timer_pending = false;
+                if (!self->state->end_fired && self->props.on_end) self->props.on_end();
+                self->state->end_fired = true;
+                return;
+            }
+            self->state->timer_pending = true;
+            self->schedule();
+        });
+    }
+
+    void start() {
+        if (!ui || !ui->anim().live()) return;
+        if (props.on_start) props.on_start();
+        state->reset(props);
+        state->started = true;
+        state->finished = false;
+        state->end_fired = false;
+        state->start_time = ui->anim().now();
+        state->timer_pending = true;
+        schedule();
+    }
+
+    void replay() {
+        if (!ui || !ui->anim().live()) return;
+        if (state->timer_pending) return;
+        if (props.on_start) props.on_start();
+        state->reset(props);
+        state->finished = false;
+        state->end_fired = false;
+        state->started = true;
+        state->start_time = ui->anim().now();
+        state->timer_pending = true;
+        schedule();
+    }
+};
+} // namespace
 
 Element build(const CountUpProps& props, Ui* ui) {
     const Theme& th = Theme::current();
@@ -149,52 +284,28 @@ Element build(const CountUpProps& props, Ui* ui) {
         el.text_value(format_count(props.value, props));
         return el;
     }
-    if (!ui || !ui->anim().live() || !props.auto_play) {
-        el.text_value(format_count(props.to, props));
-        return el;
-    }
-    static std::map<std::string, std::shared_ptr<CountUpState>, std::less<>> states;
-    auto& state = states[props.name];
-    if (!state) {
-        state = std::make_shared<CountUpState>();
+    auto& state = g_states[props.name];
+    if (!state) state = std::make_shared<CountUpState>();
+    if (!state->auto_started) {
         state->reset(props);
-    } else if (!state->started) {
-        state->reset(props);
+        state->auto_started = true;
     }
     el.text_value(format_count(state->value.get(), props));
-    el.bind_text([state, props]() { return format_count(state->value.get(), props); },
-                 {&state->value});
-    if (!state->started && !state->timer_pending) {
-        state->started = true;
-        state->start_time = ui->anim().now();
+    el.bind_text([state, props]() { return format_count(state->value.get(), props); }, {&state->value});
+    if (!ui || !ui->anim().live() || !props.start_when || !props.auto_play) return el;
+    auto play = std::make_shared<Playback>();
+    play->state = state;
+    play->ui = ui;
+    play->props = props;
+    if (!state->started) {
+        play->start();
+    } else if (!state->finished && !state->timer_pending) {
         state->timer_pending = true;
-        struct TimerCtx {
-            std::shared_ptr<CountUpState> state;
-            Ui* ui = nullptr;
-            CountUpProps props;
-            std::function<void()> tick;
-        };
-        auto ctx = std::make_shared<TimerCtx>();
-        ctx->state = state;
-        ctx->ui = ui;
-        ctx->props = props;
-        const float period = kCountUpTickSeconds;
-        ctx->tick = [ctx, period]() {
-            if (!ctx->state || ctx->state->finished) {
-                ctx->state->timer_pending = false;
-                ctx->tick = nullptr;
-                return;
-            }
-            const double elapsed = ctx->ui->anim().now() - ctx->state->start_time;
-            const bool done = ctx->state->advance_seconds(elapsed, ctx->props);
-            if (done) {
-                ctx->state->timer_pending = false;
-                ctx->tick = nullptr;
-                return;
-            }
-            if (ctx->tick) ctx->ui->schedule_after(period, ctx->tick);
-        };
-        ui->schedule_after(period, ctx->tick);
+        state->start_time = ui->anim().now();
+        play->schedule();
+    }
+    if (props.replay_on_hover) {
+        el.on_hover_enter([play]() { play->replay(); });
     }
     return el;
 }

@@ -70,13 +70,13 @@ int main() {
 | [Animaciones de layout, auto y FLIP](guides/css-layout-animations.md) | Canales de layout animables, `auto` con `interpolate_size`, relayout incremental por subárbol y `Element::layout_transition` paint-only. |
 | [Transiciones generales, eventos y timelines de scroll](guides/css-timelines-events.md) | `CssTransitionRuntime`, callbacks `animationstart/end/iteration/cancel` y `transitionrun/end`, y timelines `scroll()`/`view()` con `animation-range`. |
 | [Efectos de renderer CSS](guides/css-render-effects.md) | Transform 2D/3D proyectado, cadenas `filter`/`backdrop-filter`, `clip-path` SDF y gradientes lineales/radiales animables; incluye `text_gradient` (background-clip:text). |
-| [Catálogo de animaciones](guides/animations-catalog.md) | Los 117 clips (13 históricos + 66 nuevos + 38 CSS v2): id, trigger, qué hace, componente que los reproduce e inspiración con enlaces; galería `examples/anim_gallery/`. |
+| [Catálogo de animaciones](guides/animations-catalog.md) | Los 116 clips (13 históricos + 66 nuevos + 37 CSS v2): id, trigger, qué hace, componente que los reproduce e inspiración con enlaces; galería `examples/anim_gallery/`. |
 | [Capa GPU pública](guides/gpu-layer.md) | `bamboo::gpu`: Device, recursos, errores WGSL, PipelineCache, límites JSON, render passes custom y offscreen. |
-| [Shader surfaces](guides/shader-surfaces.md) | Presets WGSL `shaders/surfaces/*.json + .wgsl`, uniforms, componente `shader_surface`, daño local/paint_hz y placeholder de error. |
+| [Shader surfaces](guides/shader-surfaces.md) | Presets WGSL 1:1 de React Bits (`shaders/surfaces/*.json + .wgsl`), uniforms de 16 slots + pointer_smooth, alpha_mode premultiplied, componente `shader_surface`, daño local/paint_hz y placeholder de error. |
 | [Canvas 2D](guides/canvas-2d.md) | API imperativa `Canvas2D`, compilación al batch SDF/triángulos/glifos/imágenes, presets JSON y componente `canvas`. |
 | [Scene 3D](guides/scene-3d.md) | Módulo `scene3d` sobre `bamboo::gpu`: mallas, cámara, luces, depth, materiales custom, instancing y `scenes/*.json`. |
 | [Efectos post-proceso](guides/custom-effects.md) | `shaders/effects/<id>/effect.json`, pases WGSL ping-pong, `PostEffectChain` y CRT/dither/bloom. |
-| [Portar React Bits](guides/porting-reactbits.md) | Los 5 componentes portados, atribución MIT + Commons Clause v1.0, mapeo a BamboUI y límites. |
+| [Portar React Bits](guides/porting-reactbits.md) | Réplicas 1:1 de 8 fondos y 5 componentes React Bits, fuentes exactas, defaults reales, licencia MIT + Commons Clause v1.0, mapeos y límites. |
 | [Imágenes, iconos y formas](guides/images-icons-shapes.md) | `imagecontainer`, `gifviewer`, el pack de iconos SVG, `shapes` y blur de fondo. |
 | [Embebido](guides/embedding.md) | `Embedded::offscreen/overlay/attach`, el ABI C y cuándo no usar `App::run()`. |
 | [Hot-reload](guides/hot-reload.md) | Editar la vista con la ventana abierta: módulo compartido, REPL en proceso y contrato ABI. |

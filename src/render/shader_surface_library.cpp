@@ -196,6 +196,42 @@ std::optional<ShaderSurfaceManifest> parse_manifest(std::string_view json_text,
     if (!schema || schema->kind != json::Value::Kind::Number || int(schema->number) != 1) {
         return fail("surface manifest: unsupported schema (expected 1)");
     }
+    if (const json::Value* alpha = root->get("alpha_mode")) {
+        if (alpha->kind != json::Value::Kind::String ||
+            (alpha->string != "straight" && alpha->string != "premultiplied")) {
+            return fail("surface manifest: alpha_mode must be straight|premultiplied");
+        }
+        m.alpha_mode = alpha->string;
+        m.premultiplied = alpha->string == "premultiplied";
+    }
+    if (const json::Value* pointer = root->get("pointer")) {
+        if (pointer->kind != json::Value::Kind::Object) {
+            return fail("surface manifest: pointer must be an object");
+        }
+        if (const json::Value* v = pointer->get("interactive")) {
+            if (v->kind != json::Value::Kind::Bool) {
+                return fail("surface manifest: pointer.interactive must be boolean");
+            }
+            m.pointer_interaction = v->boolean;
+        }
+        auto read_ease = [&](std::string_view key, float& out) -> bool {
+            const json::Value* v = pointer->get(key);
+            if (!v) return true;
+            if (v->kind != json::Value::Kind::Number || v->number < 0.0) {
+                fail("surface manifest: pointer." + std::string(key) + " must be >= 0");
+                return false;
+            }
+            out = float(v->number);
+            return true;
+        };
+        if (!read_ease("ease", m.pointer_ease) ||
+            !read_ease("enter_ease", m.pointer_enter_ease) ||
+            !read_ease("leave_ease", m.pointer_leave_ease)) {
+            return std::nullopt;
+        }
+        if (m.pointer_enter_ease <= 0.0f) m.pointer_enter_ease = m.pointer_ease;
+        if (m.pointer_leave_ease <= 0.0f) m.pointer_leave_ease = m.pointer_ease;
+    }
     if (const json::Value* entry = root->get("entry")) {
         if (entry->kind == json::Value::Kind::Object) {
             if (const json::Value* v = entry->get("vertex"); v && v->kind == json::Value::Kind::String)
@@ -236,7 +272,7 @@ std::optional<ShaderSurfaceManifest> parse_manifest(std::string_view json_text,
         const json::Value* slot = u.get("slot");
         const json::Value* component = u.get("component");
         if (!slot || !component || slot->kind != json::Value::Kind::Number ||
-            component->kind != json::Value::Kind::Number || slot->number < 0 || slot->number > 7 ||
+            component->kind != json::Value::Kind::Number || slot->number < 0 || slot->number > 15 ||
             component->number < 0 || component->number > 3) {
             return fail("surface uniform '" + name + "': invalid slot/component");
         }
@@ -489,6 +525,7 @@ std::shared_ptr<ShaderSurfaceState> make_state(const ShaderSurfaceProps& props,
     }
     state->m_manifest = manifest;
     state->m_manifest_hash = manifest->asset_hash;
+    state->m_uses_pointer = props.pointer_follow || manifest->pointer_interaction;
     state->m_params = manifest->default_params;
     const float res = props.resolution_scale > 0.0f ? props.resolution_scale
                                                     : manifest->resolution_scale;

@@ -244,6 +244,6 @@ el renderer asigna al nodo un gradiente de hasta 4 paradas y el fragment
 shader `shaders/text.wgsl` lo evalúa con las coordenadas de mundo del glifo
 antes de multiplicar por la cobertura. Los clips CSS schema 2 que animan
 `background-image` sobre un nodo de texto actualizan ese gradiente por frame
-sin rebuild (lo usa `shiny_text/loop/shine`). Límite: el gradiente se evalúa
+sin rebuild (lo usa `shiny_text` con sus 14 paradas extendidas). Límite: el gradiente se evalúa
 en coordenadas de pantalla del nodo (para nodos con rotación 3D fuerte no se
 proyecta la máscara de texto).
