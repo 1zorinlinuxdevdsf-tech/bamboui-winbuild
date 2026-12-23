@@ -9,7 +9,7 @@ summary: "Catálogo completo de los 116 clips de BamboUI (13 históricos, 66 nue
 
 Este catálogo se genera desde los JSON de `animations/` y los enlaces de
 `components/*/data/component.json`. Cada clip es dato puro: el runtime no
-conoce ninguno por nombre. La app [`examples/anim_gallery/`](../../examples/anim_gallery/)
+conoce ninguno por nombre. La app [`examples/anim_gallery/`)](../../../examples/anim_gallery/)
 muestra todos los clips (id, descripción, disparador, duración, canales e
 inspiración salen del propio JSON) **sobre el componente real de su ámbito**:
 `button`, `checkbox`, `switch`, `slider`, `input`, `multilineinput`, `text`,

@@ -297,4 +297,4 @@ resto de componentes.
 
 - Obsidian: [post-processing](https://docs.obsidian.md/Plugins/Editor/Markdown+post+processing), [`registerMarkdownCodeBlockProcessor`](https://docs.obsidian.md/Reference/TypeScript+API/Plugin/registerMarkdownCodeBlockProcessor), [arquitectura de su parser](https://mnaoumov.dev/obsidian-markdown-parser/guides/architecture/), [`@lezer/markdown`](https://github.com/lezer-parser/markdown).
 - NSH: [TextView](https://nsh.dev/elements/text-view), [diseño interno de TextView](https://github.com/longbridge/nsh/blob/main/docs/dev/text-view.md), [RichEditor](https://nsh.dev/elements/rich-editor.md).
-- BamboUI hoy: `components/text/syntax/markdown.cpp`, `include/bamboo/ui/text_run.hpp`, `docs/guides/text.md`, `docs/components/code_editor.md`.
+- BamboUI hoy: `components/text/syntax/markdown.cpp`, `include/bamboo/ui/text_run.hpp`, `docs/es/guides/text.md`, `docs/es/components/code_editor.md`.

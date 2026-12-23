@@ -1331,7 +1331,7 @@ void test_embedded_and_runtime() {
 
     // Catalog documentation lists every embedded clip id.
     const std::string catalog = read_file(std::string(BAMBOO_SOURCE_DIR) +
-                                          "/docs/guides/animations-catalog.md");
+                                          "/docs/en/guides/animations-catalog.md");
     check(!catalog.empty(), "catalog doc exists");
     for (const anim::Clip* clip : loaded) {
         if (catalog.find(clip->id) == std::string::npos) {

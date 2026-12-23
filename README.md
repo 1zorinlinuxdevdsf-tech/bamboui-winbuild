@@ -50,8 +50,8 @@ boxes still fall back to full layout. Normal apps use retained bindings and the
 automatic update path; `Ui::set_paint_update`/`request_paint()` remains an
 advanced static-layout escape hatch (auditable with `BAMBOO_PAINT_AUDIT=1`) and
 legacy rebuild is the correctness fallback. See
-[docs/guides/retained-updates.md](docs/guides/retained-updates.md) and
-[docs/guides/paint-only-guide.md](docs/guides/paint-only-guide.md).
+[docs/en/guides/retained-updates.md](docs/en/guides/retained-updates.md) and
+[docs/en/guides/paint-only-guide.md](docs/en/guides/paint-only-guide.md).
 
 ## Build
 
@@ -68,7 +68,7 @@ The repository ships a platform driver so the same tree builds either host:
 
 `--windows` cross-compiles from Linux with clang in MSVC mode and needs the
 toolchain in `.win-deps/` plus `third_party/dawn-win/` (instructions in
-[docs/getting-started/install.md](docs/getting-started/install.md)). Manual
+[docs/en/getting-started/install.md](docs/en/getting-started/install.md)). Manual
 CMake invocations still work:
 
 ```bash
@@ -128,11 +128,11 @@ shaders/                         WGSL, compiled into a header at configure time
 examples/                        host windows that consume components
 ```
 
-Animations are data too: 116 JSON clips live in `animations/` (79 legacy v1 state/hover/press/click/entrance/loop clips plus 37 CSS schema v2 clips covering layout, auto sizes, scroll timelines, 3D transforms, filter chains, clip-path and animated gradients; ShinyText animates its own 14-stop gradient with a 60 Hz timer like the original), are validated and embedded by CMake, and are catalogued with sources and triggers in [docs/guides/animations-catalog.md](docs/guides/animations-catalog.md). `examples/anim_gallery/` (`bamboo_anim_gallery_example`) shows every clip with real interaction. See [docs/guides/animations.md](docs/guides/animations.md) for the runtime (progress/direct channels, opt-in hover interpolation, generic manifest wiring, lift) and [docs/guides/css-animations.md](docs/guides/css-animations.md) for CSS Animations/Transitions parity (timing functions, keyframes, composition, transitions and the `bamboo_anim_css2json` converter).
+Animations are data too: 116 JSON clips live in `animations/` (79 legacy v1 state/hover/press/click/entrance/loop clips plus 37 CSS schema v2 clips covering layout, auto sizes, scroll timelines, 3D transforms, filter chains, clip-path and animated gradients; ShinyText animates its own 14-stop gradient with a 60 Hz timer like the original), are validated and embedded by CMake, and are catalogued with sources and triggers in [docs/en/guides/animations-catalog.md](docs/en/guides/animations-catalog.md). `examples/anim_gallery/` (`bamboo_anim_gallery_example`) shows every clip with real interaction. See [docs/en/guides/animations.md](docs/en/guides/animations.md) for the runtime (progress/direct channels, opt-in hover interpolation, generic manifest wiring, lift) and [docs/en/guides/css-animations.md](docs/en/guides/css-animations.md) for CSS Animations/Transitions parity (timing functions, keyframes, composition, transitions and the `bamboo_anim_css2json` converter).
 
-GPU, 1:1 React Bits backgrounds (WGSL + Canvas2D), Canvas 2D, Scene 3D, post effects and the five ported components are demonstrated in `examples/gpu_showcase` (`bamboo_gpu_showcase_example`). Guides: [GPU layer](docs/guides/gpu-layer.md), [Shader surfaces](docs/guides/shader-surfaces.md), [Instancing con AA analítico](docs/guides/instanced-aa.md), [Canvas 2D](docs/guides/canvas-2d.md), [Scene 3D](docs/guides/scene-3d.md), [Custom effects](docs/guides/custom-effects.md) and [Porting React Bits](docs/guides/porting-reactbits.md).
+GPU, 1:1 React Bits backgrounds (WGSL + Canvas2D), Canvas 2D, Scene 3D, post effects and the five ported components are demonstrated in `examples/gpu_showcase` (`bamboo_gpu_showcase_example`). Guides: [GPU layer](docs/en/guides/gpu-layer.md), [Shader surfaces](docs/en/guides/shader-surfaces.md), [Instancing with analytic AA](docs/en/guides/instanced-aa.md), [Canvas 2D](docs/en/guides/canvas-2d.md), [Scene 3D](docs/en/guides/scene-3d.md), [Custom effects](docs/en/guides/custom-effects.md) and [Porting React Bits](docs/en/guides/porting-reactbits.md).
 
-See the [official documentation](docs/README.md) — start with [Creating a component](docs/components/creating-a-component.md) for the folder and manifest contract, and the [component index](docs/components/README.md) for every component and its props.
+See the [official documentation](docs/en/README.md) ([Español](docs/es/README.md)) — start with [Creating a component](docs/en/components/creating-a-component.md) for the folder and manifest contract, and the [component index](docs/en/components/README.md) for every component and its props. Docs are available in English (`docs/en/`) and Spanish (`docs/es/`).
 
 ## License
 

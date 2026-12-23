@@ -140,7 +140,7 @@ en su `api/` y `ui/`.
 2. Escribe el entry C con `BAMBOO_COMPONENT_ENTRY`.
 3. Reconfigura y compila: CMake descubre la carpeta sin tocar ningún fichero.
 4. Añade su cabecera pública bajo `include/bamboo/components/<id>/`.
-5. Crea su página en `docs/components/<id>.md` con la tabla de props
+5. Crea su página en `docs/es/components/<id>.md` con la tabla de props
    generada del manifiesto y enlázala desde el índice.
 
 ## Componentes que son apps completas

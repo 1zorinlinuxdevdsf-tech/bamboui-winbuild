@@ -176,7 +176,7 @@ Element& liquid_glass(Element& element, const LiquidGlass& params = {});
    ejemplos en `examples/text`.
 5. **Rendimiento**: caché, downscale, frost pass, presupuesto GPU y benchmarks
    (`frame`, `idle`, startup) en la iGPU.
-6. **Docs y tests**: `docs/components/effects.md`, tests headless/PNG y
+6. **Docs y tests**: `docs/es/components/effects.md`, tests headless/PNG y
    comparación visual.
 
 ## Riesgos y decisiones
@@ -208,5 +208,5 @@ Element& liquid_glass(Element& element, const LiquidGlass& params = {});
 - Demo: <https://liquidglass.onemorethink.dev/>
 - Código (MIT): <https://github.com/bilalgursen/liquid-glass>
 - Bezel: Glisse (<https://github.com/0kzh/glisse>, MIT)
-- Nuestro sistema: `docs/components/effects.md`, `include/bamboo/ui/style.hpp`,
+- Nuestro sistema: `docs/es/components/effects.md`, `include/bamboo/ui/style.hpp`,
   `src/render/effects/`, `src/render/renderer.hpp` (`BlurOp`).

@@ -284,7 +284,7 @@ void test_manifests(const std::vector<const anim::Clip*>& clips) {
 
 void test_catalog(const std::vector<const anim::Clip*>& clips) {
     const std::string path = std::string(BAMBOO_SOURCE_DIR) +
-                             "/docs/guides/animations-catalog.md";
+                             "/docs/en/guides/animations-catalog.md";
     const std::string doc = read_file(path);
     check(!doc.empty(), "catalog doc exists");
     for (const anim::Clip* clip : clips) {
