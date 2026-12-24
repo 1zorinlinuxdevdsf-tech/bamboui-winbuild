@@ -132,12 +132,18 @@ void test_cells_to_runs() {
 void test_parser_and_pty() {
     std::printf("parser + pty\n");
     bamboo::terminal::SessionOptions options;
+#if defined(_WIN32)
+    options.shell = "cmd.exe";
+    options.command = "echo hola";
+#else
     options.shell = "/bin/sh";
     options.command = "printf '\\033[31mhola\\033[0m\\n'";
+#endif
     options.cols = 20;
     options.rows = 4;
     auto session = bamboo::terminal::Session::spawn(options);
     check(session && session->impl().alive, "PTY spawned");
+    if (!session) return;
 
     auto& impl = session->impl();
     for (int i = 0; i < 200; ++i) {
@@ -150,7 +156,9 @@ void test_parser_and_pty() {
     const auto grid = impl.parser.grid();
     check(grid.size() == size_t(4 * 20), "grid has rows * cols cells");
     check(grid[0].ch == 'h' && grid[1].ch == 'o', "text landed on the grid");
+#if !defined(_WIN32)
     check(grid[0].fg.r == 0xE0 && grid[0].fg.g == 0x6C, "ANSI red resolved by palette");
+#endif
     check(impl.parser.screen_text(false).find("hola") != std::string::npos,
           "screen text contains the line");
     check(session->text(false).find("hola") != std::string::npos,

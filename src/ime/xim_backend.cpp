@@ -163,7 +163,11 @@ void XimImeBackend::reset() {
 }
 
 bool XimImeBackend::process_key_event(const ImeKeyEvent& event) {
+#if defined(__linux__)
     m_impl->last_key = event;
+#else
+    (void)event;
+#endif
     // Key translation requires an XKeyEvent fed to XFilterEvent/Xutf8LookupString
     // by the owner of the X11 event stream; without that hook we cannot consume.
     return false;

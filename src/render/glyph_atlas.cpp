@@ -1,5 +1,9 @@
 #include "glyph_atlas.hpp"
 
+#if defined(BAMBOO_EMBEDDED_RESOURCES)
+#include "../core/embedded_blob.hpp"
+#endif
+
 #include "bamboo_baked_glyphs.hpp"
 
 #include <bamboo/core/bench.hpp>
@@ -67,11 +71,20 @@ bool GlyphAtlas::init(wgpu::Device device, wgpu::Queue queue, int size) {
     // aliased to the real default font on first lookup; the font id is
     // assigned at runtime and must not be read from this worker thread.
     bool loaded = false;
+#if defined(BAMBOO_EMBEDDED_RESOURCES)
+    const detail::EmbeddedBlob atlas_blob = detail::embedded_blob(detail::kEmbeddedBlobAtlas);
+    const std::size_t embedded_size = atlas_blob.size;
+    if (m_size == kBakedAtlasSize && embedded_size == m_mirror.size()) {
+        std::memcpy(m_mirror.data(), atlas_blob.data, embedded_size);
+        loaded = true;
+    } else if (m_size == kBakedAtlasSize) {
+#else
     const std::size_t embedded_size = std::size_t(bamboo_atlas_end - bamboo_atlas_start);
     if (m_size == kBakedAtlasSize && embedded_size == m_mirror.size()) {
         std::memcpy(m_mirror.data(), bamboo_atlas_start, embedded_size);
         loaded = true;
     } else if (m_size == kBakedAtlasSize) {
+#endif
         // Fallback for builds that do not embed the blob.
         std::ifstream baked(kBakedAtlasPath, std::ios::binary);
         if (baked) {

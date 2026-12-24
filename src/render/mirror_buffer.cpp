@@ -1,0 +1,50 @@
+#include "mirror_buffer.hpp"
+
+#if defined(_WIN32)
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
+namespace bamboo::render {
+
+MirrorBuffer::~MirrorBuffer() { reset(); }
+
+bool MirrorBuffer::assign(std::size_t n) {
+    reset();
+    if (n == 0) return true;
+    void* p = ::VirtualAlloc(nullptr, n, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (!p) return false;
+    m_ptr = static_cast<uint8_t*>(p);
+    m_len = n;
+    return true;
+}
+
+void MirrorBuffer::reset() {
+    if (m_ptr) {
+        ::VirtualFree(m_ptr, 0, MEM_RELEASE);
+        m_ptr = nullptr;
+        m_len = 0;
+    }
+}
+
+void MirrorBuffer::rezero() {
+    if (!m_ptr || m_len == 0) return;
+    if (::VirtualFree(m_ptr, m_len, MEM_DECOMMIT) &&
+        ::VirtualAlloc(m_ptr, m_len, MEM_COMMIT, PAGE_READWRITE)) {
+        return;
+    }
+    // Decommit may have succeeded while recommit failed: drop the range
+    // and reserve fresh demand-zero pages.
+    const std::size_t n = m_len;
+    reset();
+    assign(n);
+}
+
+} // namespace bamboo::render
+
+#endif

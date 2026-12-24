@@ -167,13 +167,13 @@ public:
         }
         HWND hwnd = static_cast<HWND>(window.win32_hwnd);
         HICON big = nullptr;
-        HICON small = nullptr;
+        HICON small_icon = nullptr;
 
         if (!icon.ico.empty()) {
             big = create_icon_from_ico(icon.ico, GetSystemMetrics(SM_CXICON));
-            small = create_icon_from_ico(icon.ico, GetSystemMetrics(SM_CXSMICON));
+            small_icon = create_icon_from_ico(icon.ico, GetSystemMetrics(SM_CXSMICON));
         }
-        if (!big || !small) {
+        if (!big || !small_icon) {
             std::vector<const IconBitmap*> bitmaps;
             for (const auto& bitmap : icon.bitmaps) {
                 if (bitmap.valid()) bitmaps.push_back(&bitmap);
@@ -187,31 +187,31 @@ public:
                 HICON s = create_icon_from_bitmap(*bitmaps.front());
                 if (!big) big = b;
                 else if (b) DestroyIcon(b);
-                if (!small) small = s;
+                if (!small_icon) small_icon = s;
                 else if (s) DestroyIcon(s);
             }
         }
-        if (!big && !small) {
+        if (!big && !small_icon) {
             result.ok = false;
             result.supported = true;
             result.detail = "no usable .ico payload or bitmaps";
             return result;
         }
-        if (!big) big = small;
-        if (!small) small = big;
+        if (!big) big = small_icon;
+        if (!small_icon) small_icon = big;
         SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(big));
-        SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(small));
+        SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(small_icon));
         {
             std::lock_guard<std::mutex> lock(g_icon_mutex);
             auto it = g_window_icons.find(hwnd);
             if (it != g_window_icons.end()) {
                 if (it->second.first && it->second.first != big) DestroyIcon(it->second.first);
-                if (it->second.second && it->second.second != small &&
+                if (it->second.second && it->second.second != small_icon &&
                     it->second.second != it->second.first) {
                     DestroyIcon(it->second.second);
                 }
             }
-            g_window_icons[hwnd] = {big, small};
+            g_window_icons[hwnd] = {big, small_icon};
         }
         result.ok = true;
         result.supported = true;

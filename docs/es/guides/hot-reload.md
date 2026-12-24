@@ -62,6 +62,13 @@ binario plano) y `BAMBOO_HOT_REPL=OFF` apaga solo la vía en proceso. El
 precompilado de headers pesados (`PCH_HEADERS`) es lo que más recorta el
 coste por guardado en apps con paquetes de iconos generados.
 
+En Windows nativo (MSVC) el vigilante sondea los mtime de archivos en vez de
+inotify, y solo está disponible el motor `build`: el REPL con Clang en proceso
+es solo Linux. Como MSVC no tiene símbolos débiles, las apps que usan
+`bamboo_hot_enable` en Windows deben definir `bamboo_app_window()` y
+`bamboo_app_theme()` (como hace `examples/text/main.cpp`); el provider generado
+se exporta desde el ejecutable y se resuelve con `GetProcAddress`.
+
 ## El contrato con el core
 
 El módulo exporta símbolos por nombre que el core resuelve sin enlazar contra

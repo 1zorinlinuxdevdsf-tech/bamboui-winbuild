@@ -62,7 +62,7 @@ Claves desconocidas o fuera de rango fallan con mensaje. `create_texture`/`creat
 
 ## Device headless y render custom
 
-`Device::create_headless()` crea instancia/adapter/device Dawn sin ventana (misma selección de ICD Vulkan que el contexto de ventana) y `Device::read_pixels()` hace copia + `MapAsync` + `WaitAny` y devuelve RGBA8 desempaquetado (con swap de canales si la textura es BGRA8).
+`Device::create_headless()` crea instancia/adapter/device Dawn sin ventana (misma selección de adaptador por GPU de pantalla que el contexto de ventana: filtrado de ICD Vulkan en Linux, LUID DXGI de la pantalla principal en Windows) y `Device::read_pixels()` hace copia + `MapAsync` + `WaitAny` y devuelve RGBA8 desempaquetado (con swap de canales si la textura es BGRA8).
 
 Ejemplo mínimo de pase custom:
 

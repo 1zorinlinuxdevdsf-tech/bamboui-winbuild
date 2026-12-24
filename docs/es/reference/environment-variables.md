@@ -58,6 +58,16 @@ el checklist de seguridad están en
 | `BAMBOO_BENCH_OUT` | `src/core/bench.cpp` | Fichero al que se añade la misma línea. |
 | `BAMBOO_SPIRV` | `src/render/renderer.cpp` | Usa los shaders SPIR-V horneados en vez de compilar WGSL con Tint en el arranque. |
 
+### Adaptador GPU y cachés
+
+| Variable | Dónde | Qué hace |
+| --- | --- | --- |
+| `BAMBOO_PIPELINE_CACHE` | `src/gpu/dawn/context.cpp` | `0`, `off` o `false` desactiva la caché de pipelines en disco de Dawn. Activada por defecto para que los arranques en caliente reutilicen pipelines compilados. |
+| `BAMBOO_PIPELINE_CACHE_DIR` | `src/gpu/dawn/context.cpp` | Directorio de las entradas por pipeline (por defecto: `$XDG_CACHE_HOME/bamboo/dawn-cache` o `~/.cache/bamboo/dawn-cache` en Linux; `%LOCALAPPDATA%\bamboo\dawn-cache` en Windows). Cada entrada se escribe en un temporal y se reemplaza atómicamente. |
+| `BAMBOO_VULKAN_ICD` | `src/gpu/dawn/vulkan_icd.cpp` | Solo Linux. Sobrescribe el filtrado de ICD Vulkan por GPU de pantalla: `0`/`off` lo desactiva; cualquier otro valor no vacío se usa como lista de manifiestos (`:`-separados) para este arranque. |
+| `BAMBOO_GPU_ADAPTER` | `src/gpu/dawn/adapter_select.cpp` | Solo Windows. Subcadena sin distinguir mayúsculas de la descripción del adaptador DXGI a fijar (por ejemplo `NVIDIA`, o `Basic Render` para WARP). Un nombre sin coincidencia falla en vez de elegir otra GPU. `WGPU_ADAPTER_NAME` se acepta como alias de respaldo. |
+| `BAMBOO_GPU_POWER` | `src/gpu/dawn/adapter_select.cpp` | Solo Windows. `high` (o `high-performance`) prefiere el adaptador DXGI de alto rendimiento, `low` (o `low-power`) el de menor consumo, y `none`/`auto` mantiene la selección automática. Sin override, BamboUI toma la GPU hardware que maneja la pantalla principal, luego cualquier adaptador hardware y solo cae a WARP si no existe hardware; el LUID DXGI elegido se pide a Dawn para no sondear adaptadores ajenos. `WGPU_POWER_PREF` se acepta como alias de respaldo. |
+
 ### Devtools
 
 | Variable | Dónde | Qué hace |

@@ -76,8 +76,10 @@ namespace bamboo {
 // Modules are compiled with hidden visibility so their internals never
 // interpose on the host (or on the copy of the view the app keeps as a
 // fallback). Only the contract symbols are exported.
-#if defined(__GNUC__) || defined(__clang__)
+#if defined(_WIN32) || defined(_MSC_VER)
+#define BAMBOO_MODULE_EXPORT extern "C" __declspec(dllexport)
+#elif defined(__GNUC__) || defined(__clang__)
 #define BAMBOO_MODULE_EXPORT extern "C" __attribute__((visibility("default")))
 #else
-#define BAMBOO_MODULE_EXPORT extern "C" __declspec(dllexport)
+#define BAMBOO_MODULE_EXPORT extern "C"
 #endif

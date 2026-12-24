@@ -62,7 +62,7 @@ Unknown keys or out-of-range values fail with a message. `create_texture`/`creat
 
 ## Headless Device and custom render
 
-`Device::create_headless()` creates Dawn instance/adapter/device without a window (same Vulkan ICD selection as the window context), and `Device::read_pixels()` does copy + `MapAsync` + `WaitAny` and returns unpacked RGBA8 (with channel swap if the texture is BGRA8).
+`Device::create_headless()` creates Dawn instance/adapter/device without a window (same display-GPU adapter selection as the window context: Vulkan ICD scoping on Linux, primary-display DXGI LUID on Windows), and `Device::read_pixels()` does copy + `MapAsync` + `WaitAny` and returns unpacked RGBA8 (with channel swap if the texture is BGRA8).
 
 Minimal custom pass example:
 

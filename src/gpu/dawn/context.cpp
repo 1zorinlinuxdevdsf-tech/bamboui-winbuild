@@ -1,4 +1,5 @@
 #include "context.hpp"
+#include "adapter_select.hpp"
 #include "vulkan_icd.hpp"
 
 #include <bamboo/core/bench.hpp>
@@ -23,6 +24,7 @@
 #elif defined(_WIN32)
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
+#include <windows.h>
 #endif
 
 namespace bamboo::gpu {
@@ -87,20 +89,41 @@ void dawn_store_cache_data(size_t key_size, const uint8_t* key, size_t value_siz
     std::string tmp = path + ".tmp";
 #if defined(__linux__)
     tmp += std::to_string(static_cast<long long>(::getpid()));
+#elif defined(_WIN32)
+    tmp += std::to_string(static_cast<unsigned long>(::GetCurrentProcessId()));
 #endif
     {
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
         if (!out) return;
         out.write(reinterpret_cast<const char*>(value), std::streamsize(value_size));
-        if (!out) return;
+        out.flush();
+        if (!out) {
+            out.close();
+            std::error_code remove_ec;
+            std::filesystem::remove(tmp, remove_ec);
+            return;
+        }
     }
     std::error_code ec;
+#if defined(_WIN32)
+    // Replace atomically even when a previous launch already stored this key.
+    // A process-specific tmp name keeps concurrent launches from colliding.
+    const std::wstring wtmp = std::filesystem::path(tmp).wstring();
+    const std::wstring wpath = std::filesystem::path(path).wstring();
+    if (!::MoveFileExW(wtmp.c_str(), wpath.c_str(),
+                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        std::filesystem::remove(tmp, ec);
+    }
+#else
     std::filesystem::rename(tmp, path, ec);
+    if (ec) std::filesystem::remove(tmp, ec);
+#endif
 }
 
 bool setup_pipeline_cache(WGPUDawnCacheDeviceDescriptor& desc, std::string& isolation_key) {
     if (const char* off = std::getenv("BAMBOO_PIPELINE_CACHE")) {
-        if (std::string_view(off) == "0") return false;
+        std::string_view value(off);
+        if (value == "0" || value == "off" || value == "false") return false;
     }
     PipelineCacheState& st = pipeline_cache_state();
     std::lock_guard<std::mutex> lock(st.mutex);
@@ -108,10 +131,17 @@ bool setup_pipeline_cache(WGPUDawnCacheDeviceDescriptor& desc, std::string& isol
         std::string dir;
         if (const char* custom = std::getenv("BAMBOO_PIPELINE_CACHE_DIR")) {
             dir = custom;
+#if defined(_WIN32)
+        } else if (const char* local = std::getenv("LOCALAPPDATA"); local && *local) {
+            dir = std::string(local) + "/bamboo/dawn-cache";
+        } else if (const char* profile = std::getenv("USERPROFILE"); profile && *profile) {
+            dir = std::string(profile) + "/AppData/Local/bamboo/dawn-cache";
+#else
         } else if (const char* xdg = std::getenv("XDG_CACHE_HOME"); xdg && *xdg) {
             dir = std::string(xdg) + "/bamboo/dawn-cache";
         } else if (const char* home = std::getenv("HOME"); home && *home) {
             dir = std::string(home) + "/.cache/bamboo/dawn-cache";
+#endif
         }
         if (dir.empty()) return false;
         std::error_code ec;
@@ -133,27 +163,6 @@ bool setup_pipeline_cache(WGPUDawnCacheDeviceDescriptor& desc, std::string& isol
         reinterpret_cast<WGPUDawnStoreCacheDataCallback>(&dawn_store_cache_data);
     desc = c_desc;
     return true;
-}
-
-bool request_adapter(wgpu::Instance& instance, wgpu::Adapter& out, bool quiet = false) {
-    wgpu::RequestAdapterOptions options{};
-    options.powerPreference = wgpu::PowerPreference::HighPerformance;
-
-    bool done = false;
-    auto future = instance.RequestAdapter(
-        &options, wgpu::CallbackMode::WaitAnyOnly,
-        [&](wgpu::RequestAdapterStatus status, wgpu::Adapter adapter, wgpu::StringView message) {
-            if (status == wgpu::RequestAdapterStatus::Success) {
-                out = std::move(adapter);
-            } else if (!quiet) {
-                std::string_view text = message;
-                BAMBOO_ERROR("WebGPU: no adapter (%d): %.*s", int(status), int(text.size()), text.data());
-            }
-            done = true;
-        });
-
-    instance.WaitAny(future, UINT64_MAX);
-    return done && bool(out);
 }
 
 } // namespace
@@ -182,7 +191,7 @@ bool Context::init_device(bool vsync_) {
         ScopedVulkanIcdSelection selection;
         selected_icds = selection.active();
         instance = wgpu::CreateInstance(&instance_desc);
-        if (instance && request_adapter(instance, adapter, selected_icds)) {
+        if (instance && request_best_adapter(instance, adapter, selected_icds, "WebGPU")) {
             have_adapter = true;
             if (selected_icds) {
                 wgpu::AdapterInfo info{};
@@ -202,7 +211,7 @@ bool Context::init_device(bool vsync_) {
             BAMBOO_ERROR("WebGPU: cannot create instance");
             return false;
         }
-        if (!request_adapter(instance, adapter)) return false;
+        if (!request_best_adapter(instance, adapter, false, "WebGPU")) return false;
     } else if (!have_adapter) {
         if (!instance) {
             BAMBOO_ERROR("WebGPU: cannot create instance");

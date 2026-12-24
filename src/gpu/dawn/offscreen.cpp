@@ -1,3 +1,4 @@
+#include "adapter_select.hpp"
 #include "offscreen.hpp"
 #include "vulkan_icd.hpp"
 
@@ -10,27 +11,6 @@
 namespace bamboo::gpu {
 
 namespace {
-
-bool requestAdapter(wgpu::Instance& instance, wgpu::Adapter& out, bool quiet = false) {
-    wgpu::RequestAdapterOptions options{};
-    options.powerPreference = wgpu::PowerPreference::HighPerformance;
-
-    bool done = false;
-    auto future = instance.RequestAdapter(
-        &options, wgpu::CallbackMode::WaitAnyOnly,
-        [&](wgpu::RequestAdapterStatus status, wgpu::Adapter adapter, wgpu::StringView message) {
-            if (status == wgpu::RequestAdapterStatus::Success) {
-                out = adapter;
-            } else if (!quiet) {
-                std::string_view text = message;
-                BAMBOO_ERROR("WebGPU offscreen: no adapter (%d): %.*s",
-                             int(status), int(text.size()), text.data());
-            }
-            done = true;
-        });
-    instance.WaitAny(future, UINT64_MAX);
-    return done && bool(out);
-}
 
 bool requestDevice(wgpu::Instance& instance, wgpu::Adapter& adapter,
                    wgpu::Device& out, wgpu::Queue& queue) {
@@ -80,7 +60,8 @@ bool Offscreen::init() {
         ScopedVulkanIcdSelection selection;
         selectedIcds = selection.active();
         instance_ = wgpu::CreateInstance(&descriptor);
-        if (instance_ && requestAdapter(instance_, adapter_, selectedIcds)) {
+        if (instance_ && request_best_adapter(instance_, adapter_, selectedIcds,
+                                              "WebGPU offscreen")) {
             haveAdapter = true;
             if (selectedIcds) {
                 wgpu::AdapterInfo info{};
@@ -100,7 +81,7 @@ bool Offscreen::init() {
             BAMBOO_ERROR("WebGPU offscreen: cannot create instance");
             return false;
         }
-        if (!requestAdapter(instance_, adapter_)) return false;
+        if (!request_best_adapter(instance_, adapter_, false, "WebGPU offscreen")) return false;
     } else if (!haveAdapter) {
         if (!instance_) {
             BAMBOO_ERROR("WebGPU offscreen: cannot create instance");

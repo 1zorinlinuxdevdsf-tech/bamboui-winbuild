@@ -53,6 +53,37 @@ private:
     uint8_t* m_ptr = nullptr;
     std::size_t m_len = 0;
 };
+#elif defined(_WIN32)
+// Same lazy commit on Windows: VirtualAlloc reserves and commits the range,
+// but the OS backs and zeroes its pages only on first touch, so an almost
+// empty 16 MB atlas mirror does not fault in the whole buffer at startup
+// (the previous std::vector zero-filled it eagerly). rezero() decommits and
+// recommits the same range so cleared pages become demand-zero again instead
+// of writing zeros across every previously used row. The three mutating
+// methods live in mirror_buffer.cpp so Windows headers never leak into the
+// renderer/public include chain.
+class MirrorBuffer {
+public:
+    ~MirrorBuffer();
+    MirrorBuffer(const MirrorBuffer&) = delete;
+    MirrorBuffer& operator=(const MirrorBuffer&) = delete;
+    MirrorBuffer() = default;
+    bool assign(std::size_t n);
+    void reset();
+    uint8_t* data() { return m_ptr; }
+    const uint8_t* data() const { return m_ptr; }
+    uint8_t* begin() { return m_ptr; }
+    uint8_t* end() { return m_ptr + m_len; }
+    const uint8_t* begin() const { return m_ptr; }
+    const uint8_t* end() const { return m_ptr + m_len; }
+    void rezero();
+    std::size_t size() const { return m_len; }
+    bool empty() const { return m_len == 0; }
+
+private:
+    uint8_t* m_ptr = nullptr;
+    std::size_t m_len = 0;
+};
 #else
 class MirrorBuffer {
 public:

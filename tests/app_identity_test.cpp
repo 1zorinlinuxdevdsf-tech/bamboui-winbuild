@@ -114,6 +114,12 @@ public:
             else unset_env(name.c_str());
         }
     }
+    static void set_env(const char* name, const std::string& value) {
+        set_env(name, value.c_str());
+    }
+    static void set_env(const char* name, const std::filesystem::path& value) {
+        set_env(name, value.string());
+    }
     static void set_env(const char* name, const char* value) {
 #if defined(_WIN32)
         _putenv_s(name, value);
@@ -536,7 +542,7 @@ void test_xdg_and_install() {
 
     const std::filesystem::path tmp = unique_temp_dir("install");
     const std::filesystem::path data_home = tmp / "data";
-    EnvGuard::set_env("XDG_DATA_HOME", data_home.c_str());
+    EnvGuard::set_env("XDG_DATA_HOME", data_home);
     const AppIdentity identity = sample_identity();
     const std::vector<std::string> relpaths = hicolor_icon_relpaths(identity);
     check(relpaths.size() == 4, "hicolor relpaths count (2 png + scalable + symbolic)");
@@ -586,7 +592,7 @@ void test_xdg_and_install() {
 
     // Ownership refusal on a foreign desktop file.
     const std::filesystem::path other_home = tmp / "other";
-    EnvGuard::set_env("XDG_DATA_HOME", other_home.c_str());
+    EnvGuard::set_env("XDG_DATA_HOME", other_home);
     std::filesystem::create_directories(other_home / "applications");
     write_text(other_home / "applications/com.example.TestApp.desktop",
                "[Desktop Entry]\nType=Application\nName=Foreign\n");
@@ -615,7 +621,7 @@ void test_xdg_and_install() {
 
     // Unmanaged icon refusal with existing .desktop managed but foreign png.
     const std::filesystem::path foreign_home = tmp / "foreign_png";
-    EnvGuard::set_env("XDG_DATA_HOME", foreign_home.c_str());
+    EnvGuard::set_env("XDG_DATA_HOME", foreign_home);
     result = install_desktop_integration(identity, options);
     check(result.ok, "install foreign-png base");
     write_text(foreign_home / "icons/hicolor/16x16/apps/com.example.TestApp.png", "not a png");
@@ -625,7 +631,7 @@ void test_xdg_and_install() {
 
     // Packaging env suppresses $HOME writes.
     const std::filesystem::path packaged_home = tmp / "packaged";
-    EnvGuard::set_env("XDG_DATA_HOME", packaged_home.c_str());
+    EnvGuard::set_env("XDG_DATA_HOME", packaged_home);
     EnvGuard::set_env("FLATPAK_ID", "com.example.TestApp");
     result = install_desktop_integration(identity, options);
     check(result.ok && result.skipped, "flatpak install skipped");
@@ -642,7 +648,7 @@ void test_xdg_and_install() {
 
     // App:: static runtime wrappers.
     const std::filesystem::path app_home = tmp / "app_home";
-    EnvGuard::set_env("XDG_DATA_HOME", app_home.c_str());
+    EnvGuard::set_env("XDG_DATA_HOME", app_home);
     std::string app_error;
     check(App::install_desktop_integration(identity, &app_error),
           "App::install_desktop_integration ok");
