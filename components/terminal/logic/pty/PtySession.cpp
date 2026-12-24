@@ -201,7 +201,10 @@ bool PtySession::spawn(const std::string& shell, const std::string& cwd, int col
 
     SECURITY_ATTRIBUTES sa{};
     sa.nLength = sizeof(sa);
-    sa.bInheritHandle = TRUE;
+    // ConPTY is attached through PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE; the raw
+    // pipe ends must not leak into the child or cmd.exe inherits the parent's
+    // console handles / keeps the pipes alive after exit.
+    sa.bInheritHandle = FALSE;
     HANDLE in_read = nullptr;
     HANDLE in_write = nullptr;
     HANDLE out_read = nullptr;
@@ -227,6 +230,14 @@ bool PtySession::spawn(const std::string& shell, const std::string& cwd, int col
     }
     STARTUPINFOEXW startup{};
     startup.StartupInfo.cb = sizeof(startup);
+    // When the host itself has redirected stdio (tests, IDEs, launchers),
+    // Windows would otherwise copy those handles into the child and its output
+    // would bypass ConPTY straight to the parent stdout. Null std handles keep
+    // the child attached only to the pseudoconsole.
+    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    startup.StartupInfo.hStdInput = nullptr;
+    startup.StartupInfo.hStdOutput = nullptr;
+    startup.StartupInfo.hStdError = nullptr;
     SIZE_T attribute_size = 0;
     InitializeProcThreadAttributeList(nullptr, 1, 0, &attribute_size);
     auto* attributes = static_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(
@@ -259,7 +270,7 @@ bool PtySession::spawn(const std::string& shell, const std::string& cwd, int col
 
     PROCESS_INFORMATION process{};
     const BOOL started = CreateProcessW(
-        nullptr, command_line.data(), nullptr, nullptr, TRUE,
+        nullptr, command_line.data(), nullptr, nullptr, FALSE,
         EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
         environment.empty() ? nullptr : environment.data(),
         working_dir.empty() ? nullptr : working_dir.c_str(),
@@ -297,7 +308,15 @@ bool PtySession::read_available(std::string& out) {
     for (;;) {
         DWORD available = 0;
         if (!PeekNamedPipe(output, nullptr, 0, nullptr, &available, nullptr)) {
-            return false;
+            // The child may have exited: bytes already written can remain
+            // buffered in the pipe even though PeekNamedPipe reports the pipe
+            // closed. Try one last ReadFile before reporting closed.
+            DWORD read = 0;
+            if (!ReadFile(output, buffer, sizeof(buffer), &read, nullptr) || read == 0) {
+                return false;
+            }
+            out.append(buffer, read);
+            continue;
         }
         if (available == 0) return true;
         const DWORD take = std::min<DWORD>(available, sizeof(buffer));

@@ -1,5 +1,9 @@
 #include "text_internal.hpp"
 
+#if defined(BAMBOO_EMBEDDED_RESOURCES)
+#include "../core/embedded_blob.hpp"
+#endif
+
 #include <bamboo/core/log.hpp>
 #include <cstring>
 #include <filesystem>
@@ -612,7 +616,14 @@ struct FontDb {
     }
 
     FontId load_embedded() {
+#if defined(BAMBOO_EMBEDDED_RESOURCES)
+        const detail::EmbeddedBlob blob = detail::embedded_blob(detail::kEmbeddedBlobFont);
+        const FontId id = (blob.data && blob.size)
+                              ? load_memory(blob.data, blob.data + blob.size)
+                              : kInvalidFont;
+#else
         const FontId id = load_memory(bamboo_font_start, bamboo_font_end);
+#endif
         if (embedded_id == kInvalidFont) embedded_id = id;
         return id;
     }
@@ -622,11 +633,26 @@ struct FontDb {
     FontId load_embedded_mono() {
         if (mono_loaded) return mono_id;
         mono_loaded = true;
+#if defined(BAMBOO_EMBEDDED_RESOURCES)
+        const auto load_blob = [this](int id) {
+            const detail::EmbeddedBlob blob = detail::embedded_blob(id);
+            if (blob.data && blob.size) load_memory(blob.data, blob.data + blob.size);
+        };
+        const detail::EmbeddedBlob mono_blob = detail::embedded_blob(detail::kEmbeddedBlobMono);
+        mono_id = (mono_blob.data && mono_blob.size)
+                      ? load_memory(mono_blob.data, mono_blob.data + mono_blob.size)
+                      : kInvalidFont;
+        load_blob(detail::kEmbeddedBlobLilex);
+        load_blob(detail::kEmbeddedBlobLilexBold);
+        load_blob(detail::kEmbeddedBlobLilexItalic);
+        load_blob(detail::kEmbeddedBlobLilexBoldItalic);
+#else
         mono_id = load_memory(bamboo_mono_start, bamboo_mono_end);
         load_memory(bamboo_lilex_start, bamboo_lilex_end);
         load_memory(bamboo_lilex_bold_start, bamboo_lilex_bold_end);
         load_memory(bamboo_lilex_italic_start, bamboo_lilex_italic_end);
         load_memory(bamboo_lilex_bold_italic_start, bamboo_lilex_bold_italic_end);
+#endif
         return mono_id;
     }
 
@@ -962,6 +988,14 @@ namespace {
 std::vector<std::string> collect_system_font_paths() {
     std::vector<std::string> out;
     std::vector<std::string> roots;
+#if defined(_WIN32)
+    if (const char* windir = std::getenv("WINDIR")) {
+        roots.push_back(std::string(windir) + "/Fonts");
+    }
+    if (const char* local = std::getenv("LOCALAPPDATA")) {
+        roots.push_back(std::string(local) + "/Microsoft/Windows/Fonts");
+    }
+#endif
     if (const char* home = std::getenv("HOME")) {
         roots.push_back(std::string(home) + "/.local/share/fonts");
         roots.push_back(std::string(home) + "/.fonts");

@@ -33,8 +33,8 @@ P0 — skeleton + renderer + text.
 
 | Layer | State |
 | --- | --- |
-| Window (GLFW) | Linux X11 / Wayland |
-| GPU context (Dawn) | Linux (Vulkan), surface from X11/Wayland |
+| Window (GLFW) | Linux X11 / Wayland · native Windows (MSVC, Win32) |
+| GPU context (Dawn) | Linux (Vulkan) · Windows (D3D12; DXC DLLs copied from the Windows SDK) |
 | Rounded rects | instanced SDF: fill, border, per-corner radius, shadow, AA |
 | Text | FreeType + HarfBuzz, inline markdown, instanced glyph quads, R8 atlas |
 | Layout | flex row/column with CSS-compatible shrink (default on, scroll-exempt), grow/basis, wrap, min/max, aspect-ratio, auto-margins, relative/absolute (padding box), block and grid (tracks/fr/auto-fill/span), `fit_content()` |
@@ -64,12 +64,27 @@ The repository ships a platform driver so the same tree builds either host:
 
 ```bash
 ./build.sh --linux        # libbamboo.so  -> build/
-./build.sh --windows      # bamboo.dll    -> build-win-msvc/
+./build.sh --windows      # bamboo.dll (cross from Linux) -> build-win-msvc/
 ./build.sh --both --test  # both + headless test suites
 ```
 
-`--windows` cross-compiles from Linux with clang in MSVC mode and needs the
-toolchain in `.win-deps/` plus `third_party/dawn-win/` (instructions in
+On a Windows host, the native MSVC driver builds the DLL and all examples
+without pkg-config, xwin or Wine:
+
+```powershell
+.\build-windows.ps1              # bamboo.dll + examples -> build-win-msvc/
+.\build-windows.ps1 -Clean
+.\build-windows.ps1 -Tests       # run ctest
+```
+
+It needs Visual Studio 2022 C++ Build Tools, CMake, Ninja, Dawn for Windows in
+`third_party/dawn-win`, and the vcpkg packages `icu glfw3 freetype
+"harfbuzz[freetype]" libwebp tiff` for the `x64-windows-static-md` triplet under
+`.win-deps/vcpkg`. Full steps are in
+[docs/en/getting-started/install.md](docs/en/getting-started/install.md).
+
+`--windows` (bash) still cross-compiles from Linux with clang in MSVC mode and
+needs the toolchain in `.win-deps/` plus `third_party/dawn-win/` (instructions in
 [docs/en/getting-started/install.md](docs/en/getting-started/install.md)). Manual
 CMake invocations still work:
 

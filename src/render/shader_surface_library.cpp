@@ -106,22 +106,25 @@ bool read_text(const fs::path& path, std::string* text) {
 } // namespace
 
 bool parse_hex_color(std::string_view text, std::array<float, 4>& out) {
-    text = std::string_view(trim(text));
-    if (text.size() < 4 || text.front() != '#') return false;
-    text.remove_prefix(1);
-    if (text.size() != 3 && text.size() != 6 && text.size() != 8) return false;
-    for (char c : text) {
+    const std::string owned = trim(text);
+    std::string_view trimmed(owned);
+    if (trimmed.size() < 4 || trimmed.front() != '#') return false;
+    trimmed.remove_prefix(1);
+    if (trimmed.size() != 3 && trimmed.size() != 6 && trimmed.size() != 8) return false;
+    for (char c : trimmed) {
         if (hex_digit(c) < 0) return false;
     }
-    auto byte = [&](size_t i) { return float(hex_digit(text[i]) * 16 + hex_digit(text[i + 1])); };
-    if (text.size() == 3) {
-        out = {float(hex_digit(text[0]) * 17) / 255.0f,
-               float(hex_digit(text[1]) * 17) / 255.0f,
-               float(hex_digit(text[2]) * 17) / 255.0f, 1.0f};
+    auto byte = [&](size_t i) {
+        return float(hex_digit(trimmed[i]) * 16 + hex_digit(trimmed[i + 1]));
+    };
+    if (trimmed.size() == 3) {
+        out = {float(hex_digit(trimmed[0]) * 17) / 255.0f,
+               float(hex_digit(trimmed[1]) * 17) / 255.0f,
+               float(hex_digit(trimmed[2]) * 17) / 255.0f, 1.0f};
         return true;
     }
     out = {byte(0) / 255.0f, byte(2) / 255.0f, byte(4) / 255.0f,
-           text.size() == 8 ? byte(6) / 255.0f : 1.0f};
+           trimmed.size() == 8 ? byte(6) / 255.0f : 1.0f};
     return true;
 }
 

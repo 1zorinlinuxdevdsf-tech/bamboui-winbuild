@@ -93,7 +93,8 @@ std::optional<TimelineSpec> parse_animation_timeline(std::string_view text,
         return fail("animation-timeline: expected scroll(...) or view(...)");
     }
     const std::string name(trim(source.substr(0, open)));
-    const std::string_view inner = trim(source.substr(open + 1, source.size() - open - 2));
+    const std::string_view inner =
+        trim(std::string_view(source).substr(open + 1, source.size() - open - 2));
     if (name == "scroll") {
         spec.type = TimelineType::Scroll;
         for (const std::string_view token : split_ws(inner)) {

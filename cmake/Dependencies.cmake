@@ -1,5 +1,35 @@
 # BamboUI dependencies
 # ─ GLFW (window) · HarfBuzz + FreeType (text) · Dawn (WebGPU)
+
+if(BAMBOO_NATIVE_WINDOWS)
+    # Native Windows: vcpkg/system CMake packages. No pkg-config requirement.
+    set(BAMBOO_VENDOR_DEPS OFF)
+    find_package(glfw3 CONFIG REQUIRED)
+    if(TARGET glfw AND NOT TARGET PkgConfig::GLFW3)
+        add_library(PkgConfig::GLFW3 ALIAS glfw)
+    endif()
+    set(GLFW3_FOUND TRUE)
+
+    find_package(freetype CONFIG REQUIRED)
+    if(TARGET freetype AND NOT TARGET PkgConfig::FREETYPE2)
+        add_library(PkgConfig::FREETYPE2 ALIAS freetype)
+    endif()
+    find_package(harfbuzz CONFIG REQUIRED)
+    find_package(ICU REQUIRED COMPONENTS uc i18n data)
+
+    find_package(WebP CONFIG QUIET)
+    if(TARGET WebP::webp)
+        add_library(PkgConfig::WEBP ALIAS WebP::webp)
+        set(WEBP_FOUND TRUE)
+    endif()
+    find_package(TIFF QUIET)
+    if(TARGET TIFF::TIFF)
+        add_library(PkgConfig::TIFF ALIAS TIFF::TIFF)
+        set(TIFF_FOUND TRUE)
+    endif()
+    find_package(Threads REQUIRED)
+else()
+
 find_package(PkgConfig REQUIRED)
 
 # GLFW and HarfBuzz are compiled static into libbamboo.so so the shipped
@@ -72,16 +102,29 @@ endif()
 
 find_package(Threads REQUIRED)
 
+endif() # BAMBOO_NATIVE_WINDOWS
+
 # ── Dawn (WebGPU) ───────────────────────────────────────────────────────────
 # BAMBOO_DAWN_MODE:
 #   local    → third_party/dawn (default, vendored/prebuilt)
 #   system   → find_package(Dawn)
 #   download → fetch the pinned prebuilt release if missing
 set(BAMBOO_DAWN_MODE "local" CACHE STRING "Dawn source: local | system | download")
-set(BAMBOO_DAWN_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/dawn" CACHE PATH "Dawn root")
+if(BAMBOO_NATIVE_WINDOWS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/dawn-win/include/dawn/webgpu_cpp.h")
+    set(BAMBOO_DAWN_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/dawn-win" CACHE PATH "Dawn root")
+else()
+    set(BAMBOO_DAWN_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/dawn" CACHE PATH "Dawn root")
+endif()
 set(BAMBOO_DAWN_TAG "v20261104.212356" CACHE STRING "Dawn release tag")
+if(BAMBOO_NATIVE_WINDOWS)
+    set(_bamboo_dawn_default_url
+        "https://github.com/google/dawn/releases/download/${BAMBOO_DAWN_TAG}/Dawn-5d740418dea3c204d82fc369305bd5f8c76f1d49-windows-latest-Release.tar.gz")
+else()
+    set(_bamboo_dawn_default_url
+        "https://github.com/google/dawn/releases/download/${BAMBOO_DAWN_TAG}/Dawn-5d740418dea3c204d82fc369305bd5f8c76f1d49-ubuntu-latest-Release.tar.gz")
+endif()
 set(BAMBOO_DAWN_URL
-    "https://github.com/google/dawn/releases/download/${BAMBOO_DAWN_TAG}/Dawn-5d740418dea3c204d82fc369305bd5f8c76f1d49-ubuntu-latest-Release.tar.gz"
+    "${_bamboo_dawn_default_url}"
     CACHE STRING "Dawn prebuilt URL")
 
 if(BAMBOO_DAWN_MODE STREQUAL "local" AND NOT EXISTS "${BAMBOO_DAWN_ROOT}/include/dawn/webgpu_cpp.h")
@@ -121,9 +164,15 @@ endif()
 # names). clang++ in MSVC mode forwards to lld-link, which resolves .lib
 # names but rejects the raw flag as a driver argument.
 if(WIN32 AND TARGET dawn::webgpu_dawn)
-    if(CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
+    if(CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC" AND NOT BAMBOO_NATIVE_WINDOWS)
         set_property(TARGET dawn::webgpu_dawn PROPERTY INTERFACE_LINK_LIBRARIES
             "dawn::dawn_public_config;Threads::Threads;user32.lib;advapi32.lib;bcrypt.lib;dbghelp.lib;dxguid.lib;d3d12.lib;dxgi.lib;ole32.lib")
+    elseif(BAMBOO_NATIVE_WINDOWS)
+        # Native MSVC: the release config carries Linux-flavored flags; replace
+        # them with the system libraries the static Dawn archive needs.
+        set_property(TARGET dawn::webgpu_dawn PROPERTY INTERFACE_LINK_OPTIONS "")
+        set_property(TARGET dawn::webgpu_dawn PROPERTY INTERFACE_LINK_LIBRARIES
+            "dawn::dawn_public_config;Threads::Threads;user32.lib;advapi32.lib;bcrypt.lib;dbghelp.lib;dxguid.lib;d3d12.lib;dxgi.lib;ole32.lib;onecore_apiset.lib")
     elseif(NOT MSVC)
         set_property(TARGET dawn::webgpu_dawn PROPERTY INTERFACE_LINK_OPTIONS "")
         set_property(TARGET dawn::webgpu_dawn PROPERTY INTERFACE_LINK_LIBRARIES

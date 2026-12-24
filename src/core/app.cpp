@@ -91,6 +91,23 @@ std::function<void(const SignalBase*)> g_signal_source_hook;
 // build for, and is close enough to process start for this measurement.
 const auto g_process_start = std::chrono::steady_clock::now();
 
+// Process CPU time for the BAMBOO_FRAME_LOG / FPS trace output.
+double process_cpu_seconds() {
+#if defined(_WIN32)
+    FILETIME creation{}, exit_time{}, kernel{}, user{};
+    if (GetProcessTimes(GetCurrentProcess(), &creation, &exit_time, &kernel, &user)) {
+        const uint64_t k = (uint64_t(kernel.dwHighDateTime) << 32) | kernel.dwLowDateTime;
+        const uint64_t u = (uint64_t(user.dwHighDateTime) << 32) | user.dwLowDateTime;
+        return double(k + u) * 1e-7; // 100 ns ticks -> seconds
+    }
+    return 0.0;
+#else
+    struct timespec ts {};
+    clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts);
+    return double(ts.tv_sec) + double(ts.tv_nsec) * 1e-9;
+#endif
+}
+
 // GLFW 3.4 adds diagonal resize cursors; define the values so it still
 // compiles on GLFW 3.3 (creation returns null -> fallback below).
 #ifndef GLFW_RESIZE_NWSE_CURSOR
@@ -3493,9 +3510,7 @@ void draw_frame(AppState& state, bool allow_partial = true,
             static double cpu_last = 0.0;
             static auto cpu_begin = std::chrono::steady_clock::now();
             (void)cpu_begin;
-            struct timespec ts {};
-            clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts);
-            const double cpu_now = double(ts.tv_sec) + double(ts.tv_nsec) * 1e-9;
+            const double cpu_now = process_cpu_seconds();
             std::fprintf(stderr, "[frame] t=%.3f dt=%.2fms cpu=%.2fms nodes=%u gen=%u\n", frame_log_now,
                          frame_log_last > 0.0 ? (frame_log_now - frame_log_last) * 1000.0 : 0.0,
                          cpu_last > 0.0 ? (cpu_now - cpu_last) * 1000.0 : 0.0,
@@ -3550,17 +3565,17 @@ void draw_frame(AppState& state, bool allow_partial = true,
         }
         const bool timing_log = std::getenv("BAMBOO_FRAME_LOG") != nullptr;
         auto t0 = std::chrono::steady_clock::now();
-        struct timespec c0 {}, c1 {};
-        if (timing_log) clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &c0);
+        double c0 = 0.0, c1 = 0.0;
+        if (timing_log) c0 = process_cpu_seconds();
         state.m_renderer.render(state.frame, Theme::current(), view,
                                 state.m_gpu.current_texture(), state.m_scale,
                                 glfwGetTime(), allow_partial, hint);
         auto t1 = std::chrono::steady_clock::now();
         if (timing_log) {
-            clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &c1);
+            c1 = process_cpu_seconds();
             std::fprintf(stderr, "[render] wall=%.2fms cpu=%.2fms\n",
                          std::chrono::duration<double, std::milli>(t1 - t0).count(),
-                         (double(c1.tv_sec - c0.tv_sec) + double(c1.tv_nsec - c0.tv_nsec) * 1e-9) * 1000.0);
+                         (c1 - c0) * 1000.0);
         }
         state.m_gpu.end_frame();
     }

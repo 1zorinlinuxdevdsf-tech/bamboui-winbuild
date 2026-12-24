@@ -61,6 +61,13 @@ Opt-outs: `BAMBOO_HOT=OFF` disables the whole module (the app runs as a plain
 binary) and `BAMBOO_HOT_REPL=OFF` turns off only the in-process path. Precompiling heavy
 headers (`PCH_HEADERS`) trims the most per-save cost in apps with generated icon packs.
 
+On native Windows (MSVC) the watcher polls file mtimes instead of using
+inotify, and only the `build` engine is available: the in-process Clang REPL is
+Linux-only. Because MSVC has no weak symbols, apps using `bamboo_hot_enable` on
+Windows should define `bamboo_app_window()` and `bamboo_app_theme()` (as
+`examples/text/main.cpp` does); the generated provider is exported from the
+executable and resolved with `GetProcAddress`.
+
 ## The contract with the core
 
 The module exports symbols by name that the core resolves without linking against

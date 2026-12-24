@@ -61,6 +61,49 @@ Con esto quedan en `build/`, entre otros:
 
 Cada ejemplo copia `assets/` junto a su ejecutable en un paso `POST_BUILD`, porque las imágenes de ejemplo se referencian por ruta relativa. Tu app puede no necesitar assets en disco: la fuente y el atlas van embebidos en la librería.
 
+### Windows nativo (MSVC en Windows)
+
+`build-windows.ps1` compila el mismo árbol de forma nativa en Windows con MSVC
+y Ninja, usando vcpkg para las dependencias (sin pkg-config, xwin ni Wine).
+Requisitos:
+
+- **Visual Studio 2022 Build Tools** con el workload de C++
+  (`Microsoft.VisualStudio.Workload.VCTools`).
+- **CMake ≥ 3.22** y **Ninja** en el `PATH`.
+- **vcpkg** clonado en `.win-deps/vcpkg` (o `BAMBOO_VCPKG_ROOT`):
+
+  ```powershell
+  git clone https://github.com/microsoft/vcpkg .win-deps/vcpkg
+  .\.win-deps\vcpkg\bootstrap-vcpkg.bat
+  .\.win-deps\vcpkg\vcpkg.exe install icu glfw3 freetype "harfbuzz[freetype]" libwebp tiff --triplet x64-windows-static-md
+  ```
+
+- **Dawn para Windows**: el asset `…-windows-latest-Release.tar.gz` de
+  `BAMBOO_DAWN_TAG`, extraído en `third_party/dawn-win` (o `BAMBOO_DAWN_ROOT`).
+- **tree-sitter** runtime y gramática C++ en `third_party/tree-sitter` y
+  `third_party/tree-sitter-cpp` (o `BAMBOO_TREESITTER_ROOT`); si faltan, CMake
+  descarga los archivos fijados v0.25.10 / v0.23.4 dentro del build tree.
+- **Runtime VC++** (`VCRUNTIME140.dll`, `MSVCP140.dll`) en la máquina que corre
+  los binarios, o copiado junto al `.exe`.
+
+```powershell
+.\build-windows.ps1                 # bamboo.dll + todos los ejemplos -> build-win-msvc/
+.\build-windows.ps1 -Clean
+.\build-windows.ps1 -Target bamboo_text_example bamboo_gpu_showcase_example
+.\build-windows.ps1 -Tests          # corre ctest
+```
+
+Todas las dependencias se alinean a **`/MD`** (`MultiThreadedDLL`), igual que el
+Dawn prebuildeado de Windows. El backend D3D12 de Dawn carga `dxcompiler.dll`,
+`dxil.dll` y `d3dcompiler_47.dll` en runtime; el build las copia desde el
+Windows SDK instalado junto a `bamboo.dll` cuando están disponibles, así que
+mantenlas junto a los ejecutables (o en `PATH`) al desplegar en otra máquina.
+Las fuentes y el atlas horneado se embeben como recursos Win32 `RT_RCDATA` en
+vez de blobs GNU `.s/.incbin`; la superficie pública de la DLL la exporta CMake
+automáticamente. El hot-reload en Windows nativo usa el build system del
+sistema (Ninja) y vigila archivos por sondeo de mtime; el REPL en proceso con
+Clang sigue siendo solo Linux.
+
 ### Windows desde Linux
 
 `--windows` usa el toolchain MSVC cross (`clang --target=x86_64-windows-msvc`
@@ -121,7 +164,10 @@ desktop-file-validate "$HOME/.local/share/applications/dev.bamboui.IconProbe.des
 
 ## Límites
 
-- El árbol está probado en **Linux** (X11/Wayland). No documentamos como disponibles plataformas que el árbol no ejercita.
+- La plataforma de referencia es **Linux** (X11/Wayland). Windows nativo (MSVC +
+  Ninja + vcpkg, Dawn D3D12) también compila y ejecuta los ejemplos. El REPL en
+  proceso con Clang, el transporte loopback de devtools y las suites de
+  integración de escritorio XDG siguen orientados a Linux.
 
 ## Windows (cross-compile desde Linux)
 

@@ -18,8 +18,29 @@
 #include <cstdio>
 #include <cstdlib>
 #include <new>
+#if defined(_WIN32)
+#include <malloc.h>
+#endif
 
 namespace {
+
+void* aligned_alloc_bytes(std::size_t size, std::size_t align) {
+#if defined(_WIN32)
+    return _aligned_malloc(size, align);
+#else
+    void* p = nullptr;
+    if (posix_memalign(&p, align, size) != 0) return nullptr;
+    return p;
+#endif
+}
+
+void aligned_free_bytes(void* p) {
+#if defined(_WIN32)
+    _aligned_free(p);
+#else
+    std::free(p);
+#endif
+}
 
 std::atomic<bool> g_count{false};
 std::atomic<uint64_t> g_allocs{0};
@@ -54,13 +75,13 @@ void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
 void* operator new(std::size_t n, std::align_val_t a) {
     note_alloc(n);
     const std::size_t align = static_cast<std::size_t>(a);
-    void* p = nullptr;
-    if (posix_memalign(&p, align < sizeof(void*) ? sizeof(void*) : align, n == 0 ? 1 : n) != 0)
-        throw std::bad_alloc();
+    void* p = aligned_alloc_bytes(n == 0 ? 1 : n,
+                                  align < sizeof(void*) ? sizeof(void*) : align);
+    if (!p) throw std::bad_alloc();
     return p;
 }
-void operator delete(void* p, std::align_val_t) noexcept { std::free(p); }
-void operator delete(void* p, std::size_t, std::align_val_t) noexcept { std::free(p); }
+void operator delete(void* p, std::align_val_t) noexcept { aligned_free_bytes(p); }
+void operator delete(void* p, std::size_t, std::align_val_t) noexcept { aligned_free_bytes(p); }
 
 using namespace bamboo;
 
