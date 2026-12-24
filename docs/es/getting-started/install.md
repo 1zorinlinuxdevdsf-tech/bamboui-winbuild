@@ -104,6 +104,15 @@ automáticamente. El hot-reload en Windows nativo usa el build system del
 sistema (Ninja) y vigila archivos por sondeo de mtime; el REPL en proceso con
 Clang sigue siendo solo Linux.
 
+El backend D3D12 elige el adaptador por DXGI con la misma política de GPU de
+pantalla que Linux: prefiere la GPU hardware que maneja la pantalla principal,
+pide su LUID a Dawn sin sondear adaptadores ajenos y solo cae a WARP si no hay
+hardware (ver `BAMBOO_GPU_ADAPTER` / `BAMBOO_GPU_POWER` en
+[variables de entorno](../reference/environment-variables.md)). La caché de
+pipelines de Dawn en disco está activa por defecto en
+`%LOCALAPPDATA%\bamboo\dawn-cache` (`BAMBOO_PIPELINE_CACHE=0` la desactiva,
+`BAMBOO_PIPELINE_CACHE_DIR` cambia la carpeta).
+
 ### Windows desde Linux
 
 `--windows` usa el toolchain MSVC cross (`clang --target=x86_64-windows-msvc`

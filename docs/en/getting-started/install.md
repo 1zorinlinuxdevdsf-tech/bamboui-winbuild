@@ -103,6 +103,16 @@ the public DLL surface is exported automatically by CMake. Hot reload on native
 Windows uses the system build engine (Ninja) and watches files by mtime
 polling; the in-process Clang REPL remains Linux-only.
 
+The D3D12 backend picks its adapter through DXGI with the same display-GPU
+policy as Linux: it prefers the hardware GPU driving the primary display,
+requests its LUID from Dawn without probing unrelated adapters, and falls back
+to WARP only when no hardware adapter exists (see `BAMBOO_GPU_ADAPTER` /
+`BAMBOO_GPU_POWER` in
+[environment variables](../reference/environment-variables.md)). The Dawn disk
+pipeline cache is enabled by default at `%LOCALAPPDATA%\bamboo\dawn-cache`
+(`BAMBOO_PIPELINE_CACHE=0` disables it, `BAMBOO_PIPELINE_CACHE_DIR` overrides
+the directory).
+
 ### Windows from Linux
 
 `--windows` uses the MSVC cross toolchain (`clang --target=x86_64-windows-msvc`

@@ -342,6 +342,7 @@ set(BAMBOO_CORE_SOURCES
     src/hot/supervisor.cpp
     src/hot/watch.cpp
     src/gpu/dawn/context.cpp
+    src/gpu/dawn/adapter_select.cpp
     src/gpu/dawn/vulkan_icd.cpp
     src/gpu/dawn/offscreen.cpp
     src/gpu/limits.cpp
@@ -354,6 +355,7 @@ set(BAMBOO_CORE_SOURCES
     src/gpu/bridge.cpp
     src/gpu/instanced_shapes.cpp
     src/render/renderer.cpp
+    src/render/mirror_buffer.cpp
     src/render/effects/effect_backend.cpp
     src/render/effects/blur/blur_effect.cpp
     src/render/effects/liquid_glass/liquid_glass_effect.cpp

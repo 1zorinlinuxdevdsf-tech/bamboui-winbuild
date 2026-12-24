@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include "dawn/adapter_select.hpp"
 #include "dawn/vulkan_icd.hpp"
 
 #include <bamboo/core/log.hpp>
@@ -18,26 +19,6 @@ std::atomic<uint64_t> g_next_device_id{1};
 
 std::string string_view_to_string(wgpu::StringView view) {
     return std::string(view.data ? view.data : "", view.length);
-}
-
-bool request_adapter(wgpu::Instance& instance, wgpu::Adapter& out, bool quiet) {
-    wgpu::RequestAdapterOptions options{};
-    options.powerPreference = wgpu::PowerPreference::HighPerformance;
-    bool done = false;
-    auto future = instance.RequestAdapter(
-        &options, wgpu::CallbackMode::WaitAnyOnly,
-        [&](wgpu::RequestAdapterStatus status, wgpu::Adapter adapter,
-            wgpu::StringView message) {
-            if (status == wgpu::RequestAdapterStatus::Success) {
-                out = std::move(adapter);
-            } else if (!quiet) {
-                BAMBOO_ERROR("gpu: no adapter (%d): %s", int(status),
-                             string_view_to_string(message).c_str());
-            }
-            done = true;
-        });
-    instance.WaitAny(future, UINT64_MAX);
-    return done && bool(out);
 }
 
 bool request_device(wgpu::Instance& instance, wgpu::Adapter& adapter, wgpu::Device& device,
@@ -105,7 +86,8 @@ std::shared_ptr<Device> Device::create_headless(const GpuLimits& limits, std::st
         ScopedVulkanIcdSelection selection;
         selected = selection.active();
         state->instance = wgpu::CreateInstance(&instance_desc);
-        if (state->instance && request_adapter(state->instance, state->adapter, selected)) {
+        if (state->instance &&
+            request_best_adapter(state->instance, state->adapter, selected, "gpu")) {
             have_adapter = true;
             if (selected) {
                 wgpu::AdapterInfo info{};
@@ -120,7 +102,8 @@ std::shared_ptr<Device> Device::create_headless(const GpuLimits& limits, std::st
         state->instance = nullptr;
         state->adapter = nullptr;
         state->instance = wgpu::CreateInstance(&instance_desc);
-        if (!state->instance || !request_adapter(state->instance, state->adapter, false)) {
+        if (!state->instance ||
+            !request_best_adapter(state->instance, state->adapter, false, "gpu")) {
             if (error) *error = "gpu: cannot create instance/adapter";
             return nullptr;
         }
