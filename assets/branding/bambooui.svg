@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="BamboUI logo: two bamboo stalks, the small one leaning diagonally left behind the tall one with a transparent aura cut">
+  <defs>
+    <clipPath id="bbclip"><path d="M 0 14.0 Q 0 4.0 11.0 5.2 L 86.0 27.4 Q 96 28.0 96 35.5 L 96 155.0 Q 96 168 83.0 168 L 13.0 168 Q 0 168 0 155.0 Z"/></clipPath><clipPath id="sbclip"><path d="M 0 10.0 Q 0 0 10.0 0 L 72.0 0 Q 82 0 82 10.0 L 82 102.0 Q 82 114 70.0 114 L 12.0 114 Q 0 114 0 102.0 Z"/></clipPath><clipPath id="cutLeft" clipPathUnits="userSpaceOnUse"><path d="M -200 -200 L -8 -200 L -8 34.0 Q -11.4 34.0 -11.4 39.0 L -11.4 65.0 Q -11.4 70.0 -8 70.0 L -8 76.0 Q -11.4 76.0 -11.4 81.0 L -11.4 107.0 Q -11.4 112.0 -8 112.0 L -8 117.0 Q -11.4 117.0 -11.4 122.0 L -11.4 148.0 Q -11.4 153.0 -8 153.0 L -8 158 Q -8 176 10 176 L 10 220 L -200 220 Z"/></clipPath>
+  </defs>
+  
+  <g transform="translate(203.50 43.50) scale(2.5000)">
+    <g clip-path="url(#cutLeft)">
+      <g transform="translate(16 158) rotate(-15) translate(-41.0 -114)">
+        <rect x="-3.4" y="22.5" width="88.8" height="19" rx="9" fill="#2f5a2d"/>
+        <rect x="-3.4" y="58.5" width="88.8" height="19" rx="9" fill="#2f5a2d"/>
+        <g clip-path="url(#sbclip)">
+        <path d="M 0 10.0 Q 0 0 10.0 0 L 72.0 0 Q 82 0 82 10.0 L 82 102.0 Q 82 114 70.0 114 L 12.0 114 Q 0 114 0 102.0 Z" fill="#2f5a2d"/>
+        <rect x="8.2" y="0" width="11.5" height="114" fill="#4f6b33"/>
+        <rect x="62.3" y="0" width="10.7" height="114" fill="#21451f"/>
+        </g>
+        <rect x="-3.2" y="27.4" width="88.4" height="9.2" rx="4.6" fill="#14351f"/>
+        <rect x="-2.2" y="28.9" width="86.4" height="6.2" rx="3.1" fill="#d6cf95"/>
+        <rect x="62.3" y="28.9" width="11.5" height="6.2" fill="#a9a36f"/>
+        <rect x="-3.2" y="63.4" width="88.4" height="9.2" rx="4.6" fill="#14351f"/>
+        <rect x="-2.2" y="64.9" width="86.4" height="6.2" rx="3.1" fill="#d6cf95"/>
+        <rect x="62.3" y="64.9" width="11.5" height="6.2" fill="#a9a36f"/>
+      </g>
+    </g>
+    <g>
+      <rect x="-3.4" y="42.5" width="102.8" height="19" rx="9" fill="#2f5a2d"/>
+        <rect x="-3.4" y="84.5" width="102.8" height="19" rx="9" fill="#2f5a2d"/>
+        <rect x="-3.4" y="125.5" width="102.8" height="19" rx="9" fill="#2f5a2d"/>
+        <g clip-path="url(#bbclip)">
+        <path d="M 0 14.0 Q 0 4.0 11.0 5.2 L 86.0 27.4 Q 96 28.0 96 35.5 L 96 155.0 Q 96 168 83.0 168 L 13.0 168 Q 0 168 0 155.0 Z" fill="#2f5a2d"/>
+        <rect x="9.6" y="0" width="13.4" height="168" fill="#4f6b33"/>
+        <rect x="73.0" y="0" width="12.5" height="168" fill="#21451f"/>
+        <path d="M -2 6.0 L 98.0 24.5 L 98.0 31.2 L -2 13.5 Z" fill="#3f6b2c" opacity="0.9"/>
+        <path d="M -2 13.8 L 98.0 31.4" stroke="#14351f" stroke-width="1.6" fill="none" opacity="0.5"/>
+        </g>
+        <rect x="-3.2" y="47.4" width="102.4" height="9.2" rx="4.6" fill="#14351f"/>
+        <rect x="-2.2" y="48.9" width="100.4" height="6.2" rx="3.1" fill="#d6cf95"/>
+        <rect x="73.0" y="48.9" width="13.4" height="6.2" fill="#a9a36f"/>
+        <rect x="-3.2" y="89.4" width="102.4" height="9.2" rx="4.6" fill="#14351f"/>
+        <rect x="-2.2" y="90.9" width="100.4" height="6.2" rx="3.1" fill="#d6cf95"/>
+        <rect x="73.0" y="90.9" width="13.4" height="6.2" fill="#a9a36f"/>
+        <rect x="-3.2" y="130.4" width="102.4" height="9.2" rx="4.6" fill="#14351f"/>
+        <rect x="-2.2" y="131.9" width="100.4" height="6.2" rx="3.1" fill="#d6cf95"/>
+        <rect x="73.0" y="131.9" width="13.4" height="6.2" fill="#a9a36f"/>
+    </g>
+  </g>
+</svg>
