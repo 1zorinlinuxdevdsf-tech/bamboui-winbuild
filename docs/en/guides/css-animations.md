@@ -5,6 +5,24 @@ order: 101
 summary: "Parity with CSS Animations Level 1 and CSS Transitions Level 1 on BamboUI's data runtime: timing functions, v2 schema, composition, transitions, CSS to JSON converter, and renderer limits."
 ---
 
+<!--
+  Copyright 2026 BamboUI Contributors
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+
+  SPDX-License-Identifier: Apache-2.0
+-->
+
 > 🌐 [Leer en español](../../es/guides/css-animations.md)
 
 # CSS animations and transitions

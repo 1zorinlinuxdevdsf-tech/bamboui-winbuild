@@ -5,6 +5,24 @@ order: 30
 summary: "The two layout passes (measure with a width+height memo, place with shared sizing and a per-pass arena) over flex/block/grid, relayout of dirty subtrees, and the text stack: FreeType + HarfBuzz + ICU, embedded font with fallback, runs, and measurement."
 ---
 
+<!--
+  Copyright 2026 BamboUI Contributors
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+
+  SPDX-License-Identifier: Apache-2.0
+-->
+
 > 🌐 [Leer en español](../../es/architecture/layout-and-text.md)
 
 # Layout and text

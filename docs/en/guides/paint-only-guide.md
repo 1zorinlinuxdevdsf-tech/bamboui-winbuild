@@ -5,6 +5,24 @@ order: 46
 summary: "Three explicit tiers for updating an app: automatic default with bindings (recommended), manual paint-only as an advanced escape hatch, and legacy rebuild as the correctness/fallback path. Safety checklist, how to verify with traces, and which statistics are comparable."
 ---
 
+<!--
+  Copyright 2026 BamboUI Contributors
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+
+  SPDX-License-Identifier: Apache-2.0
+-->
+
 > 🌐 [Leer en español](../../es/guides/paint-only-guide.md)
 
 # Decision guide: automatic default, bindings, and manual paint-only

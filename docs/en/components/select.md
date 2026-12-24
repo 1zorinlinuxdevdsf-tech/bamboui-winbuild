@@ -5,6 +5,24 @@ order: 180
 summary: "Button that opens a context menu under itself; options come from the same menu component, so rows keep their icons, outline and radii."
 ---
 
+<!--
+  Copyright 2026 BamboUI Contributors
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+
+  SPDX-License-Identifier: Apache-2.0
+-->
+
 > 🌐 [Leer en español](../../es/components/select.md)
 
 # Select — `select`

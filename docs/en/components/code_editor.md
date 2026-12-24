@@ -5,6 +5,24 @@ order: 40
 summary: "Complete editor as a focusable surface: piece-table buffer, own selection, gutter, virtualized scroll, modular tree-sitter decorations via the host SyntaxProvider, read-only mode, built-in diff viewer, and reactive cursor position for host chrome."
 ---
 
+<!--
+  Copyright 2026 BamboUI Contributors
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+
+  SPDX-License-Identifier: Apache-2.0
+-->
+
 > 🌐 [Leer en español](../../es/components/code_editor.md)
 
 # CodeEditor — `code_editor`

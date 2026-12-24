@@ -5,6 +5,24 @@ order: 32
 summary: "Fair v4 comparison of the same visual load: deep tree with stable layout and texts/bars/pill animation (retained bindings by default in BamboUI; local static mode BENCH_PAINT_ONLY=1 in iced). Includes separate reference for static manual paint-only and v3 dynamic layout, clearly labeled."
 ---
 
+<!--
+  Copyright 2026 BamboUI Contributors
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+
+  SPDX-License-Identifier: Apache-2.0
+-->
+
 > 🌐 [Leer en español](../../../../es/benchmarks/vs/iced/iced_04.md)
 
 # BamboUI vs iced — deep tree (v4)

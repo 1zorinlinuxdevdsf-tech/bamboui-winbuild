@@ -5,6 +5,24 @@ order: 171
 summary: "shader_surface component and shaders/surfaces/<id>.json + .wgsl format: standard 112-float uniforms (params[16], pointer_smooth, pointer_vel, event/event_state, drag, timing), alpha_mode, ping-pong multipass state (RGBA8/RGBA16F textures, declarative passes, and final render), pointer/click/drag events, declarative springs, time/intro control by manifest and API, and error placeholders. 1:1 React Bits presets."
 ---
 
+<!--
+  Copyright 2026 BamboUI Contributors
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+
+  SPDX-License-Identifier: Apache-2.0
+-->
+
 > 🌐 [Leer en español](../../es/guides/shader-surfaces.md)
 
 # Shader Surfaces

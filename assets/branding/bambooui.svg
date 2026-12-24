@@ -1,3 +1,21 @@
+<!--
+  Copyright 2026 BamboUI Contributors
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+
+  SPDX-License-Identifier: Apache-2.0
+-->
+
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="BamboUI logo: two bamboo stalks, the small one leaning diagonally left behind the tall one with a transparent aura cut">
   <defs>
     <clipPath id="bbclip"><path d="M 0 14.0 Q 0 4.0 11.0 5.2 L 86.0 27.4 Q 96 28.0 96 35.5 L 96 155.0 Q 96 168 83.0 168 L 13.0 168 Q 0 168 0 155.0 Z"/></clipPath><clipPath id="sbclip"><path d="M 0 10.0 Q 0 0 10.0 0 L 72.0 0 Q 82 0 82 10.0 L 82 102.0 Q 82 114 70.0 114 L 12.0 114 Q 0 114 0 102.0 Z"/></clipPath><clipPath id="cutLeft" clipPathUnits="userSpaceOnUse"><path d="M -200 -200 L -8 -200 L -8 34.0 Q -11.4 34.0 -11.4 39.0 L -11.4 65.0 Q -11.4 70.0 -8 70.0 L -8 76.0 Q -11.4 76.0 -11.4 81.0 L -11.4 107.0 Q -11.4 112.0 -8 112.0 L -8 117.0 Q -11.4 117.0 -11.4 122.0 L -11.4 148.0 Q -11.4 153.0 -8 153.0 L -8 158 Q -8 176 10 176 L 10 220 L -200 220 Z"/></clipPath>

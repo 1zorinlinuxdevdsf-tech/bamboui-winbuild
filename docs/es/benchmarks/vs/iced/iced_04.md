@@ -5,6 +5,24 @@ order: 32
 summary: "Comparativa v4 justa de la misma carga visual: árbol profundo con layout estable y animación de textos/barras/pill (bindings retenidos por defecto en BamboUI; modo estático local BENCH_PAINT_ONLY=1 en iced). Incluye referencia aparte de paint-only manual estático y de layout dinámico v3, claramente etiquetadas."
 ---
 
+<!--
+  Copyright 2026 BamboUI Contributors
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+
+  SPDX-License-Identifier: Apache-2.0
+-->
+
 > 🌐 [Read in English](../../../../en/benchmarks/vs/iced/iced_04.md)
 
 # BamboUI vs iced — árbol profundo (v4)

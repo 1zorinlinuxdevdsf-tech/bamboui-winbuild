@@ -5,6 +5,24 @@ order: 46
 summary: "Tres niveles explícitos para actualizar una app: default automático con bindings (recomendado), paint-only manual como escape hatch avanzado y rebuild legacy como camino de correctitud/fallback. Checklist de seguridad, cómo verificar con trazas y qué estadísticas son comparables."
 ---
 
+<!--
+  Copyright 2026 BamboUI Contributors
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+
+  SPDX-License-Identifier: Apache-2.0
+-->
+
 > 🌐 [Read in English](../../en/guides/paint-only-guide.md)
 
 # Guía de decisión: default automático, bindings y paint-only manual

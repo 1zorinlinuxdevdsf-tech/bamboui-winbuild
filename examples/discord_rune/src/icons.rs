@@ -1,3 +1,19 @@
+// Copyright 2026 BamboUI Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// SPDX-License-Identifier: Apache-2.0
+
 pub static kHome: rune::Icon = rune::Icon { name: "kHome", view: 24.0, body: r##"<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>"## };
 pub static kPlus: rune::Icon = rune::Icon { name: "kPlus", view: 24.0, body: r##"<path d="M5 12h14"/><path d="M12 5v14"/>"## };
 pub static kCompass: rune::Icon = rune::Icon { name: "kCompass", view: 24.0, body: r##"<circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>"## };

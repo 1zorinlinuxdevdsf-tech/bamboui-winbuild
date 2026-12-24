@@ -5,6 +5,24 @@ order: 175
 summary: "1:1 React Bits ports (David Haz): 8 backgrounds (Aurora, Plasma, Orb, Galaxy, RippleGrid in WGSL with state/events/springs/time; DotGrid, Particles, Waves in Canvas2D with analytic AA batch) and 4+1 components (Aurora, TiltedCard, ShinyText, CountUp, SpotlightCard), with exact sources, real defaults, MIT + Commons Clause v1.0 license, mappings, and honest limits."
 ---
 
+<!--
+  Copyright 2026 BamboUI Contributors
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+
+  SPDX-License-Identifier: Apache-2.0
+-->
+
 > 🌐 [Leer en español](../../es/guides/porting-reactbits.md)
 
 # Porting React Bits to BamboUI
