@@ -51,6 +51,33 @@ int main() {
   <img src="examples/anim_gallery/screenshots/01_overview.png" alt="BamboUI animation gallery with real component interactions" width="49%">
 </p>
 
+<p align="center"><sub>Examples from this repository: <code>examples/gpu_showcase</code> and <code>examples/anim_gallery</code>.</sub></p>
+
+### Apps built with BamboUI
+
+Real native apps running on BamboUI (captured from the showcase on the website):
+
+<p align="center">
+  <img src="assets/screenshots/apps/app-bambocord.png" alt="BamboCord: Discord-style desktop client built with BamboUI" width="49%">
+  <img src="assets/screenshots/apps/app-scrakk-studio.png" alt="Scrakk Studio: native C++ code editor built with BamboUI" width="49%">
+</p>
+<p align="center">
+  <sub><strong>BamboCord</strong> — Discord-style client on RustCord's backend · <strong>Scrakk Studio</strong> — native C++ editor</sub>
+</p>
+<p align="center">
+  <img src="assets/screenshots/apps/app-luxurycam.png" alt="LuxuryCam: native screen recorder built with BamboUI" width="49%">
+  <img src="assets/screenshots/apps/app-virbo.png" alt="Virbo Native: TTS and virtual microphone studio built with BamboUI" width="49%">
+</p>
+<p align="center">
+  <sub><strong>LuxuryCam</strong> — 1080p60 screen recorder with VAAPI/x264 · <strong>Virbo Native</strong> — TTS and virtual microphone studio</sub>
+</p>
+<p align="center">
+  <img src="assets/screenshots/apps/app-libertychat.png" alt="LibertyChatPersonal: social client built with BamboUI" width="49%">
+</p>
+<p align="center">
+  <sub><strong>LibertyChatPersonal</strong> — friends, requests, presence and direct messages</sub>
+</p>
+
 ## Design goals
 
 - **Fast by construction.** A single WebGPU render pass draws instanced SDF rects, glyphs, images and triangles per layer, with analytic anti-aliasing and a persistent `PipelineCache`. Startup and frame counters are exposed through `BAMBOO_BENCH=1`.
