@@ -24,7 +24,7 @@
 
 namespace bamboo {
 
-enum class CustomPaintKind : uint8_t { ShaderSurface, Canvas2D, Scene3D };
+enum class CustomPaintKind : uint8_t { ShaderSurface, Canvas2D, Scene3D, NativeSurface };
 
 class CustomPaintSource {
 public:
@@ -40,6 +40,9 @@ public:
     // Canvas2D uses it for paint_hz frame callbacks; the method is const so
     // the source can keep mutable CPU state behind a shared_ptr<const>.
     virtual void prepare(double now_seconds) const { (void)now_seconds; }
+    // Called after the frame's command buffer has been submitted: safe point
+    // to end native shared-texture access and release plugin frame memory.
+    virtual void frame_complete(double now_seconds) const { (void)now_seconds; }
     [[nodiscard]] virtual bool uses_pointer() const { return false; }
     [[nodiscard]] virtual bool failed() const { return false; }
     [[nodiscard]] virtual const std::string& error() const {

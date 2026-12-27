@@ -363,6 +363,7 @@ set(BAMBOO_CORE_SOURCES
     src/gpu/dawn/offscreen.cpp
     src/gpu/limits.cpp
     src/gpu/device.cpp
+    src/gpu/shared_texture.cpp
     src/gpu/resources.cpp
     src/gpu/shader.cpp
     src/gpu/bindgroups.cpp
@@ -397,6 +398,10 @@ set(BAMBOO_CORE_SOURCES
     src/scene3d/scene.cpp
     src/scene3d/scene_library.cpp
     src/scene3d/renderer.cpp
+    src/native/module.cpp
+    src/native/native_surface.cpp
+    src/native/primitives.cpp
+    src/native/gpu_c.cpp
     src/layout/layout.cpp
     src/text/font_db.cpp
     src/text/font_fetcher.cpp
@@ -904,6 +909,31 @@ add_custom_command(TARGET bamboo_gpu_showcase_example POST_BUILD
         "$<TARGET_FILE_DIR:bamboo_gpu_showcase_example>/assets"
     COMMENT "Copying BamboUI assets")
 
+# ── Demonstration apps (10 small applications exercising most of BamboUI) ──
+set(BAMBOO_DEMOSTRATION_APPS
+    mesa
+    safelight
+    relay
+    tempo
+    folio
+    draft
+    edition
+    marginalia
+    platform
+    blocks)
+foreach(_demo IN LISTS BAMBOO_DEMOSTRATION_APPS)
+    add_executable(bamboo_demo_${_demo}
+        "examples/demostration/${_demo}/main.cpp")
+    target_link_libraries(bamboo_demo_${_demo} PRIVATE bamboo)
+    target_include_directories(bamboo_demo_${_demo} PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/examples/demostration")
+    add_custom_command(TARGET bamboo_demo_${_demo} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets"
+            "$<TARGET_FILE_DIR:bamboo_demo_${_demo}>/assets"
+        COMMENT "Copying BamboUI assets")
+endforeach()
+
 # CSS -> schema v2 clip JSON converter (small CLI around the public API).
 add_executable(bamboo_anim_css2json tools/anim_css2json.cpp)
 target_link_libraries(bamboo_anim_css2json PRIVATE bamboo)
@@ -1120,6 +1150,11 @@ target_link_libraries(bamboo_cursor_tests PRIVATE bamboo)
 target_include_directories(bamboo_cursor_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 add_test(NAME cursor COMMAND bamboo_cursor_tests)
 
+# Window size limits: pure clamp/normalization logic (no GLFW window).
+add_executable(bamboo_window_limits_tests tests/window_limits_test.cpp)
+target_link_libraries(bamboo_window_limits_tests PRIVATE bamboo)
+add_test(NAME window_limits COMMAND bamboo_window_limits_tests)
+
 # Markdown: parser, utilities, streaming and the headless renderer.
 add_executable(bamboo_markdown_tests tests/markdown_test.cpp)
 target_link_libraries(bamboo_markdown_tests PRIVATE bamboo)
@@ -1262,6 +1297,18 @@ add_executable(bamboo_canvas_tests tests/canvas_test.cpp)
 target_link_libraries(bamboo_canvas_tests PRIVATE bamboo)
 add_test(NAME canvas COMMAND bamboo_canvas_tests)
 
+# Colour picker: HSV/hex logic, theme defaults, toggles, presets and drag/click.
+add_executable(bamboo_colorpicker_tests tests/colorpicker_test.cpp)
+target_link_libraries(bamboo_colorpicker_tests PRIVATE bamboo)
+target_include_directories(bamboo_colorpicker_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_test(NAME colorpicker COMMAND bamboo_colorpicker_tests)
+
+# Slider: logic, range, state/registry, geometry, interactions and styling.
+add_executable(bamboo_slider_tests tests/slider_test.cpp)
+target_link_libraries(bamboo_slider_tests PRIVATE bamboo)
+target_include_directories(bamboo_slider_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_test(NAME slider COMMAND bamboo_slider_tests)
+
 # Scene3D: math/meshes/OBJ/scene manifests/component/GPU render+instancing.
 add_executable(bamboo_scene3d_tests tests/scene3d_test.cpp)
 target_link_libraries(bamboo_scene3d_tests PRIVATE bamboo)
@@ -1313,6 +1360,45 @@ add_test(NAME app_metadata_tool
         "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
         "-DBINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/app_metadata_test.cmake")
+
+# Native Surface API: external plugin loading, PIXELS/SHARED_TEXTURE/
+# PRIMITIVES/GPU_COMMANDS frames, C GPU command table and the native_surface
+# component. The test plugin is a real shared library loaded with dlopen.
+add_library(bamboo_native_surface_test_plugin MODULE tests/native_surface_plugin.cpp)
+target_include_directories(bamboo_native_surface_test_plugin PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include")
+add_library(bamboo_native_surface_bad_plugin MODULE tests/native_surface_bad_plugin.cpp)
+target_include_directories(bamboo_native_surface_bad_plugin PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include")
+
+add_executable(bamboo_native_surface_tests tests/native_surface_test.cpp)
+target_link_libraries(bamboo_native_surface_tests PRIVATE bamboo bamboo_dawn)
+target_include_directories(bamboo_native_surface_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_definitions(bamboo_native_surface_tests PRIVATE
+    BAMBOO_NATIVE_TEST_PLUGIN="$<TARGET_FILE:bamboo_native_surface_test_plugin>"
+    BAMBOO_NATIVE_BAD_PLUGIN="$<TARGET_FILE:bamboo_native_surface_bad_plugin>")
+add_dependencies(bamboo_native_surface_tests
+    bamboo_native_surface_test_plugin bamboo_native_surface_bad_plugin)
+add_test(NAME native_surface COMMAND bamboo_native_surface_tests)
+
+# SharedTexture public API: descriptor validation, feature probe and graceful
+# unsupported import behavior (headless GPU parts skip when unavailable).
+add_executable(bamboo_shared_texture_tests tests/shared_texture_test.cpp)
+target_link_libraries(bamboo_shared_texture_tests PRIVATE bamboo bamboo_dawn)
+target_include_directories(bamboo_shared_texture_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_test(NAME shared_texture COMMAND bamboo_shared_texture_tests)
+
+# Native surface example: a small plugin library + window that embeds it.
+add_library(bamboo_native_surface_example_plugin MODULE examples/native_surface/plugin.cpp)
+target_include_directories(bamboo_native_surface_example_plugin PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include")
+add_executable(bamboo_native_surface_example examples/native_surface/main.cpp)
+target_link_libraries(bamboo_native_surface_example PRIVATE bamboo)
+target_compile_definitions(bamboo_native_surface_example PRIVATE
+    BAMBOO_NATIVE_EXAMPLE_PLUGIN="$<TARGET_FILE:bamboo_native_surface_example_plugin>")
+add_dependencies(bamboo_native_surface_example bamboo_native_surface_example_plugin)
 
 bamboo_app_metadata_finalize_install_user()
 

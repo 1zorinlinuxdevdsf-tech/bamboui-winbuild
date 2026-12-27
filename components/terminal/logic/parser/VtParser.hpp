@@ -52,6 +52,9 @@ public:
     void scroll_scrollback(int lines);
 
     [[nodiscard]] bool alt_screen() const { return alt_screen_; }
+    // True while the running CLI has enabled xterm mouse tracking (click,
+    // drag or any-motion: DECSET 1000/1002/1003).
+    [[nodiscard]] bool mouse_tracking() const { return mouse_tracking_; }
     [[nodiscard]] int rows() const { return rows_; }
     [[nodiscard]] int cols() const { return cols_; }
 
@@ -94,6 +97,7 @@ private:
     int scrollback_limit_ = 2000;
     bool alt_screen_ = false;
     bool cursor_visible_ = true;
+    bool mouse_tracking_ = false;
     std::string title_{};
     std::string title_fragment_{};
     bool bell_ = false;

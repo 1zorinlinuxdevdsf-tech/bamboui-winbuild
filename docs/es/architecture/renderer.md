@@ -280,6 +280,19 @@ En `Renderer::paint()` un nodo con `Node::custom_paint` añade:
   y controles de tiempo además de `paint_hz`, por lo que el repintado es local
   al rect del nodo. Un WGSL inválido produce placeholder coloreado y log,
   nunca crash. Scene3D reutiliza la misma barrera con target RGBA8 + Depth32Float.
+- Para superficies nativas (`CustomPaintKind::NativeSurface`, `src/render/gpu_surfaces.cpp`):
+  PRIMITIVES se convierten a un `Canvas2D` del host y van directas a
+  `paint_canvas_batches` en `Renderer::paint()`; PIXELS sube el buffer con
+  stride del plugin a una textura RGBA8/BGRA8 persistente (`native_serial`
+  evita resubir sin cambios); SHARED_TEXTURE importa/reutiliza
+  `bamboo::gpu::SharedTexture` y lo registra en
+  `m_pending_native_shared_textures` para que `end_access()` corra solo tras
+  `m_queue.Submit`; GPU_COMMANDS crea/reutiliza un target offscreen RGBA8,
+  llama a `NativeSurface::render_gpu` con la tabla GPU C y su propio encoder,
+  lo envía y compone el target. Todos los modos reutilizan el compositor
+  `SurfaceInstance` para radio/clip/clip-path/transform/opacidad y llaman a
+  `CustomPaintSource::frame_complete()` tras el envío para liberar los frames
+  del plugin con seguridad.
 - Para efectos post-proceso (`EffectKind::CustomPost`, `src/render/effects/
   custom_effect.cpp`): captura la región del nodo, ejecuta los pases del
   manifiesto sobre dos targets scratch ping-pong (cada pase lee la salida

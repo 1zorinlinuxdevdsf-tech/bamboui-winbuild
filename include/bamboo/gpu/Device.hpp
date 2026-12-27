@@ -33,6 +33,8 @@ namespace bamboo::gpu {
 
 class OffscreenTarget;
 class CommandEncoder;
+class SharedTexture;
+struct SharedTextureDesc;
 
 struct DeviceInfo {
     std::string adapter_name{};
@@ -90,6 +92,13 @@ public:
     // Copies an RGBA/BGRA8 texture to CPU (row-unpacked RGBA8 output). Returns
     // an empty vector on failure.
     std::vector<uint8_t> read_pixels(const Texture& texture) const;
+
+    // Imports a native shared texture (DMA-BUF/EGLImage/DXGI/IOSurface) into
+    // this device. Returns an invalid SharedTexture and fills error when the
+    // descriptor is invalid or the backend/adapter lacks the feature. Include
+    // <bamboo/gpu/SharedTexture.hpp> to use the returned value.
+    SharedTexture import_shared_texture(const SharedTextureDesc& desc,
+                                        std::string* error = nullptr) const;
 
     std::unique_ptr<CommandEncoder> create_command_encoder() const;
     // Finishes and submits an encoder. nullopt on failure.

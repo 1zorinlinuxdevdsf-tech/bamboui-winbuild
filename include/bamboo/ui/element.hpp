@@ -586,6 +586,14 @@ public:
         detail::frame().node(m_id).editable = value;
         return *this;
     }
+    // Editable fields that display externally owned state (not an uncontrolled
+    // buffer) mirror their built text into the edit buffer while unfocused, so
+    // external updates and invalid partial input reset cleanly without
+    // changing the key (which would drop focus while typing).
+    Element& edit_mirror_text(bool value = true) {
+        detail::frame().node(m_id).edit_mirror_text = value;
+        return *this;
+    }
     Element& multiline(bool value = true) {
         detail::frame().node(m_id).multiline = value;
         return *this;
@@ -886,6 +894,30 @@ public:
         n.draggable = bool(n.on_drag);
         return *this;
     }
+    // Drag lifecycle paired with on_drag: begin when a press starts the
+    // gesture, end when it is released (or recovered after focus loss). Both
+    // receive the same normalized local coordinate as on_drag.
+    Element& on_drag_begin(std::function<void(float)> fn) {
+        Node& n = detail::frame().node(m_id);
+        if (!n.drag_hooks) n.drag_hooks = std::make_unique<NodeDragHooks>();
+        n.drag_hooks->on_drag_begin = std::move(fn);
+        return *this;
+    }
+    Element& on_drag_end(std::function<void(float)> fn) {
+        Node& n = detail::frame().node(m_id);
+        if (!n.drag_hooks) n.drag_hooks = std::make_unique<NodeDragHooks>();
+        n.drag_hooks->on_drag_end = std::move(fn);
+        return *this;
+    }
+    // Double-click on this node or a descendant. The host detects the
+    // double-click window; input::dispatch_double_click invokes it directly in
+    // tests/headless tools.
+    Element& on_double_click(std::function<void()> fn) {
+        Node& n = detail::frame().node(m_id);
+        if (!n.drag_hooks) n.drag_hooks = std::make_unique<NodeDragHooks>();
+        n.drag_hooks->on_double_click = std::move(fn);
+        return *this;
+    }
     Element& drag_vertical(bool value = true) {
         detail::frame().node(m_id).drag_vertical = value;
         return *this;
@@ -1003,6 +1035,14 @@ public:
     }
     Element& on_pointer_up(std::function<void(float, float)> fn) {
         detail::frame().node(m_id).on_pointer_up = std::move(fn);
+        return *this;
+    }
+    // Raw secondary pointer buttons (right, middle, extra) hit-testing this
+    // node or a descendant. GLFW button/action/mod values; local px. Return
+    // true to consume before core context-menu/autoscroll handling.
+    Element& on_pointer_button(
+        std::function<bool(int button, int action, int mods, float x, float y)> fn) {
+        detail::frame().node(m_id).on_pointer_button = std::move(fn);
         return *this;
     }
 

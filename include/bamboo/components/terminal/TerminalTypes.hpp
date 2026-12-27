@@ -61,6 +61,14 @@ struct Props {
     float font_size = 13.0f;
     float line_height = 1.3f;
     float padding = 0.0f;
+    // Corner radius of the terminal surface, in logical px. 0 = square.
+    // Per-corner overrides: negative inherits `radius`, 0 keeps that corner
+    // square (useful for a terminal docked against a panel edge).
+    float radius = 0.0f;
+    float radius_tl = -1.0f;
+    float radius_tr = -1.0f;
+    float radius_br = -1.0f;
+    float radius_bl = -1.0f;
     // 0 = derive the grid from the laid-out view (the usual choice).
     int cols = 0;
     int rows = 0;
@@ -71,9 +79,25 @@ struct Props {
     bool palette_from_theme = true;
     CursorStyle cursor = CursorStyle::Block;
     bool copy_on_select = false;
+    // Forward mouse events (buttons, motion, wheel) to the CLI through libvterm
+    // when the application enables xterm mouse tracking.
     bool mouse = true;
     // When false the terminal surface ignores host IME composition/commit.
     bool ime_enabled = true;
+
+    // ── Interaction policy ──────────────────────────────────────────────────
+    // Every switch defaults to true, like a normal terminal. They are
+    // independent so a host can, for example, keep clicks and selection while
+    // disabling only the wheel, or build a fully inert output surface.
+    // The ported click/scroll/wheel rules match InnertaEngine's terminal:
+    // mouse tracking wins over local handling, wheel is forwarded one press
+    // per notch, and background scrollback skips alt-screen applications.
+    bool keyboard = true;   // keys, IME commit and paste shortcuts reach the PTY
+    bool pointer = true;    // master pointer switch; false is transparent to hit-testing
+    bool clicks = true;     // left/right/middle/extra button press/release handling
+    bool motion = true;     // pointer movement reported to the CLI (`mouse`)
+    bool scroll = true;     // wheel forwarding and local scrollback
+    bool selection = true;  // left-drag text selection
 
     // A host-owned process (build task, test run). When null the component
     // spawns and owns a shell under `name`.

@@ -37,6 +37,26 @@
       "type": "number",
       "default": 0
     },
+    "radius": {
+      "type": "number",
+      "default": 0
+    },
+    "radius_tl": {
+      "type": "number",
+      "default": -1
+    },
+    "radius_tr": {
+      "type": "number",
+      "default": -1
+    },
+    "radius_br": {
+      "type": "number",
+      "default": -1
+    },
+    "radius_bl": {
+      "type": "number",
+      "default": -1
+    },
     "cols": {
       "type": "number",
       "default": 0
@@ -62,6 +82,30 @@
       "default": true
     },
     "ime_enabled": {
+      "type": "boolean",
+      "default": true
+    },
+    "keyboard": {
+      "type": "boolean",
+      "default": true
+    },
+    "pointer": {
+      "type": "boolean",
+      "default": true
+    },
+    "clicks": {
+      "type": "boolean",
+      "default": true
+    },
+    "motion": {
+      "type": "boolean",
+      "default": true
+    },
+    "scroll": {
+      "type": "boolean",
+      "default": true
+    },
+    "selection": {
       "type": "boolean",
       "default": true
     }

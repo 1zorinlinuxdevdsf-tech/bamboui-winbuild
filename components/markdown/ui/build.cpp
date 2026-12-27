@@ -199,22 +199,53 @@ Element callout_box(Ctx& ctx, const Block& b) {
         return std::vector<Inline>{t};
     }();
     const size_t at = b.range.begin;
-    const int fold_default = b.fold >= 0 ? 1 : 0;
+    const int fold_default = b.fold < 0 ? 1 : 0;
     const int folded = ctx.fold(at, fold_default);
     const std::string fold_key = ctx.state_key("fold", at);
+
+    // The icon is optional: callout_icons hides every callout icon, and
+    // resolve_callout_icon can return a custom SVG, a glyph, or "" per type.
+    std::string icon_source;
+    if (ctx.props.callout_icons) {
+        icon_source = ctx.props.resolve_callout_icon
+                          ? ctx.props.resolve_callout_icon(b.info)
+                          : callout_icon(b.info);
+    }
+    const size_t icon_at = icon_source.find_first_not_of(" \t\r\n");
+    const bool has_icon = icon_at != std::string::npos;
+    const float icon_side = ctx.size * 1.25f;
+    const float icon_gap = ctx.size * 0.4f;
 
     Element box = col().w(pct(100.0f)).rounded(ctx.theme.radius_md)
                       .bg(with_alpha(accent, 0.10f))
                       .border(1.0f, with_alpha(accent, 0.30f)).pl(3.0f);
     Element body = col().w(pct(100.0f)).pl(ctx.size * 0.75f).pr(ctx.size * 0.8f)
                        .py(ctx.size * 0.5f).gap(ctx.size * 0.35f);
-    Element head = row().w(pct(100.0f)).items_center().gap(ctx.size * 0.4f);
-    Element icon = text(callout_icon(b.info));
-    icon.text_size(ctx.size).text_color(accent).text_selectable(false)
-        .leading(1.0f).disable_cursor(Cursor::IBeam).shrink(0.0f);
-    head.child(std::move(icon));
+    Element head = row().w(pct(100.0f)).items_center().gap(icon_gap);
+    if (has_icon) {
+        // Square, flex-centered icon box: glyph baselines vary wildly between
+        // fonts, while the SVG path is optically centered at every size.
+        Element icon = row().items_center().justify_center()
+                           .size(px(icon_side), px(icon_side)).shrink(0.0f);
+        if (icon_source[icon_at] == '<') {
+            const float glyph_side = ctx.size * 1.12f;
+            Element glyph = div().size(px(glyph_side), px(glyph_side))
+                                .icon_svg(icon_source.substr(icon_at))
+                                .icon_tint(accent);
+            icon.child(std::move(glyph));
+        } else {
+            Element glyph = text(icon_source.substr(icon_at));
+            glyph.text_size(ctx.size * 0.95f).text_color(accent).leading(1.0f)
+                .text_align(TextAlign::Center).text_selectable(false)
+                .disable_cursor(Cursor::IBeam).shrink(0.0f);
+            icon.child(std::move(glyph));
+        }
+        if (ctx.props.parts.callout_icon) ctx.props.parts.callout_icon(icon);
+        head.child(std::move(icon));
+    }
     Element title = paragraph_text(ctx, title_inlines, ctx.size, FontWeight::SemiBold, accent);
     title.grow();
+    if (ctx.props.parts.callout_title) ctx.props.parts.callout_title(title);
     head.child(std::move(title));
     if (b.fold != 0) {
         Ui* ui = &ctx.ui;
@@ -225,9 +256,11 @@ Element callout_box(Ctx& ctx, const Block& b) {
             .on_click([ui, fold_key, next]() { click_state(*ui, fold_key, next); });
         head.child(std::move(chevron));
     }
+    if (ctx.props.parts.callout_head) ctx.props.parts.callout_head(head);
     body.child(std::move(head));
     if (!folded) {
-        Element content = col().w(pct(100.0f)).gap(ctx.gap * 0.5f).pl(ctx.size * 1.4f);
+        Element content = col().w(pct(100.0f)).gap(ctx.gap * 0.5f);
+        if (has_icon) content.pl(icon_side + icon_gap);
         for (const Block& child : b.children) content.child(block(ctx, child));
         body.child(std::move(content));
     }
@@ -241,7 +274,7 @@ Element callout_box(Ctx& ctx, const Block& b) {
 Element details_box(Ctx& ctx, const Block& b) {
     const size_t at = b.range.begin;
     const std::string fold_key = ctx.state_key("fold", at);
-    const int folded = ctx.fold(at, b.fold > 0 ? 1 : 0);
+    const int folded = ctx.fold(at, b.fold > 0 ? 0 : 1);
     Element box = col().w(pct(100.0f)).rounded(ctx.theme.radius_md)
                       .border(1.0f, ctx.border).bg(with_alpha(ctx.surface, 0.5f));
     Element head = row().w(pct(100.0f)).items_center().gap(ctx.size * 0.4f)
@@ -424,11 +457,14 @@ Element document(Ui& ui, const ViewProps& props) {
     const bool can_edit = props.editing && static_cast<bool>(props.on_edit);
     const int editing_at = can_edit ? ui.state().get_int(ctx.key + "#editing", -1) : -1;
     if (can_edit) {
-        Element hint = text(editing_at >= 0 ? "Editando el fuente \u00b7 Esc para volver a la vista"
-                                            : "Clic en un bloque para editarlo");
-        hint.text_size(ctx.size * 0.78f).font_family(ctx.family).text_color(ctx.muted)
-            .text_selectable(false).disable_cursor(Cursor::IBeam).pb(ctx.size * 0.15f);
-        root.child(std::move(hint));
+        const std::string& hint_text =
+            editing_at >= 0 ? props.edit_hint_active : props.edit_hint;
+        if (!hint_text.empty()) {
+            Element hint = text(hint_text);
+            hint.text_size(ctx.size * 0.78f).font_family(ctx.family).text_color(ctx.muted)
+                .text_selectable(false).disable_cursor(Cursor::IBeam).pb(ctx.size * 0.15f);
+            root.child(std::move(hint));
+        }
     }
     auto block_for = [&](const Block& source_block) -> Element {
         if (source_block.kind == BlockKind::Frontmatter) {

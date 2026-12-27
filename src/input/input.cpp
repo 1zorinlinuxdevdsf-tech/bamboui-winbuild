@@ -119,7 +119,7 @@ std::vector<int> layers_desc(const Frame& frame) {
 NodeId hit_test_recursive(const Frame& frame, NodeId id, float x, float y, int layer) {
     bounds_index().ensure(frame);
     const Node& node = frame.node(id);
-    if (node.inspector_chrome) return kInvalidNode;
+    if (node.inspector_chrome || node.pointer_events_none) return kInvalidNode;
     const bool contains = id == frame.root() || node.rect.contains(x, y);
 
     const NodeId hit = find_first<NodeId>(
@@ -154,7 +154,7 @@ const LinkRegion* link_recursive(const Frame& frame, NodeId id, float x, float y
 NodeId clickable_recursive(const Frame& frame, NodeId id, float x, float y, int layer) {
     bounds_index().ensure(frame);
     const Node& node = frame.node(id);
-    if (node.inspector_chrome) return kInvalidNode;
+    if (node.inspector_chrome || node.pointer_events_none) return kInvalidNode;
     const bool contains = id == frame.root() || node.rect.contains(x, y);
 
     if (const NodeId hit = find_first<NodeId>(
@@ -178,7 +178,7 @@ NodeId right_clickable_recursive(const Frame& frame, NodeId id, float x, float y
                                   int layer) {
     bounds_index().ensure(frame);
     const Node& node = frame.node(id);
-    if (node.inspector_chrome) return kInvalidNode;
+    if (node.inspector_chrome || node.pointer_events_none) return kInvalidNode;
     const bool contains = id == frame.root() || node.rect.contains(x, y);
 
     if (const NodeId hit = find_first<NodeId>(
@@ -471,7 +471,7 @@ NodeId scrollbar_x_recursive(const Frame& frame, NodeId id, float x, float y, in
 NodeId hoverable_recursive(const Frame& frame, NodeId id, float x, float y, int layer) {
     bounds_index().ensure(frame);
     const Node& node = frame.node(id);
-    if (node.inspector_chrome) return kInvalidNode;
+    if (node.inspector_chrome || node.pointer_events_none) return kInvalidNode;
     const bool contains = id == frame.root() || node.rect.contains(x, y);
 
     if (const NodeId hit = find_first<NodeId>(
@@ -491,7 +491,7 @@ NodeId hoverable_recursive(const Frame& frame, NodeId id, float x, float y, int 
     // actually declares a hover style. Press motion is driven every frame from
     // the real hover target instead.
     return (node.has_hover_style || node.motion_on_hover || node.on_hover_enter ||
-            node.on_hover_leave)
+            node.on_hover_leave || node.on_hover_move)
                ? id
                : kInvalidNode;
 }
@@ -749,6 +749,21 @@ bool dispatch_click_outside(Frame& frame, float x, float y) {
     return !handlers.empty();
 }
 
+namespace {
+// Normalized local coordinate for a one-axis drag surface: x left->right for
+// horizontal controls, bottom->top for vertical controls. The node's rect is
+// read before any callback runs because a rebuild can recycle it.
+float drag_local(const Node& node, float x, float y) {
+    return node.drag_vertical
+               ? (node.rect.h > 0.0f
+                      ? 1.0f - std::clamp((y - node.rect.y) / node.rect.h, 0.0f, 1.0f)
+                      : 0.0f)
+               : (node.rect.w > 0.0f
+                      ? std::clamp((x - node.rect.x) / node.rect.w, 0.0f, 1.0f)
+                      : 0.0f);
+}
+} // namespace
+
 void dispatch_drag(Frame& frame, NodeId id, float x, float y) {
     if (id == kInvalidNode || id >= frame.node_count()) return;
     Node& node = frame.node(id);
@@ -766,17 +781,47 @@ void dispatch_drag(Frame& frame, NodeId id, float x, float y) {
         return;
     }
     if (!node.on_drag) return;
-    // Vertical controls grow from the bottom up: 1 at the top, 0 at the bottom.
-    const float local = node.drag_vertical
-                            ? (node.rect.h > 0.0f
-                                   ? 1.0f - std::clamp((y - node.rect.y) / node.rect.h,
-                                                       0.0f, 1.0f)
-                                   : 0.0f)
-                            : (node.rect.w > 0.0f
-                                   ? std::clamp((x - node.rect.x) / node.rect.w, 0.0f, 1.0f)
-                                   : 0.0f);
+    const float local = drag_local(node, x, y);
     auto handler = node.on_drag;
     handler(local);
+}
+
+void dispatch_drag_begin(Frame& frame, NodeId id, float x, float y) {
+    if (id == kInvalidNode || id >= frame.node_count()) return;
+    Node& node = frame.node(id);
+    if (!node.drag_hooks || !node.drag_hooks->on_drag_begin) return;
+    const float local = drag_local(node, x, y);
+    auto handler = node.drag_hooks->on_drag_begin;
+    handler(local);
+}
+
+void dispatch_drag_end(Frame& frame, NodeId id, float x, float y) {
+    if (id == kInvalidNode || id >= frame.node_count()) return;
+    Node& node = frame.node(id);
+    if (!node.drag_hooks || !node.drag_hooks->on_drag_end) return;
+    const float local = drag_local(node, x, y);
+    auto handler = node.drag_hooks->on_drag_end;
+    handler(local);
+}
+
+NodeId double_clickable_at(const Frame& frame, float x, float y) {
+    if (frame.root() == kInvalidNode) return kInvalidNode;
+    NodeId hit = hit_test(frame, x, y);
+    for (NodeId cur = hit; cur != kInvalidNode && cur < frame.node_count();
+         cur = frame.node(cur).parent) {
+        const Node& node = frame.node(cur);
+        if (node.drag_hooks && node.drag_hooks->on_double_click) return cur;
+    }
+    return kInvalidNode;
+}
+
+bool dispatch_double_click(Frame& frame, float x, float y) {
+    const NodeId id = double_clickable_at(frame, x, y);
+    if (id == kInvalidNode) return false;
+    auto handler = frame.node(id).drag_hooks->on_double_click;
+    if (!handler) return false;
+    handler();
+    return true;
 }
 
 bool dispatch_click(Frame& frame, float x, float y) {

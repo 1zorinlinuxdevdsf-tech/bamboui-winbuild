@@ -1356,7 +1356,7 @@ void measure_grid(Frame& frame, NodeId id, float avail_w, LayoutScratch& scratch
                         cols);
 
     // Row sizes from the items measured at their final column widths.
-    const int row_count = std::max(rows, 1);
+    const int row_count = std::max({rows, int(style.grid_rows.count), 1});
     float* row_sizes = scratch.arena.alloc<float>(size_t(row_count));
     for (size_t ii = 0; ii < item_count; ++ii) {
         const GridItem& item = items[ii];
@@ -1409,7 +1409,7 @@ void arrange_grid(Frame& frame, NodeId id, Rect content, const Rect& viewport,
     resolve_grid_tracks(style.grid_cols, content.w, gap_col(style), columns, auto_cols,
                         columns, cols);
 
-    const int row_count = std::max(rows, 1);
+    const int row_count = std::max({rows, int(style.grid_rows.count), 1});
     float* row_sizes = scratch.arena.alloc<float>(size_t(row_count));
     for (size_t ii = 0; ii < item_count; ++ii) {
         const GridItem& item = items[ii];

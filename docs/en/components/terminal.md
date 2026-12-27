@@ -70,11 +70,52 @@ PTY receives `TIOCSWINSZ` on POSIX and `ResizePseudoConsole` on Windows, so
 | `font_size` | number | `13` | Glyph size and cell base |
 | `line_height` | number | `1.3` | Row height = `font_size * line_height` |
 | `padding` | number | `0` | Inner view margin |
+| `radius` | number | `0` | Corner radius of the terminal surface, in logical px |
+| `radius_tl` / `radius_tr` / `radius_br` / `radius_bl` | number | `-1` | Per-corner overrides; negative inherits `radius`, `0` keeps that corner square |
 | `cols` / `rows` | number | `0` | `0` = automatic from the laid-out area |
 | `scrollback` | number | `2000` | History lines |
 | `cursor` | string | `"block"` | `block`, `bar`, or `underline` |
 | `copy_on_select` | boolean | `false` | Copies on releasing the drag |
 | `mouse` | boolean | `true` | Forwards mouse if the app requests it |
+| `keyboard` | boolean | `true` | Keys, IME commit and paste shortcuts reach the PTY |
+| `pointer` | boolean | `true` | Master pointer switch; `false` makes the terminal transparent to hit-testing |
+| `clicks` | boolean | `true` | Left/right/middle/extra button reports to the CLI |
+| `motion` | boolean | `true` | Pointer motion reports to the CLI while `mouse` is on |
+| `scroll` | boolean | `true` | Wheel forwarding to the CLI and local scrollback |
+| `selection` | boolean | `true` | Left-drag text selection (works even with `clicks = false`) |
+| `ime_enabled` | boolean | `true` | Accept host IME composition/commit |
+
+### Interaction policy
+
+All interaction switches default to `true`, so the terminal behaves normally
+out of the box. Each category is independent:
+
+```cpp
+terminal::Props output;
+output.scroll = false;        // only the wheel is disabled; clicks/selection/keys still work
+
+terminal::Props inert;
+inert.keyboard = false;       // no keys/IME/paste
+inert.pointer = true;         // keep hit-testing (e.g. to allow selection)
+inert.clicks = false;         // no press/release, no CLI mouse buttons
+inert.motion = false;         // no pointer motion reports
+inert.scroll = false;
+inert.selection = false;
+
+terminal::Props click_through;
+click_through.pointer = false; // no clicks, wheel, hover, cursor or scroll capture at all
+```
+
+`pointer = false` marks the view as transparent to hit-testing so pointer
+events pass to the parent/underlying widgets. With `pointer = true`, the
+terminal ports InnertaEngine's terminal interaction rules: button reports use
+xterm 1-based numbering (left/middle/right and extra buttons 8..11) with
+shift/alt/ctrl modifiers; click presses and releases are offered to libvterm
+when the CLI enabled mouse tracking, while a left press still anchors local
+selection; middle click pastes the selection and right click clears it; wheel
+deltas accumulate so one notch emits one xterm wheel press (button 4/5, never
+a release), forwarded only when the app tracks the mouse, otherwise local
+scrollback moves three lines per notch (skipped in the alternate screen).
 
 The ANSI16 palette, fg/bg, cursor, and selection tint come from the theme
 with `Palette::from_theme(ui.theme())`. A host can pass its own

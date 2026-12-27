@@ -87,6 +87,9 @@ void VtParser::clear() {
     vterm_screen_reset(screen_, 1);
     scrollback_.clear();
     scrollback_pos_ = 0;
+    alt_screen_ = false;
+    cursor_visible_ = true;
+    mouse_tracking_ = false;
     title_.clear();
     title_fragment_.clear();
     bell_ = false;
@@ -161,6 +164,9 @@ int VtParser::cb_settermprop(VTermProp prop, VTermValue* value, void* user) {
         case VTERM_PROP_CURSORVISIBLE:
             self->cursor_visible_ = value->boolean != 0;
             break;
+        case VTERM_PROP_MOUSE:
+            self->mouse_tracking_ = value->number != VTERM_PROP_MOUSE_NONE;
+            break;
         case VTERM_PROP_TITLE:
         case VTERM_PROP_ICONNAME:
             if (value->string.str) {
@@ -175,7 +181,11 @@ int VtParser::cb_settermprop(VTermProp prop, VTermValue* value, void* user) {
         default:
             break;
     }
-    return 0;
+    // libvterm only stores a terminal property (mouse tracking, alt screen,
+    // cursor visibility, …) when the callback returns non-zero. Returning 0
+    // here silently dropped DECSET 1000/1002/1003 and broke all CLI mouse
+    // reporting.
+    return 1;
 }
 
 int VtParser::cb_bell(void* user) {
@@ -277,7 +287,7 @@ void VtParser::paste(std::string_view text) {
 }
 
 bool VtParser::mouse_button(int button, bool pressed, int row, int col, int mods) {
-    if (!vt_) return false;
+    if (!vt_ || !mouse_tracking_) return false;
     const VTermModifier mod = static_cast<VTermModifier>(mods & 0x07);
     // Update the position first: vterm_mouse_button emits at the last known
     // cell, so a click without a preceding move would use a stale cell.
@@ -288,7 +298,7 @@ bool VtParser::mouse_button(int button, bool pressed, int row, int col, int mods
 }
 
 bool VtParser::mouse_move(int row, int col, int mods) {
-    if (!vt_) return false;
+    if (!vt_ || !mouse_tracking_) return false;
     const size_t before = vterm_output_get_buffer_remaining(vt_);
     vterm_mouse_move(vt_, row, col, static_cast<VTermModifier>(mods & 0x07));
     return vterm_output_get_buffer_remaining(vt_) < before;

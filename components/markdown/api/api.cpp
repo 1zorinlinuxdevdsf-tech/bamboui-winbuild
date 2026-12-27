@@ -133,6 +133,7 @@ Props to_props(const ViewProps& props) {
     out.set("highlight", props.highlight);
     out.set("show_properties", props.show_properties);
     out.set("footnotes_section", props.footnotes_section);
+    out.set("callout_icons", props.callout_icons);
     out.set("code_max_height", double(props.code_max_height));
     out.set("gfm", props.options.gfm);
     out.set("obsidian", props.options.obsidian);
@@ -174,6 +175,7 @@ markdown::ViewProps to_view_props(const Props& props) {
     out.highlight = props.boolean("highlight", true);
     out.show_properties = props.boolean("show_properties", true);
     out.footnotes_section = props.boolean("footnotes_section", true);
+    out.callout_icons = props.boolean("callout_icons", true);
     out.code_max_height = static_cast<float>(props.number("code_max_height", 0.0));
     out.options.gfm = props.boolean("gfm", true);
     out.options.obsidian = props.boolean("obsidian", true);

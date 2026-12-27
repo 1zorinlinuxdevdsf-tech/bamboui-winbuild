@@ -234,21 +234,31 @@ std::string_view callout_title(const std::string& type) {
     return type;
 }
 
-std::string_view callout_icon(const std::string& type) {
+std::string callout_icon(const std::string& type) {
     const std::string t = lower_copy(type);
-    if (t == "tip" || t == "hint") return "\u2726";
-    if (t == "warning" || t == "caution" || t == "attention") return "\u26A0";
-    if (t == "danger" || t == "error" || t == "failure" || t == "fail" || t == "missing") {
-        return "\u26D4";
-    }
-    if (t == "success" || t == "check" || t == "done") return "\u2713";
-    if (t == "question" || t == "help" || t == "faq") return "?";
-    if (t == "quote" || t == "cite") return "\u275D";
-    if (t == "example") return "\u25B8";
-    if (t == "todo") return "\u2611";
-    if (t == "bug") return "\u25CF";
-    if (t == "abstract" || t == "summary" || t == "tldr") return "\u25A4";
-    return "\u24D8";
+    // Built-in icons are stroke SVGs drawn inside a square box by the builder,
+    // so they stay optically centered at any font size. Unknown types fall
+    // back to the note/info mark.
+    static constexpr const char* kNote = R"SVG(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.2"/><circle cx="12" cy="7.9" r="1.05" fill="currentColor" stroke="none"/></svg>)SVG";
+    static constexpr const char* kTip = R"SVG(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2c.75 4.9 3.7 7.85 8.6 8.6-4.9.75-7.85 3.7-8.6 8.6-.75-4.9-3.7-7.85-8.6-8.6 4.9-.75 7.85-3.7 8.6-8.6Z"/></svg>)SVG";
+    static constexpr const char* kWarning = R"SVG(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4.4 20.8 19.2H3.2L12 4.4Z"/><path d="M12 9.6v4.4"/><circle cx="12" cy="16.7" r="1" fill="currentColor" stroke="none"/></svg>)SVG";
+    static constexpr const char* kDanger = R"SVG(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7.2v6"/><circle cx="12" cy="16.6" r="1" fill="currentColor" stroke="none"/></svg>)SVG";
+    static constexpr const char* kCheck = R"SVG(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8 12.4 2.7 2.7 5.3-5.5"/></svg>)SVG";
+    static constexpr const char* kQuestion = R"SVG(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.4 9.3a2.7 2.7 0 1 1 3.8 2.5c-.8.4-1.2 1-1.2 1.9"/><circle cx="12" cy="16.7" r="1" fill="currentColor" stroke="none"/></svg>)SVG";
+    static constexpr const char* kExample = R"SVG(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m10 8.7 5.2 3.3-5.2 3.3V8.7Z"/></svg>)SVG";
+    static constexpr const char* kTodo = R"SVG(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8 12.2 2.7 2.7 5.3-5.6"/></svg>)SVG";
+    static constexpr const char* kSummary = R"SVG(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3.8" width="14" height="16.4" rx="2.2"/><path d="M8.5 8.8h7M8.5 12.2h7M8.5 15.6h4"/></svg>)SVG";
+    static constexpr const char* kQuote = R"SVG(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M9.6 7.4C6.8 8.6 5.2 10.8 5.2 13.7V17h4.6v-4.6H7.9c0-1.4.8-2.5 2.3-3.2l-.6-1.8Zm9.2 0c-2.8 1.2-4.4 3.4-4.4 6.3V17h4.6v-4.6h-1.9c0-1.4.8-2.5 2.3-3.2l-.6-1.8Z"/></svg>)SVG";
+    if (t == "tip" || t == "hint") return kTip;
+    if (t == "warning" || t == "caution" || t == "attention") return kWarning;
+    if (t == "danger" || t == "error" || t == "failure" || t == "fail" || t == "missing" || t == "bug") return kDanger;
+    if (t == "success" || t == "check" || t == "done") return kCheck;
+    if (t == "question" || t == "help" || t == "faq") return kQuestion;
+    if (t == "quote" || t == "cite") return kQuote;
+    if (t == "example") return kExample;
+    if (t == "todo") return kTodo;
+    if (t == "abstract" || t == "summary" || t == "tldr") return kSummary;
+    return kNote;
 }
 
 std::string default_callout_title(const std::string& type) {

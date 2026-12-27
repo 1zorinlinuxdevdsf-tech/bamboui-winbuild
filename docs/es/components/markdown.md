@@ -113,6 +113,7 @@ defaults exactos de `components/markdown/data/component.json`:
 | `highlight` | boolean | `true` | Resaltado incorporado |
 | `show_properties` | boolean | `true` | Caja de frontmatter |
 | `footnotes_section` | boolean | `true` | Sección de footnotes |
+| `callout_icons` | boolean | `true` | Icono inicial de los callouts (personalizable/ocultable por API tipada) |
 | `code_max_height` | number | `0` | Alto máximo con scroll |
 | `gfm` | boolean | `true` | Tablas, tareas, strike, autolinks, footnotes |
 | `obsidian` | boolean | `true` | Wikilinks, embeds, callouts, `==mark==`, tags, comentarios |
@@ -164,6 +165,11 @@ p.line_numbers = false;
 p.highlight = true;
 p.show_properties = true;
 p.footnotes_section = true;
+p.callout_icons = true;          // false = oculta todos los iconos de callout
+p.resolve_callout_icon = [](std::string_view tipo) -> std::string {
+    // Sustituye la tabla integrada: "<svg ...>" crudo (tintado), un glifo o "" para ocultar.
+    return tipo == "note" ? std::string() : std::string();
+};
 p.virtualize = false;             // solo monta los bloques del viewport
 p.virtual_width = 720.0f;         // tamaño del viewport, para la ventana
 p.virtual_height = 600.0f;
@@ -268,6 +274,9 @@ p.parts.paragraph = [](Element& e) { e.letter_spacing(0.1f); };
 p.parts.heading[0] = [](Element& e) { e.text_color(rgb(0x9B87F5)); };
 p.parts.callout = [](Element& e) { e.rounded(14.0f); };
 p.parts.callout_type["warning"] = [](Element& e) { e.border(2.0f, rgb(0xE0A400)); };
+p.parts.callout_head = [](Element& e) { e.pb(4.0f); };
+p.parts.callout_icon = [](Element& e) { e.opacity(0.9f); };
+p.parts.callout_title = [](Element& e) { e.letter_spacing(0.2f); };
 p.parts.code_block = [](Element& e) { e.bg(rgba(0x111111, 220)); };
 p.parts.code_header = [](Element& e) { e.bg(colors::transparent); };
 p.parts.table = [](Element& e) { e.border(1.0f, rgb(0x2A2A2A)); };
@@ -280,7 +289,8 @@ p.parts.footnotes = [](Element& e) { e.pt(24.0f); };
 ```
 
 Partes disponibles: `document`, `paragraph`, `heading[6]`, `quote`,
-`callout`, `callout_type[<tipo>]`, `code_block`, `code_header`, `math_block`,
+`callout`, `callout_type[<tipo>]`, `callout_head`, `callout_icon`,
+`callout_title`, `code_block`, `code_header`, `math_block`,
 `list`, `list_item`, `list_marker`, `table`, `table_header_cell`,
 `table_cell`, `rule`, `image`, `properties`, `footnotes`.
 

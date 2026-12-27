@@ -55,7 +55,7 @@ int main() {
 2. **First window** — [Quick start](getting-started/quickstart.md): the minimal `main.cpp` and what each line does.
 3. **First real app** — [Your first app](getting-started/your-first-app.md): a counter with a slider and switch driven by host state.
 4. **Layout** — [Layout](guides/layout.md): `div()`, `row()`, `col()`, flex, block, and grid without leaving `Element`.
-5. **Components** — [Component index](components/README.md): the 35 components discovered by folder, with their exact props.
+5. **Components** — [Component index](components/README.md): the 39 components discovered by folder, with their exact props.
 
 ## Documentation map
 
@@ -98,6 +98,7 @@ int main() {
 | [Instancing with analytic AA](guides/instanced-aa.md) | Public API `bamboo::gpu::InstancedShapes`/`AaInstanceList` + `shaders/instanced_shapes.wgsl`: SDF coverage + `fwidth`, shapes (rounded rect, ellipse, capsule, arc, polygon ≤8, triangle), gradients/clip, zero steady-state allocations, and Canvas2D integration. |
 | [Canvas 2D](guides/canvas-2d.md) | Imperative `Canvas2D` API, compilation to the SDF batch / analytic AA instancing / triangles / glyphs / images, JSON presets, and `canvas` component. |
 | [Scene 3D](guides/scene-3d.md) | `scene3d` module on `bamboo::gpu`: meshes, camera, lights, depth, custom materials, instancing, and `scenes/*.json`. |
+| [Native surfaces](guides/native-surfaces.md) | Embed external native plugins (.so/.dll/.dylib) as nodes: C ABI `bamboo_native_plugin_query`, `NativeModule`/`NativeSurface`, PIXELS, SHARED_TEXTURE (DMA-BUF/EGLImage/DXGI/IOSurface), PRIMITIVES to Canvas2D, GPU_COMMANDS C API, input/IME/focus, shared-texture import/fallback and `native_surface` component. |
 | [Post-process effects](guides/custom-effects.md) | `shaders/effects/<id>/effect.json`, WGSL ping-pong passes, `PostEffectChain`, and CRT/dither/bloom. |
 | [Porting React Bits](guides/porting-reactbits.md) | 1:1 replicas of 8 React Bits backgrounds and 5 components, exact sources, real defaults, MIT + Commons Clause v1.0 license, mappings, and limits. |
 | [Images, icons, and shapes](guides/images-icons-shapes.md) | `imagecontainer`, `gifviewer`, the SVG icon pack, `shapes`, and background blur. |
@@ -111,7 +112,7 @@ int main() {
 
 | Document | What it covers |
 | --- | --- |
-| [Component index](components/README.md) | The 35 ids in `components/*/data/component.json`, their typed namespace, and their page. |
+| [Component index](components/README.md) | The 39 ids in `components/*/data/component.json`, their typed namespace, and their page. |
 | [Creating a component](components/creating-a-component.md) | The `data/api/syntax/logic/ui` folder contract, the manifest, and the C entry point. |
 | One page per component (`components/<id>.md`) | Exact manifest props (type and default), minimal typed API, and a real example from `examples/text/cards/`. |
 

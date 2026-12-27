@@ -104,6 +104,14 @@ int count_kind(const bamboo::Frame& frame, bamboo::NodeId id, bamboo::NodeKind k
     return n;
 }
 
+int count_svg_icons(const bamboo::Frame& frame, bamboo::NodeId id) {
+    int n = frame.node(id).icon_svg.empty() ? 0 : 1;
+    for (const bamboo::NodeId child : frame.node(id).children) {
+        n += count_svg_icons(frame, child);
+    }
+    return n;
+}
+
 bool contains(const std::string& haystack, std::string_view needle) {
     return haystack.find(needle) != std::string::npos;
 }
@@ -357,6 +365,68 @@ int main() {
     };
     Element root2 = view(ui, props);
     (void)root2;
+
+    // Callout icons are vector marks in a centered square box and can be
+    // disabled or overridden per type without rewriting the document.
+    {
+        bamboo::Frame note_frame;
+        note_frame.begin(600.0f, 400.0f, 1);
+        detail::set_frame(&note_frame);
+        const char* note_src = "> [!note] Desk note\n> Body line.";
+
+        ViewProps np;
+        np.source = note_src;
+        np.key = "note_default";
+        Element default_note = view(ui, np);
+        check(count_svg_icons(note_frame, default_note.id()) == 1,
+              "default note callout draws the centered vector icon");
+
+        ViewProps hidden = np;
+        hidden.key = "note_hidden";
+        hidden.callout_icons = false;
+        Element hidden_note = view(ui, hidden);
+        check(count_svg_icons(note_frame, hidden_note.id()) == 0,
+              "callout_icons=false removes the leading icon");
+
+        ViewProps resolved = np;
+        resolved.key = "note_resolved";
+        std::string asked_type;
+        resolved.resolve_callout_icon = [&](std::string_view type) {
+            asked_type = std::string(type);
+            return std::string();
+        };
+        Element resolved_note = view(ui, resolved);
+        check(asked_type == "note" && count_svg_icons(note_frame, resolved_note.id()) == 0,
+              "resolve_callout_icon receives the type and an empty result hides the icon");
+
+        resolved.key = "note_resolved_glyph";
+        resolved.resolve_callout_icon = [](std::string_view) { return std::string("N"); };
+        Element glyph_note = view(ui, resolved);
+        std::string glyph_text;
+        gather_text(note_frame, glyph_note.id(), glyph_text);
+        check(contains(glyph_text, "N") &&
+                  count_svg_icons(note_frame, glyph_note.id()) == 0,
+              "resolve_callout_icon can return a text glyph");
+
+        resolved.key = "note_resolved_svg";
+        resolved.resolve_callout_icon = [](std::string_view) {
+            return std::string("<svg viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"12\" r=\"8\"/></svg>");
+        };
+        Element svg_note = view(ui, resolved);
+        check(count_svg_icons(note_frame, svg_note.id()) == 1,
+              "resolve_callout_icon can return a custom SVG");
+
+        ViewProps hooked = np;
+        hooked.key = "note_hooked";
+        int head_hooks = 0, icon_hooks = 0, title_hooks = 0;
+        hooked.parts.callout_head = [&](Element&) { ++head_hooks; };
+        hooked.parts.callout_icon = [&](Element&) { ++icon_hooks; };
+        hooked.parts.callout_title = [&](Element&) { ++title_hooks; };
+        Element hooked_note = view(ui, hooked);
+        (void)hooked_note;
+        check(head_hooks == 1 && icon_hooks == 1 && title_hooks == 1,
+              "callout head/icon/title parts hooks are applied");
+    }
     detail::set_frame(nullptr);
     check(!handled, "handler is not called during build");
 

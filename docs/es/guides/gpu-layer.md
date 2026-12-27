@@ -41,6 +41,7 @@ summary: "API GPU modular sobre Dawn separada del renderer interno: Device, recu
 | `OffscreenTarget.hpp` | Target reutilizable color (+ depth opcional), vistas y resize. |
 | `CommandEncoder.hpp` | `CommandEncoder::begin_render_pass(target, desc)`, `RenderPass` (`set_pipeline`, `set_bind_group`, `set_vertex_buffer`, `set_index_buffer`, `set_viewport`, `set_scissor`, `draw`, `draw_indexed`, `end`) y `copy_texture`. |
 | `InstancedShapes.hpp` | `AaInstanceList` (batch CPU puro + struct `AaGpuInstance` de 240 bytes), `InstancedShapes` (batch GPU con pipeline/bind group cacheados, `add_round_rect/add_ellipse/add_capsule/add_arc/add_polygon/add_triangle`, `set_last_clip`, `upload`, `draw`, `stats`) y contrato de cobertura analítica SDF + `fwidth` (`aa_width`, `softness`, `opacity`). Ver [instanced-aa.md](instanced-aa.md). |
+| `SharedTexture.hpp` | Importación de texturas compartidas nativas: `SharedTextureKind` (`DmaBuf`, `EGLImage`, `DXGISharedHandle`, `D3D11Texture2D`, `IOSurface`), `SharedFenceKind` (`None`, `SyncFD`, `DXGISharedHandle`, `MTLSharedEvent`, `EGLSync`), `SharedTextureDesc`/`SharedFenceDesc`, `validate_shared_texture_desc`, `shared_texture_supported`, `shared_fence_supported` y `SharedTexture` con semántica emparejada `begin_access`/`end_access`. |
 
 Implementación en `src/gpu/` (`device.cpp`, `resources.cpp`, `shader.cpp`, `bindgroups.cpp`, `pipeline_cache.cpp`, `command.cpp`, `limits.cpp`, `bridge.cpp`). `bridge.hpp` es interno: conecta el device activo del renderer (`Renderer::init`) con la capa pública y expone handles crudos solo a `src/render/`; ninguna cabecera pública menciona `wgpu`.
 
@@ -101,6 +102,22 @@ auto pixels = device->read_pixels(target.color_texture());
 ```
 
 `SceneRenderer` (`src/scene3d/renderer.cpp`) es el consumidor real de esta capa: buffers de vértices/índices, uniforms de escena, storage buffer de objetos, depth buffer, `PipelineCache` por material y un `CommandEncoder` por render.
+
+## Texturas compartidas
+
+`SharedTexture.hpp` importa texturas nativas mediante `SharedTextureMemory` de Dawn. `SharedTextureDesc` selecciona un `SharedTextureKind` (`DmaBuf` con fourcc/modificador/planos DRM, handle `EGLImage`, `DXGISharedHandle`, `D3D11Texture2D` o handle `IOSurface`) y opcionalmente un `SharedFenceDesc` (`SyncFD`, `DXGISharedHandle`, `MTLSharedEvent` con valor o `EGLSync`). `validate_shared_texture_desc()` valida dimensiones (<= 16384), formato (RGBA8/BGRA8/RGBA16Float), planos/fds/strides, handles no nulos y campos de fence antes de tocar la GPU. La creación de dispositivo pide las features de memoria/fence compartida de Dawn solo cuando `adapter.HasFeature` las reporta (contexto con ventana `src/gpu/dawn/context.cpp`, `Device::create_headless` y `src/gpu/dawn/offscreen.cpp` mediante `src/gpu/dawn/shared_features.hpp`). `shared_texture_supported(device, kind)` y `shared_fence_supported(device, kind)` sondean las features activas del dispositivo; la importación devuelve un wrapper inválido con error claro cuando no hay soporte o el backend rechaza el descriptor.
+
+```cpp
+auto tex = device->import_shared_texture(desc, &error); // método de Device
+if (tex.valid()) {
+    tex.begin_access();          // espera opcional de fence + BeginAccess de Dawn
+    // muestrear tex.view() en un encoder ...
+    device->submit(*encoder);
+    tex.end_access();            // tras enviar: EndAccess de Dawn (end fences no exportados)
+}
+```
+
+`begin_access`/`end_access` envuelven las lecturas GPU; `end_access` debe ejecutarse después de enviar el command buffer que muestrea la textura (no hay espera implícita). El modo SHARED_TEXTURE de `NativeSurface` usa esta API y termina el acceso en `Renderer` tras `m_queue.Submit`, antes de `release_frame` del plugin. La importación del descriptor D3D11Texture2D devuelve por ahora un error claro de no soportado porque estas cabeceras vendor de Dawn no exponen el struct descriptor D3D11; los handles compartidos DXGI cubren la ruta Windows. Ver [Superficies nativas](native-surfaces.md).
 
 ## Límites honestos
 

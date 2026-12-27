@@ -710,6 +710,37 @@ int main() {
               switch_frame.node(clamp_node.children.front()).style.radius.tl == 9.0f,
           "thumb radius is clamped to half the thumb");
 
+    // A bordered track paints its border inside the box, so the thumb must be
+    // laid out against the inner area; otherwise it slides down into the
+    // bottom border (and right into the end border when checked).
+    {
+        bamboo::Frame border_frame;
+        border_frame.begin(160.0f, 80.0f, 16);
+        bamboo::detail::set_frame(&border_frame);
+        bamboo::toggle::SwitchProps border_props;
+        border_props.checked = true;
+        border_props.width = 46.0f;
+        border_props.height = 24.0f;
+        border_props.border_width = 2.0f;
+        bamboo::Element border_switch = bamboo::toggle::build(border_props);
+        border_frame.append(border_frame.root(), border_switch.id());
+        bamboo::layout::compute(border_frame, border_frame.root(), 160.0f, 80.0f, 1.0f);
+        const bamboo::Node& border_node = border_frame.node(border_switch.id());
+        check(border_node.children.size() == 1, "bordered switch keeps its thumb");
+        const bamboo::Node& border_thumb =
+            border_frame.node(border_node.children.front());
+        check(border_thumb.rect.w == 16.0f && border_thumb.rect.h == 16.0f,
+              "bordered switch thumb fits inside the border and inset");
+        check(border_thumb.rect.y == border_node.rect.y + 4.0f &&
+                  border_thumb.rect.y + border_thumb.rect.h ==
+                      border_node.rect.y + border_node.rect.h - 4.0f,
+              "bordered switch thumb is centered vertically and clear of the border");
+        check(border_thumb.rect.x + border_thumb.rect.w ==
+                  border_node.rect.x + border_node.rect.w - 4.0f,
+              "checked bordered switch thumb clears the trailing border");
+        bamboo::detail::set_frame(&switch_frame);
+    }
+
     const std::string raw_thumb =
         "<svg viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"12\" r=\"7\"/></svg>";
     bamboo::toggle::SwitchProps svg_props;

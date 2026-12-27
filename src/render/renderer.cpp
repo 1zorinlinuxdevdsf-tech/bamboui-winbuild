@@ -21,6 +21,7 @@
 #include "assets/embedded_assets.hpp"
 #include "gpu/bridge.hpp"
 #include <bamboo/canvas/Canvas2D.hpp>
+#include <bamboo/native/NativeSurface.hpp>
 #include "bamboo_shaders_spirv.hpp"
 
 #include <bamboo/core/bench.hpp>
@@ -2397,6 +2398,15 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
                 Color fill_c = theme.danger;
                 fill_c.a = 80;
                 fill(box, paint_style.radius, fill_c, theme.danger, 1.0f);
+            } else if (node.custom_paint->kind() == CustomPaintKind::NativeSurface &&
+                       static_cast<const native::NativeSurface&>(*node.custom_paint)
+                               .primitives_canvas() != nullptr) {
+                paint_canvas_batches(
+                    *static_cast<const native::NativeSurface&>(*node.custom_paint)
+                         .primitives_canvas(),
+                    box, node.rect, paint_style, opacity * paint_style.opacity,
+                    any_xform, node_xform, clip, has_clip, scale, now_seconds, rects,
+                    glyphs, images, rasters, raster_images, tris, aa);
             } else {
                 BlurOp op{};
                 op.kind = EffectKind::CustomSurface;
@@ -5336,6 +5346,14 @@ void Renderer::render(const Frame& frame, const Theme& theme, const wgpu::Textur
     m_capture_view = wgpu::TextureView();
     const auto submit_t0 = std::chrono::steady_clock::now();
     m_queue.Submit(1, &commands);
+    for (auto& shared : m_pending_native_shared_textures) {
+        if (shared) shared->end_access();
+    }
+    m_pending_native_shared_textures.clear();
+    for (NodeId id = 0; id < frame.node_count(); ++id) {
+        const Node& node = frame.node(id);
+        if (node.custom_paint) node.custom_paint->frame_complete(now_seconds);
+    }
     m_snapshot_active = false;
     m_current_entries_dfs.clear();
     m_current_entry_by_node.clear();

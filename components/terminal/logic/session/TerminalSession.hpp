@@ -64,6 +64,11 @@ struct Session::Impl {
     int mouse_row = 0;
     int mouse_col = 0;
     int last_mods = 0;
+    // Left button is down on the grid (drag motion/mouse capture state).
+    bool left_down = false;
+    // Fractional wheel deltas accumulate here so trackpads emit one event per
+    // full notch instead of losing small moves or flooding the CLI.
+    float wheel_accum = 0.0f;
 
     // Selection in visible-grid cells. Row is 0 for the top visible row.
     bool selecting = false;

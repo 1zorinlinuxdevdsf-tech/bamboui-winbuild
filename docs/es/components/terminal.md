@@ -72,11 +72,52 @@ PTY recibe `TIOCSWINSZ` en POSIX y `ResizePseudoConsole` en Windows, así que
 | `font_size` | number | `13` | Tamaño del glifo y base de la celda |
 | `line_height` | number | `1.3` | Alto de fila = `font_size * line_height` |
 | `padding` | number | `0` | Margen interno de la vista |
+| `radius` | number | `0` | Radio de las esquinas de la superficie del terminal, en px lógicos |
+| `radius_tl` / `radius_tr` / `radius_br` / `radius_bl` | number | `-1` | Override por esquina; negativo hereda `radius`, `0` deja esa esquina cuadrada |
 | `cols` / `rows` | number | `0` | `0` = automático desde el área layoutada |
 | `scrollback` | number | `2000` | Líneas de historial |
 | `cursor` | string | `"block"` | `block`, `bar` o `underline` |
 | `copy_on_select` | boolean | `false` | Copia al soltar el arrastre |
 | `mouse` | boolean | `true` | Reenvía mouse si la app lo pide |
+| `keyboard` | boolean | `true` | Teclas, commit IME y atajos de pegado llegan al PTY |
+| `pointer` | boolean | `true` | Interruptor maestro de puntero; `false` hace el terminal transparente al hit-test |
+| `clicks` | boolean | `true` | Reporte de botones izquierdo/derecho/central/extra al CLI |
+| `motion` | boolean | `true` | Movimiento del puntero se reporta al CLI si `mouse` está activo |
+| `scroll` | boolean | `true` | Rueda reenviada al CLI y scrollback local |
+| `selection` | boolean | `true` | Selección de texto arrastrando con el botón izquierdo (funciona aun con `clicks = false`) |
+| `ime_enabled` | boolean | `true` | Acepta composición/commit del IME del host |
+
+### Política de interacción
+
+Todos los interruptores de interacción valen `true` por defecto, así que el
+terminal se comporta normal. Cada categoría es independiente:
+
+```cpp
+terminal::Props output;
+output.scroll = false;        // solo se desactiva la rueda; clicks/selección/teclas siguen
+
+terminal::Props inert;
+inert.keyboard = false;       // sin teclas/IME/pegado
+inert.pointer = true;         // mantiene hit-test (p. ej. para permitir selección)
+inert.clicks = false;         // sin press/release ni botones de mouse al CLI
+inert.motion = false;         // sin reportes de movimiento
+inert.scroll = false;
+inert.selection = false;
+
+terminal::Props click_through;
+click_through.pointer = false; // sin clicks, rueda, hover, cursor ni captura de scroll
+```
+
+`pointer = false` marca la vista como transparente al hit-test, así los eventos
+de puntero pasan al padre o a los widgets de abajo. Con `pointer = true`, el
+terminal replica las reglas de interacción del terminal de InnertaEngine: los
+botones usan numeración xterm 1-based (izquierdo/central/derecho y extra 8..11)
+con modificadores shift/alt/ctrl; press y release se ofrecen a libvterm si el
+CLI activó mouse tracking, mientras el press izquierdo igual ancla la selección
+local; el clic central pega la selección y el derecho la limpia; los deltas de
+rueda se acumulan para emitir un press de rueda xterm por muesca (botón 4/5,
+nunca release), reenviado solo si la app trackea el mouse; si no, el scrollback
+local mueve tres líneas por muesca (omitido en pantalla alternativa).
 
 La paleta ANSI16, el fg/bg, el cursor y el tinte de selección salen del tema
 con `Palette::from_theme(ui.theme())`. Un host puede pasar su propia

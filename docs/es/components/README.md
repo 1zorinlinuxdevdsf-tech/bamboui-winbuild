@@ -2,7 +2,7 @@
 title: "Índice de componentes"
 group: components
 order: 0
-summary: "Los 38 componentes descubiertos por carpeta en components/, su namespace tipado y el enlace a su página con las props exactas del manifiesto (incluye shader_surface, canvas, scene3d, 5 componentes React Bits y 3 fondos Canvas2D React Bits)."
+summary: "Los 39 componentes descubiertos por carpeta en components/, su namespace tipado y el enlace a su página con las props exactas del manifiesto (incluye native_surface, shader_surface, canvas, scene3d, 5 componentes React Bits y 3 fondos Canvas2D React Bits)."
 ---
 
 <!--
@@ -54,6 +54,7 @@ Hay dos caminos para crearlos: por el registro genérico (`ui.components().creat
 | `scroll` | Scroll | `bamboo::scroll::build / apply` | [scroll.md](scroll.md) |
 | `select` | Select | `bamboo::select::build(ui, props)` | [select.md](select.md) |
 | `shapes` | Shapes | `bamboo::shapes::build(ShapesProps)` | [shapes.md](shapes.md) |
+| `native_surface` | Native Surface | `bamboo::native_surface::build / attach(NativeSurface)` | [native_surface.md](native_surface.md) |
 | `shader_surface` | Shader Surface | `bamboo::shadersurface::build(ShaderSurfaceProps)` | [shader_surface.md](shader_surface.md) |
 | `canvas` | Canvas 2D | `bamboo::canvas::build(CanvasProps)` | [canvas.md](canvas.md) |
 | `scene3d` | Scene 3D | `bamboo::scene3d::build(Scene3DProps)` | [scene3d.md](scene3d.md) |
@@ -80,7 +81,7 @@ Hay dos caminos para crearlos: por el registro genérico (`ui.components().creat
 
 ## Componentes GPU y portados
 
-`shader_surface`, `canvas` y `scene3d` son componentes-superficie: su nodo lleva un `CustomPaintSource` (`include/bamboo/ui/custom_paint.hpp`) que el renderer compila en el batch existente o en un target offscreen y compone con `Style`. `aurora`, `tilted_card`, `shiny_text`, `count_up`, `spotlight_card`, `dot_grid`, `particles` y `waves` son ports 1:1 de React Bits (MIT + Commons Clause License Condition v1.0, Copyright (c) 2026 David Haz); cada manifiesto documenta `attribution`/`license`/`source` y ver [Portar React Bits](../guides/porting-reactbits.md).
+`native_surface`, `shader_surface`, `canvas` y `scene3d` son componentes-superficie: su nodo lleva un `CustomPaintSource` (`include/bamboo/ui/custom_paint.hpp`) que el renderer compila en el batch existente o en un target offscreen y compone con `Style`. `aurora`, `tilted_card`, `shiny_text`, `count_up`, `spotlight_card`, `dot_grid`, `particles` y `waves` son ports 1:1 de React Bits (MIT + Commons Clause License Condition v1.0, Copyright (c) 2026 David Haz); cada manifiesto documenta `attribution`/`license`/`source` y ver [Portar React Bits](../guides/porting-reactbits.md).
 
 ## Crear el tuyo
 

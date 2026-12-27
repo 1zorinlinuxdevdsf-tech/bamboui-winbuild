@@ -16,6 +16,7 @@
 
 #include "internal.hpp"
 #include "dawn/adapter_select.hpp"
+#include "dawn/shared_features.hpp"
 #include "dawn/vulkan_icd.hpp"
 
 #include <bamboo/core/log.hpp>
@@ -41,6 +42,10 @@ bool request_device(wgpu::Instance& instance, wgpu::Adapter& adapter, wgpu::Devi
                     wgpu::Queue& queue, std::string* error) {
     wgpu::DeviceDescriptor descriptor{};
     descriptor.label = "BamboUI public gpu device";
+    std::vector<wgpu::FeatureName> device_features;
+    dawn_features::append_supported_shared_features(adapter, device_features);
+    descriptor.requiredFeatures = device_features.data();
+    descriptor.requiredFeatureCount = device_features.size();
     descriptor.SetUncapturedErrorCallback(
         [](const wgpu::Device&, wgpu::ErrorType type, wgpu::StringView message) {
             BAMBOO_ERROR("gpu: device error (%d): %s", int(type),

@@ -22,6 +22,7 @@
 
 #include "../components/terminal/logic/cells/CellRuns.hpp"
 #include "../components/terminal/logic/session/TerminalSession.hpp"
+#include "../components/terminal/syntax/syntax.hpp"
 
 #include "text/text_internal.hpp"
 
@@ -145,6 +146,54 @@ void test_cells_to_runs() {
     check(bamboo::terminal::cells::box_plan(0x2554) == 0x2A, "╔ is double down+right");
 }
 
+void test_input_policy() {
+    std::printf("input policy\n");
+    bamboo::Props defaults_props;
+    const bamboo::terminal::Props defaults =
+        bamboo::terminal::syntax::from_props(defaults_props);
+    check(defaults.keyboard && defaults.pointer && defaults.clicks && defaults.motion &&
+              defaults.scroll && defaults.selection && defaults.mouse,
+          "interaction flags default to a fully interactive terminal");
+
+    bamboo::Props custom;
+    custom.set("keyboard", false)
+        .set("pointer", false)
+        .set("clicks", false)
+        .set("motion", false)
+        .set("scroll", false)
+        .set("selection", false);
+    const bamboo::terminal::Props off =
+        bamboo::terminal::syntax::from_props(custom);
+    check(!off.keyboard && !off.pointer && !off.clicks && !off.motion && !off.scroll &&
+              !off.selection,
+          "every interaction flag can be disabled independently");
+
+    bamboo::Props wheel_only;
+    wheel_only.set("scroll", false);
+    const bamboo::terminal::Props quiet_scroll =
+        bamboo::terminal::syntax::from_props(wheel_only);
+    check(quiet_scroll.clicks && quiet_scroll.selection && quiet_scroll.keyboard &&
+              !quiet_scroll.scroll,
+          "disabling only scroll keeps clicks, selection and keyboard active");
+
+    bamboo::terminal::VtParser parser(4, 12);
+    check(!parser.mouse_tracking(), "mouse tracking starts disabled");
+    check(!parser.mouse_button(1, true, 0, 0, 0),
+          "mouse reporting is silent until the CLI enables tracking");
+    parser.feed("\x1b[?1000h");
+    check(parser.mouse_tracking(), "DECSET 1000 enables mouse tracking");
+    parser.feed("\x1b[?1000l");
+    check(!parser.mouse_tracking(), "DECRST 1000 disables mouse tracking");
+    parser.feed("\x1b[?1000h");
+    const bool press_reported = parser.mouse_button(1, true, 1, 2, 0);
+    const std::string press_bytes = parser.read_output();
+    const bool release_reported = parser.mouse_button(1, false, 1, 2, 0);
+    const std::string release_bytes = parser.read_output();
+    check(press_reported && !press_bytes.empty() && release_reported &&
+              !release_bytes.empty(),
+          "a tracked click emits the xterm mouse press and release sequences");
+}
+
 void test_parser_and_pty() {
     std::printf("parser + pty\n");
     bamboo::terminal::SessionOptions options;
@@ -193,6 +242,7 @@ void test_parser_and_pty() {
 int main() {
     test_cell_layout();
     test_cells_to_runs();
+    test_input_policy();
     test_parser_and_pty();
     if (g_failures == 0) std::printf("all terminal tests passed\n");
     else std::printf("%d terminal test(s) failed\n", g_failures);

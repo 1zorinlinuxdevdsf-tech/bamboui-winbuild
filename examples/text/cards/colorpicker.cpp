@@ -35,6 +35,28 @@ Element colorpicker_card(Ui& ui) {
     props.width = 320;
     props.show_alpha = true;
     props.show_presets = true;
+    props.show_preview = true;
+    // Neutral default presets in a tidy 6-column grid; every part is optional.
+    props.style.preset_columns = 6;
+    props.style.preset_swatch_size = 22.0f;
+    // Native BamboUI styling: per-corner radii, border gradient and a layered
+    // shadow stack on the panel, plus a tighter shadow stack on the field thumb.
+    props.style.panel.corners.tl = 16.0f;
+    props.style.panel.corners.tr = 16.0f;
+    props.style.panel.corners.br = 12.0f;
+    props.style.panel.corners.bl = 12.0f;
+    props.style.panel.border_gradient =
+        colorpicker::make_gradient("primary", "#8a9a6b", 135.0f);
+    ShadowLayer soft;
+    soft.dy = 8.0f;
+    soft.blur = 22.0f;
+    soft.spread = -2.0f;
+    ShadowLayer crisp;
+    crisp.dy = 2.0f;
+    crisp.blur = 4.0f;
+    crisp.intensity = 0.8f;
+    props.style.panel.shadow_layers = std::vector<ShadowLayer>{soft, crisp};
+    props.style.gradient_thumb.shadow_layers = std::vector<ShadowLayer>{crisp};
     props.state_key = "colorpicker_demo";
 
     card.child(colorpicker::build(ui, props));

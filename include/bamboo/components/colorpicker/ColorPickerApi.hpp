@@ -24,10 +24,12 @@ class Ui;
 
 namespace bamboo::colorpicker {
 
-/// Builds the colour-picker UI. The returned Element is a self-contained
-/// control: preview square, clickable gradient area for hue/lightness selection,
-/// single alpha (opacity) slider, hex input with copy button, and preset swatches.
-/// State is host-owned via the given state_key; this component only reads/writes ui.state().
+/// Builds the colour-picker UI. The returned Element is a self-contained,
+/// theme-driven control: optional preview strip, saturation/value gradient
+/// field, hue ramp, optional alpha slider, editable hex input with a real
+/// copy-to-clipboard button and customizable preset swatches. Every part and
+/// colour can be toggled/styled through ColorPickerProps/Style. State is
+/// host-owned via state_key; this component only reads/writes ui.state().
 Element build(Ui& ui, const ColorPickerProps& props);
 
 } // namespace bamboo::colorpicker

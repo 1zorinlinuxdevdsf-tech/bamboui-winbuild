@@ -16,6 +16,7 @@
 
 #include "context.hpp"
 #include "adapter_select.hpp"
+#include "shared_features.hpp"
 #include "vulkan_icd.hpp"
 
 #include <bamboo/core/bench.hpp>
@@ -239,14 +240,13 @@ bool Context::init_device(bool vsync_) {
     {
         wgpu::DeviceDescriptor descriptor{};
         descriptor.label = "BamboUI device";
-        wgpu::FeatureName device_features[1];
-        size_t device_feature_count = 0;
+        std::vector<wgpu::FeatureName> device_features;
         if (bool(adapter.HasFeature(wgpu::FeatureName::DawnAllowUndefinedLoadStoreOp))) {
-            device_features[device_feature_count++] =
-                wgpu::FeatureName::DawnAllowUndefinedLoadStoreOp;
+            device_features.push_back(wgpu::FeatureName::DawnAllowUndefinedLoadStoreOp);
         }
-        descriptor.requiredFeatures = device_features;
-        descriptor.requiredFeatureCount = device_feature_count;
+        dawn_features::append_supported_shared_features(adapter, device_features);
+        descriptor.requiredFeatures = device_features.data();
+        descriptor.requiredFeatureCount = device_features.size();
         WGPUDawnCacheDeviceDescriptor cache_desc{};
         std::string cache_isolation_key;
         if (setup_pipeline_cache(cache_desc, cache_isolation_key)) {

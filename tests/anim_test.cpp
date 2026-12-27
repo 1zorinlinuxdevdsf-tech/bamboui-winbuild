@@ -416,12 +416,10 @@ void test_headless_and_wiring() {
         "button", live_ui, Props{}.set("value", "Hola"));
     check(button.valid(), "button builds live through the registry");
     const Node& bn = live_frame.node(button.id());
-    check(bn.hover_clip == "global/transition/hover_soft",
-          "button opts into hover style transition from manifest");
-    check(!bn.motion_key.empty(), "button hover motion attached");
-    check(!bn.motion_press_key.empty(), "button press motion attached");
-    check(!bn.motion_click_key.empty(), "button click motion attached");
-    check(bn.motion_on_click, "button click motion is active");
+    check(bn.hover_clip.empty() && bn.motion_key.empty() &&
+              bn.motion_press_key.empty() && bn.motion_click_key.empty() &&
+              !bn.motion_on_click,
+          "manifest animations are not wired automatically on component creation");
 
     fake += 0.07;
     const float mixed = live_ui.anim().mix("button", "global/transition/hover_soft",
@@ -434,15 +432,31 @@ void test_headless_and_wiring() {
                                   0.0f, 1.0f, hover_start),
                1.0f, "scope guard rejects foreign clip");
 
-    // Secondary general slot: input has hover (primary) + enter (alt).
+    // Text and inputs stay still until the host asks for a clip through the
+    // animation API; manifest roles are data, not automatic triggers.
     Element input = live_ui.components().create(
         "input", live_ui,
         Props{}.set("name", "wiring_input").set("value", "").set("placeholder", "x"));
     check(input.valid(), "input builds live through the registry");
     const Node& in_node = live_frame.node(input.id());
-    check(!in_node.motion_key.empty() && !in_node.motion_alt_key.empty(),
-          "input wires hover in primary slot and enter in secondary slot");
-    check(in_node.motion_on_hover, "input hover follows the pointer");
+    check(in_node.motion_key.empty() && in_node.motion_alt_key.empty() &&
+              !in_node.motion_on_hover,
+          "input does not auto-attach hover or enter clips");
+
+    Element label = live_ui.components().create(
+        "text", live_ui, Props{}.set("value", "Quiet label").set("size", 13.0));
+    check(label.valid(), "text builds live through the registry");
+    const Node& label_node = live_frame.node(label.id());
+    check(label_node.motion_key.empty() && label_node.motion_alt_key.empty(),
+          "text does not auto-start entrance or breathing loops");
+
+    // Explicit opt-in through the public API still works for any manifest role.
+    const std::string enter_clip(live_ui.components().animation("text", "enter"));
+    check(!enter_clip.empty(), "manifest enter role stays available to callers");
+    anim::motion_enter(live_ui, label, "text", "enter", enter_clip);
+    const Node& animated_label = live_frame.node(label.id());
+    check(!animated_label.motion_key.empty(),
+          "explicit motion_enter attaches the clip when the host asks");
 
     // State clip consumed by slider builder: thumb glides and hover/press wires.
     Element slider = live_ui.components().create(

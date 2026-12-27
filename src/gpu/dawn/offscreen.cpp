@@ -16,6 +16,7 @@
 
 #include "adapter_select.hpp"
 #include "offscreen.hpp"
+#include "shared_features.hpp"
 #include "vulkan_icd.hpp"
 
 #include <bamboo/core/log.hpp>
@@ -23,6 +24,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <string_view>
+#include <vector>
 
 namespace bamboo::gpu {
 
@@ -32,6 +34,10 @@ bool requestDevice(wgpu::Instance& instance, wgpu::Adapter& adapter,
                    wgpu::Device& out, wgpu::Queue& queue) {
     wgpu::DeviceDescriptor descriptor{};
     descriptor.label = "BamboUI offscreen device";
+    std::vector<wgpu::FeatureName> device_features;
+    dawn_features::append_supported_shared_features(adapter, device_features);
+    descriptor.requiredFeatures = device_features.data();
+    descriptor.requiredFeatureCount = device_features.size();
     descriptor.SetUncapturedErrorCallback(
         [](const wgpu::Device&, wgpu::ErrorType type, wgpu::StringView message) {
             std::string_view text = message;

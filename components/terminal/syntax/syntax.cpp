@@ -30,12 +30,23 @@ Props from_props(const bamboo::Props& props) {
     out.font_size = static_cast<float>(props.number("font_size", out.font_size));
     out.line_height = static_cast<float>(props.number("line_height", out.line_height));
     out.padding = static_cast<float>(props.number("padding", out.padding));
+    out.radius = static_cast<float>(props.number("radius", out.radius));
+    out.radius_tl = static_cast<float>(props.number("radius_tl", out.radius_tl));
+    out.radius_tr = static_cast<float>(props.number("radius_tr", out.radius_tr));
+    out.radius_br = static_cast<float>(props.number("radius_br", out.radius_br));
+    out.radius_bl = static_cast<float>(props.number("radius_bl", out.radius_bl));
     out.cols = static_cast<int>(props.number("cols", out.cols));
     out.rows = static_cast<int>(props.number("rows", out.rows));
     out.scrollback = static_cast<int>(props.number("scrollback", out.scrollback));
     out.copy_on_select = props.boolean("copy_on_select", out.copy_on_select);
     out.mouse = props.boolean("mouse", out.mouse);
     out.ime_enabled = props.boolean("ime_enabled", out.ime_enabled);
+    out.keyboard = props.boolean("keyboard", out.keyboard);
+    out.pointer = props.boolean("pointer", out.pointer);
+    out.clicks = props.boolean("clicks", out.clicks);
+    out.motion = props.boolean("motion", out.motion);
+    out.scroll = props.boolean("scroll", out.scroll);
+    out.selection = props.boolean("selection", out.selection);
 
     const std::string cursor = props.string("cursor", "block");
     if (cursor == "bar") out.cursor = CursorStyle::Bar;
@@ -45,6 +56,7 @@ Props from_props(const bamboo::Props& props) {
     out.font_size = std::max(1.0f, out.font_size);
     out.line_height = std::max(0.5f, out.line_height);
     out.padding = std::max(0.0f, out.padding);
+    out.radius = std::max(0.0f, out.radius);
     out.cols = std::max(0, out.cols);
     out.rows = std::max(0, out.rows);
     out.scrollback = std::max(0, out.scrollback);

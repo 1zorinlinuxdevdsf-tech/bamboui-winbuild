@@ -126,6 +126,6 @@ void schedule_virtual_measure(Ui& ui, std::string key, std::string prefix, std::
 // Type color for a callout name ("note", "warning", …).
 Color callout_color(const std::string& type, const Theme& theme);
 std::string_view callout_title(const std::string& type);
-std::string_view callout_icon(const std::string& type);
+std::string callout_icon(const std::string& type);
 
 } // namespace bamboo::markdown::ui

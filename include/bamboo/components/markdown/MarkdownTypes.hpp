@@ -93,6 +93,9 @@ struct Parts {
     std::array<PartFn, 6> heading{};   // heading[0] = h1
     PartFn quote;
     PartFn callout;                    // every callout box
+    PartFn callout_head;               // callout header row (icon + title + chevron)
+    PartFn callout_icon;               // callout icon box
+    PartFn callout_title;              // callout title text
     std::map<std::string, PartFn, std::less<>> callout_type; // "warning", "tip", ...
     PartFn code_block;                 // the framed box
     PartFn code_header;                // language label + copy button row
@@ -182,6 +185,15 @@ struct ViewProps {
     bool highlight = true;      // built-in code highlighting
     bool show_properties = true; // render frontmatter as a properties box
     bool footnotes_section = true;
+    // Callout header icons. false hides the leading icon on every callout;
+    // leave it true to use the built-in vector icons or resolve_callout_icon.
+    bool callout_icons = true;
+    // Per-type callout icon override. When set it is consulted for every
+    // callout type instead of the built-in icon table: return a raw
+    // "<svg ...>…</svg>" string (tinted with the callout accent), a short
+    // glyph string, or an empty string to render that callout without an
+    // icon. Called only when callout_icons is true.
+    std::function<std::string(std::string_view type)> resolve_callout_icon;
     float code_max_height = 0.0f; // > 0 scrolls long code blocks
     int embed_depth = 3;          // ![[note]] recursion limit
 
@@ -201,6 +213,9 @@ struct ViewProps {
     // its own buffer and the next frame parses it. Without on_edit, editing
     // is a no-op.
     bool editing = false;
+    // Hint shown above the document while editing is enabled. Empty hides it.
+    std::string edit_hint = "Click a block to edit it";
+    std::string edit_hint_active = "Editing source \u00b7 Esc to return to the view";
     std::function<void(uint32_t begin, uint32_t end, std::string_view text)> on_edit;
 
     // Every link click. Return true when handled; false falls back to the

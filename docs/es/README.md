@@ -55,7 +55,7 @@ int main() {
 2. **Primera ventana** — [Quick start](getting-started/quickstart.md): el `main.cpp` mínimo y qué hace cada línea.
 3. **Primera app real** — [Tu primera app](getting-started/your-first-app.md): un contador con slider y switch controlados desde el estado del host.
 4. **Layout** — [Layout](guides/layout.md): `div()`, `row()`, `col()`, flex, block y grid sin salir de `Element`.
-5. **Componentes** — [Índice de componentes](components/README.md): los 35 componentes descubiertos por carpeta, con sus props exactas.
+5. **Componentes** — [Índice de componentes](components/README.md): los 39 componentes descubiertos por carpeta, con sus props exactas.
 
 ## Mapa de la documentación
 
@@ -98,6 +98,7 @@ int main() {
 | [Instancing con AA analítico](guides/instanced-aa.md) | API pública `bamboo::gpu::InstancedShapes`/`AaInstanceList` + `shaders/instanced_shapes.wgsl`: cobertura SDF + `fwidth`, formas (rect redondeado, elipse, cápsula, arco, polígono ≤8, triángulo), gradientes/clip, sin allocs en régimen e integración Canvas2D. |
 | [Canvas 2D](guides/canvas-2d.md) | API imperativa `Canvas2D`, compilación al batch SDF / instancing AA analítico / triángulos / glifos / imágenes, presets JSON y componente `canvas`. |
 | [Scene 3D](guides/scene-3d.md) | Módulo `scene3d` sobre `bamboo::gpu`: mallas, cámara, luces, depth, materiales custom, instancing y `scenes/*.json`. |
+| [Superficies nativas](guides/native-surfaces.md) | Incrusta plugins nativos externos (.so/.dll/.dylib) como nodos: ABI C `bamboo_native_plugin_query`, `NativeModule`/`NativeSurface`, PIXELS, SHARED_TEXTURE (DMA-BUF/EGLImage/DXGI/IOSurface), PRIMITIVES a Canvas2D, API GPU_COMMANDS C, entrada/IME/foco, importación/fallback de texturas compartidas y componente `native_surface`. |
 | [Efectos post-proceso](guides/custom-effects.md) | `shaders/effects/<id>/effect.json`, pases WGSL ping-pong, `PostEffectChain` y CRT/dither/bloom. |
 | [Portar React Bits](guides/porting-reactbits.md) | Réplicas 1:1 de 8 fondos y 5 componentes React Bits, fuentes exactas, defaults reales, licencia MIT + Commons Clause v1.0, mapeos y límites. |
 | [Imágenes, iconos y formas](guides/images-icons-shapes.md) | `imagecontainer`, `gifviewer`, el pack de iconos SVG, `shapes` y blur de fondo. |
@@ -111,7 +112,7 @@ int main() {
 
 | Documento | Qué cubre |
 | --- | --- |
-| [Índice de componentes](components/README.md) | Los 35 ids de `components/*/data/component.json`, su namespace tipado y su página. |
+| [Índice de componentes](components/README.md) | Los 39 ids de `components/*/data/component.json`, su namespace tipado y su página. |
 | [Crear un componente](components/creating-a-component.md) | El contrato de carpeta `data/api/syntax/logic/ui`, el manifiesto y el entry C. |
 | Una página por componente (`components/<id>.md`) | Props exactas del manifiesto (tipo y default), API tipada mínima y ejemplo real de `examples/text/cards/`. |
 

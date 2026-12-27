@@ -71,6 +71,8 @@ int main() {
 
 `include/bamboo/core/app.hpp` defines it. The default fields are a title `"BamboUI"`, 900×600, `vsync = false` (mailbox presentation when the surface offers it: no scroll judder), and `native_titlebar = true`. With `native_titlebar = false` the window is frameless and the `titlebar` component draws your own bar.
 
+The window size is constrained with `size_limits` (`WindowSizeLimits` in `include/bamboo/core/window_limits.hpp`): `min_width`, `min_height`, `max_width` and `max_height`, where `0` means "no limit" (mapped to `GLFW_DONT_CARE`). The default is a 320×200 minimum with no maximum; `WindowSizeLimits::fixed(w, h)` locks the size and `unlimited()` removes all limits. The same limits apply to the initial size, native resizing and manual/frameless resizing, and can be updated at runtime with `Ui::set_window_size_limits`.
+
 An empty `font_path` means embedded Inter plus system fallback; with a TTF/OTF path you force your default font.
 
 ### The theme — `Theme`

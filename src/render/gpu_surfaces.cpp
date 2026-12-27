@@ -28,6 +28,9 @@
 
 #include <bamboo/components/shader_surface/ShaderSurfaceApi.hpp>
 #include <bamboo/components/scene3d/Scene3DApi.hpp>
+#include <bamboo/native/NativeSurface.hpp>
+#include <bamboo/gpu/CommandEncoder.hpp>
+#include <bamboo/gpu/SharedTexture.hpp>
 #include <bamboo/scene3d/SceneRenderer.hpp>
 #include <bamboo/core/bench.hpp>
 #include <bamboo/core/log.hpp>
@@ -502,6 +505,253 @@ void Renderer::execute_custom_surface_op(const BlurOp& op, wgpu::CommandEncoder&
             wgpu::RenderPassEncoder pass = encoder.BeginRenderPass(&rp);
             pass.End();
         }
+    } else if (source->kind() == CustomPaintKind::NativeSurface) {
+        const auto& ns = static_cast<const native::NativeSurface&>(*source);
+        if (ns.failed()) return;
+        const native::NativeSurfaceMode frame_mode = ns.frame_mode();
+        if (frame_mode == native::NativeSurfaceMode::Primitives ||
+            frame_mode == native::NativeSurfaceMode::Auto) {
+            return;
+        }
+        key = "ns:" + std::to_string(op.node_id) + ":" +
+              std::to_string(reinterpret_cast<uintptr_t>(source));
+        auto& entry = m_custom_targets[key];
+        entry.last_used_frame = m_surface_frame;
+        entry_ptr = &entry;
+
+        auto make_error_texture = [&]() {
+            if (entry.texture.valid() && entry.width == 1 && entry.height == 1 &&
+                entry.native_texture_format == 0) {
+                return;
+            }
+            bamboo::gpu::TextureDesc td;
+            td.width = 1;
+            td.height = 1;
+            td.format = bamboo::gpu::TextureFormat::RGBA8Unorm;
+            td.usage = bamboo::gpu::TextureUsage::TextureBinding |
+                       bamboo::gpu::TextureUsage::CopyDst;
+            td.label = "bamboo native surface error";
+            entry.texture = m_gpu->create_texture(td);
+            if (!entry.texture.valid()) {
+                entry.failed = true;
+                return;
+            }
+            const std::array<uint8_t, 4> pixel{
+                op.custom_error_color.r, op.custom_error_color.g,
+                op.custom_error_color.b,
+                uint8_t(float(op.custom_error_color.a) * 0.55f)};
+            m_gpu->write_texture(entry.texture, pixel, 4, 1, 1);
+            entry.view = m_gpu->create_view(entry.texture);
+            entry.raw_texture = gpubridge::texture(entry.texture);
+            entry.raw_view = gpubridge::view(entry.view);
+            entry.width = 1;
+            entry.height = 1;
+            entry.native_texture_format = 0;
+            entry.native_shared.reset();
+            entry.native_shared_serial = 0;
+            entry.native_serial = 0;
+            entry.composite_bg = wgpu::BindGroup();
+            entry.composite_bg_generation = 0;
+            entry.failed = false;
+        };
+
+        auto ensure_pixel_texture = [&](uint32_t tw, uint32_t th,
+                                        bamboo::gpu::TextureFormat fmt) -> bool {
+            const uint32_t fmt_code = uint32_t(fmt) + 1;
+            if (entry.texture.valid() && entry.width == tw && entry.height == th &&
+                entry.native_texture_format == fmt_code) {
+                return true;
+            }
+            bamboo::gpu::TextureDesc td;
+            td.width = tw;
+            td.height = th;
+            td.format = fmt;
+            td.usage = bamboo::gpu::TextureUsage::TextureBinding |
+                       bamboo::gpu::TextureUsage::CopyDst |
+                       bamboo::gpu::TextureUsage::CopySrc;
+            td.label = "bamboo native surface pixels";
+            entry.texture = m_gpu->create_texture(td);
+            if (!entry.texture.valid()) return false;
+            entry.view = m_gpu->create_view(entry.texture);
+            if (!entry.view.valid()) return false;
+            entry.raw_texture = gpubridge::texture(entry.texture);
+            entry.raw_view = gpubridge::view(entry.view);
+            entry.width = tw;
+            entry.height = th;
+            entry.native_texture_format = fmt_code;
+            entry.native_serial = 0;
+            entry.native_shared.reset();
+            entry.native_shared_serial = 0;
+            entry.composite_bg = wgpu::BindGroup();
+            entry.composite_bg_generation = 0;
+            entry.failed = false;
+            return true;
+        };
+
+        if (frame_mode == native::NativeSurfaceMode::Pixels) {
+            const native::NativePixelFrameView& pf = ns.pixel_frame();
+            if (!pf.pixels || pf.width == 0 || pf.height == 0) {
+                make_error_texture();
+            } else {
+                const bamboo::gpu::TextureFormat fmt =
+                    pf.pixel_format == BAMBOO_NATIVE_PIXEL_BGRA8_UNORM
+                        ? bamboo::gpu::TextureFormat::BGRA8Unorm
+                        : bamboo::gpu::TextureFormat::RGBA8Unorm;
+                if (!ensure_pixel_texture(pf.width, pf.height, fmt)) {
+                    entry.failed = true;
+                    if (!entry.logged_error) {
+                        entry.logged_error = true;
+                        BAMBOO_ERROR("native_surface '%s': cannot create pixel texture %ux%u",
+                                     ns.metadata().id.c_str(), pf.width, pf.height);
+                    }
+                } else {
+                    if (entry.native_serial != ns.frame_serial()) {
+                        // Dawn's texture upload path expects a 256-byte aligned
+                        // row stride on most backends; repack from the plugin's
+                        // arbitrary stride into a tight aligned staging buffer.
+                        const uint32_t tight_row = pf.width * 4u;
+                        const uint32_t aligned_row = ((tight_row + 255u) / 256u) * 256u;
+                        std::vector<uint8_t> staging(size_t(aligned_row) * pf.height);
+                        for (uint32_t y = 0; y < pf.height; ++y) {
+                            std::memcpy(staging.data() + size_t(y) * aligned_row,
+                                        pf.pixels + size_t(y) * pf.bytes_per_row,
+                                        tight_row);
+                        }
+                        m_gpu->write_texture(
+                            entry.texture,
+                            std::span<const uint8_t>(staging.data(), staging.size()),
+                            aligned_row, pf.width, pf.height);
+                        entry.native_serial = ns.frame_serial();
+                    }
+                    entry.logged_error = false;
+                    entry.failed = false;
+                }
+            }
+        } else if (frame_mode == native::NativeSurfaceMode::SharedTexture) {
+            bool ok = false;
+            const uint64_t fserial = ns.frame_serial();
+            if (ns.has_shared_texture()) {
+                if (!entry.native_shared || entry.native_shared_serial != fserial) {
+                    std::string import_error;
+                    bamboo::gpu::SharedTexture imported =
+                        m_gpu->import_shared_texture(ns.shared_texture(), &import_error);
+                    if (!imported.valid()) {
+                        if (!entry.logged_error) {
+                            entry.logged_error = true;
+                            BAMBOO_ERROR("native_surface '%s': shared texture import failed: %s",
+                                         ns.metadata().id.c_str(),
+                                         import_error.empty() ? imported.error().c_str()
+                                                              : import_error.c_str());
+                        }
+                        if (ns.metadata().supports(native::NativeSurfaceMode::Pixels)) {
+                            ns.fallback_to_pixels();
+                        }
+                    } else {
+                        entry.native_shared =
+                            std::make_shared<bamboo::gpu::SharedTexture>(std::move(imported));
+                        entry.native_shared_serial = fserial;
+                        entry.raw_texture =
+                            gpubridge::texture(entry.native_shared->texture());
+                        entry.raw_view = gpubridge::view(entry.native_shared->view());
+                        entry.width = entry.native_shared->width();
+                        entry.height = entry.native_shared->height();
+                        entry.native_texture_format =
+                            uint32_t(entry.native_shared->format()) + 1;
+                        entry.composite_bg = wgpu::BindGroup();
+                        entry.composite_bg_generation = 0;
+                        entry.logged_error = false;
+                    }
+                }
+                if (entry.native_shared) {
+                    if (!entry.native_shared->in_access() &&
+                        !entry.native_shared->begin_access()) {
+                        if (!entry.logged_error) {
+                            entry.logged_error = true;
+                            BAMBOO_ERROR("native_surface '%s': shared texture begin_access failed: %s",
+                                         ns.metadata().id.c_str(),
+                                         entry.native_shared->error().c_str());
+                        }
+                    } else {
+                        m_pending_native_shared_textures.push_back(entry.native_shared);
+                        ok = true;
+                    }
+                }
+            }
+            if (!ok) make_error_texture();
+        } else if (frame_mode == native::NativeSurfaceMode::GpuCommands) {
+            const uint32_t max_dim = m_gpu->limits().max_offscreen_dimension;
+            target_w = std::uint32_t(std::lround(box.w * scale));
+            target_h = std::uint32_t(std::lround(box.h * scale));
+            target_w = std::clamp(target_w, 1u, max_dim);
+            target_h = std::clamp(target_h, 1u, max_dim);
+            if (!entry.native_target.valid()) {
+                entry.native_target = m_gpu->create_offscreen_target(
+                    target_w, target_h, bamboo::gpu::TextureFormat::RGBA8Unorm, false);
+            } else if (entry.native_target.width() != target_w ||
+                       entry.native_target.height() != target_h) {
+                if (!m_gpu->resize_offscreen_target(entry.native_target, target_w,
+                                                    target_h)) {
+                    entry.native_target = bamboo::gpu::OffscreenTarget{};
+                }
+            }
+            if (!entry.native_target.valid()) {
+                entry.failed = true;
+                if (!entry.logged_error) {
+                    entry.logged_error = true;
+                    BAMBOO_ERROR("native_surface '%s': cannot create GPU target %ux%u",
+                                 ns.metadata().id.c_str(), target_w, target_h);
+                }
+                return;
+            }
+            if (!entry.native_raw_view ||
+                entry.width != target_w || entry.height != target_h) {
+                entry.native_raw_view =
+                    gpubridge::view(entry.native_target.color_view());
+                entry.raw_texture =
+                    gpubridge::texture(entry.native_target.color_texture());
+                entry.raw_view = entry.native_raw_view;
+                entry.width = target_w;
+                entry.height = target_h;
+                entry.native_texture_format = 0;
+                entry.native_shared.reset();
+                entry.composite_bg = wgpu::BindGroup();
+                entry.composite_bg_generation = 0;
+            }
+            std::string gpu_error;
+            bool ok = false;
+            auto gpu_encoder = m_gpu->create_command_encoder();
+            if (gpu_encoder) {
+                ok = ns.render_gpu(*m_gpu, *gpu_encoder, entry.native_target, target_w,
+                                   target_h, op.custom_time, &gpu_error);
+                m_gpu->submit(*gpu_encoder);
+            } else {
+                gpu_error = "cannot create command encoder";
+            }
+            if (!ok) {
+                if (!entry.logged_error) {
+                    entry.logged_error = true;
+                    BAMBOO_ERROR("native_surface '%s': %s", ns.metadata().id.c_str(),
+                                 gpu_error.empty() ? "render_gpu failed" : gpu_error.c_str());
+                }
+                entry.failed = true;
+                if (auto clear_encoder = m_gpu->create_command_encoder()) {
+                    bamboo::gpu::RenderPassDesc rpd;
+                    rpd.color_load = bamboo::gpu::LoadOp::Clear;
+                    rpd.clear = {float(op.custom_error_color.r) / 255.0f,
+                                 float(op.custom_error_color.g) / 255.0f,
+                                 float(op.custom_error_color.b) / 255.0f, 0.55f};
+                    auto pass = clear_encoder->begin_render_pass(entry.native_target, rpd);
+                    pass.end();
+                    m_gpu->submit(*clear_encoder);
+                }
+            } else {
+                entry.logged_error = false;
+                entry.failed = false;
+            }
+        } else {
+            return;
+        }
+        if (entry.raw_view == nullptr) return;
     } else {
         return;
     }
@@ -541,6 +791,10 @@ void Renderer::execute_custom_surface_op(const BlurOp& op, wgpu::CommandEncoder&
     if (op.custom_source && op.custom_source->kind() == CustomPaintKind::ShaderSurface) {
         const auto& sstate = static_cast<const shadersurface::ShaderSurfaceState&>(*op.custom_source);
         if (sstate.manifest() && sstate.manifest()->premultiplied) inst.xform[1] = 1.0f;
+    } else if (op.custom_source &&
+               op.custom_source->kind() == CustomPaintKind::NativeSurface) {
+        if (static_cast<const native::NativeSurface&>(*op.custom_source).premultiplied())
+            inst.xform[1] = 1.0f;
     }
     if (op.custom_has_xform) {
         if (project_surface_quad(inst.quad0, inst.quad1, inst.quadw, box, op.custom_xform)) {

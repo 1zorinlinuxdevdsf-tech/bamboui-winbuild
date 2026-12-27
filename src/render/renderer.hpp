@@ -23,6 +23,7 @@
 #include <bamboo/gpu/Resources.hpp>
 #include <bamboo/gpu/InstancedShapes.hpp>
 #include <bamboo/gpu/OffscreenTarget.hpp>
+#include <bamboo/gpu/SharedTexture.hpp>
 #include <bamboo/ui/custom_paint.hpp>
 #include <deque>
 #include <limits>
@@ -530,8 +531,19 @@ private:
         bamboo::gpu::OffscreenTarget scene_target;
         bamboo::gpu::TextureView scene_color_view;
         wgpu::TextureView scene_raw_view;
+        // NativeSurface: pixel/shared texture cache serial and GPU_COMMANDS
+        // offscreen target (host-owned, RGBA8Unorm, reused while size matches).
+        bamboo::gpu::OffscreenTarget native_target;
+        wgpu::TextureView native_raw_view;
+        std::shared_ptr<bamboo::gpu::SharedTexture> native_shared;
+        uint64_t native_serial = 0;
+        uint64_t native_shared_serial = 0;
+        uint32_t native_texture_format = 0;
     };
     std::unordered_map<std::string, CustomSurfaceTarget> m_custom_targets;
+    // Shared textures accessed by NativeSurface during this frame; end_access()
+    // runs after the frame's command buffer is submitted.
+    std::vector<std::shared_ptr<bamboo::gpu::SharedTexture>> m_pending_native_shared_textures;
     std::shared_ptr<bamboo::scene3d::SceneRenderer> m_scene_renderer;
 
     // Data-driven post effect chain resources.

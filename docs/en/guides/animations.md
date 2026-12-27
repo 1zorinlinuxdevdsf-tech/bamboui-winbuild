@@ -48,7 +48,7 @@ System principle: **no time, curve, or value lives in C++**. Every clip is a JSO
 ```
 
 - `id` follows the scope/role/name convention, and `scope` must match its prefix; `target` is who may play it (asterisk for anyone, or the id of a single component).
-- `trigger` (optional in the parser, mandatory in the tree's clips) declares the trigger: `hover`, `press`, `click`, `toggle`, `loop`, `enter`, `exit`, `state`, or `manual`. Canonical roles `hover`, `hover_transition`, `press`, `click`, `toggle`, `loop`, and `enter` are wired automatically by the registry; the rest are consumed by the component or host.
+- `trigger` (optional in the parser, mandatory in the tree's clips) declares the trigger: `hover`, `press`, `click`, `toggle`, `loop`, `enter`, `exit`, `state`, or `manual`. Manifest bindings are data only: creating a component never starts a clip by itself. Call the component or animation API explicitly when motion is wanted.
 - `description` and `inspiration` are data metadata: the gallery and catalog read them from JSON (no name lists in C++). `inspiration` stores label and link of the real source that inspired the clip.
 - `at` is in milliseconds. Without `duration_ms`, the last key sets duration; with it, the whole timeline rescales preserving shape and easings.
 - **Closed easing vocabulary** (`src/anim/clip.cpp`): `linear`; families `in_quad`, `out_quad`, `in_out_quad`, `in_cubic`, `out_cubic`, `in_out_cubic`, `in_quart`, `out_quart`, `in_out_quart`, `in_quint`, `out_quint`, `in_out_quint`, `in_sine`, `out_sine`, `in_out_sine`, `in_expo`, `out_expo`, `in_out_expo`, `in_circ`, `out_circ`, `in_out_circ`, `in_back`, `out_back`, `in_out_back`, `in_elastic`, `out_elastic`, `in_out_elastic`, `in_bounce`, `out_bounce`, `in_out_bounce`; and two normalized damped springs `spring_soft` and `spring_snappy` (0 at u=0, exactly 1 at u=1, with intermediate overshoot). Any unknown name falls back to identity. The `t` channel is the progress curve; `linear` is already an explicit name.
@@ -118,37 +118,47 @@ requirement; see the [decision guide](paint-only-guide.md). State clips
 sampled in `build()` (switch/checkbox) keep requesting rebuild while
 active: it is a known limit of this branch.
 
-## Manifest roles and generic wiring
+## Manifest roles and explicit opt-in
 
-`ComponentRegistry::create()` applies, right after the builder, the canonical
-`animations` roles in `component.json` via
-`src/anim/wiring.cpp`:
+`component.json` only maps roles to clip ids; it does not start anything.
+Creating a component through `ComponentRegistry::create()` (or any typed
+builder) never attaches `enter`, `loop`, `hover`, `press`, `click` or `toggle`
+clips on its own. Text does not fade-rise or breathe, inputs do not slide in,
+and buttons keep their static hover style unless the app asks for motion
+through the animation API.
 
-- `hover` → if the clip has paint channels (`offset_x`, `offset_y`,
-  `scale`, `opacity`) it connects to the pointer (primary slot); if it only has
-  `t` and the node declares `hover_style`, it is used as hover transition.
-- `hover_transition` → `Element::hover_transition(clip)`.
-- `press` → press slot (active while the pointer is pressed over the
-  node or an ancestor/descendant, or dragging a splitter/drag).
-- `click` / `toggle` → click slot: one-pass pulse (`snap 0` +
-  `target 1` after each click) or target alternate.
-- `loop` → paint-only loop (respects `paint_hz`); `enter` → one 0→1 pass
-  on first build. If a clip is already in the primary slot, `enter`/`loop`
-  use the secondary slot (`motion_alt_key`), so a component can
-  have hover + entrance, or entrance + loop, at once.
+To play a manifest role explicitly, resolve the clip with
+`ui.components().animation(component, role)` and call the public helpers from
+`<bamboo/anim/Motion.hpp>` (or `ui.anim()` directly):
 
-Non-canonical roles (`state`, `caret`, `caret_line`, `caret_loop`,
-`menu_drop`, `hover_thumb`, `press_thumb`, `hover_dots`, `press_dot`,
-`press_capsule`, `btn_hover`, `exit`) are read by the component itself with
-`ui.components().animation(comp, role)` and played with `anim().step`,
-`anim().play`, or the public helpers from `<bamboo/anim/Motion.hpp>`:
-`motion_hover`, `motion_press`, `motion_click`, `motion_loop`,
-`motion_enter`, and `motion_manual`. Thus slider moves its thumb with
-`slider/state/thumb_glide`, code editor pulses the caret with
+```cpp
+const std::string enter_clip(ui.components().animation("input", "enter"));
+anim::motion_enter(ui, field, "input", "enter", enter_clip);
+
+const std::string hover_clip(ui.components().animation("input", "hover"));
+anim::motion_hover(ui, field, "input", "hover", hover_clip);
+```
+
+- `motion_hover` → primary paint slot; follows the pointer over the node.
+- `motion_press` → press slot (active while the pointer is pressed over the
+  node or an ancestor/descendant, or while dragging a splitter).
+- `motion_click` → one-shot click pulse (pass `toggle = true` for alternate
+  targets).
+- `motion_loop` / `motion_enter` → looping or one-pass 0→1 paint motion; a
+  node can carry both a general clip and a hover/press/click slot.
+- `anim().step` / `anim().play` → state or custom clips sampled by the
+  component on rebuild.
+- `anim().play_css` / `motion_manual` → CSS v2 clips or host-driven playback.
+
+Some components use that same API internally for their own functional state:
+slider moves its thumb with `slider/state/thumb_glide`, checkbox and switch
+travel their state clips through `anim().step`, code editor moves the caret
+with `code_editor/state/caret` and pulses it with
 `code_editor/loop/caret_pulse`, select unfolds its panel with
 `select/enter/menu_drop`, resize interpolates its dots with
 `resize/feedback/hover`, and titlebar applies `titlebar/feedback/btn_hover` to
-its window buttons. Global clips without a manifest role
+its window buttons. These run because the component code requested them, not
+because a manifest declared them. Global clips without a manifest role
 (`global/enter/fade_up`, `global/feedback/shake`, `global/loop/breathe`…)
 are played from code or from the gallery.
 
@@ -214,7 +224,7 @@ cadence, so the loop does not wake extra frames.
 ## Adding a new clip
 
 1. Create `animations/<scope>/<name>.json` (a single file) with `id`, `schema`, `scope`, `target`, `role`, `trigger`, `description`, `inspiration`, `tick_rate`, and `keys`/`channels` (v1), or `"schema": 2` with `keyframes` + `animation` (v2, see [css-animations.md](css-animations.md); you can also generate the JSON with `bamboo_anim_css2json`). If it is a loop, mark `"loop": true` (and optionally `paint_hz`); if it is entrance/exit/pulse/loop direct in v1, `"direct": true`.
-2. Link it where needed: the `animations` block of the component's `component.json`. A canonical role (`hover`, `press`, `click`, `toggle`, `loop`, `enter`) is wired by itself; a specific one (`state`, `caret_loop`, `menu_drop`…) is read by the component with `ui.components().animation()`.
+2. Link it where needed: the `animations` block of the component's `component.json`. Nothing plays automatically; read the role with `ui.components().animation()` and trigger it from the component or app through `<bamboo/anim/Motion.hpp>` or `ui.anim()`.
 3. Rebuild: the table regenerates and the clip takes effect. `cmake/BambooAnims.cmake` validates unique id, scope prefix, known trigger, non-empty description, and presence of `keys`/`channels` in schema 1 or `keyframes` (non-empty object) + `animation` (object or string) in schema 2; `tests/anim_test.cpp` validates parsing, manifests, catalog, and playback, and `tests/anim_css_test.cpp` covers timing functions, keyframes, composition, transitions, converter, embedded clips, and CSS runtime.
 
 The `examples/anim_gallery/` gallery (`bamboo_anim_gallery_example`) walks

@@ -97,6 +97,21 @@
 namespace bamboo {
 
 namespace {
+
+int glfw_size_limit(int value) {
+    return value > 0 ? value : GLFW_DONT_CARE;
+}
+
+// Single place that translates bamboo's 0 = "no limit" convention to GLFW's
+// GLFW_DONT_CARE and forwards the limits to the native window/WM.
+void apply_window_size_limits(GLFWwindow* window, const WindowSizeLimits& limits) {
+    if (!window) return;
+    const WindowSizeLimits n = limits.normalized();
+    glfwSetWindowSizeLimits(window, glfw_size_limit(n.min_width),
+                            glfw_size_limit(n.min_height), glfw_size_limit(n.max_width),
+                            glfw_size_limit(n.max_height));
+}
+
 std::function<void()> g_signal_hook;
 std::function<void(const SignalBase*)> g_signal_source_hook;
 
@@ -224,7 +239,12 @@ struct AppState final : Ui {
         std::string title{};
         int width = 0;
         int height = 0;
+        WindowSizeLimits size_limits{};
     } m_applied_window;
+
+    // Effective window size constraints. The single source of truth for the
+    // native window hints and the manual/frameless resize clamp.
+    WindowSizeLimits m_window_size_limits = WindowSizeLimits::defaults();
 
     // Editable buffer model shared with the IME helper layer (text, caret,
     // overwrite, undo/redo history, preedit). Selection lives in Frame.
@@ -703,10 +723,10 @@ struct AppState final : Ui {
 
     // Absolute window geometry for a root-space resize pointer position,
     // always recomputed from the grab anchor (never accumulated per event).
+    // Both minimum and maximum limits come from the same constraint object the
+    // native window uses, so frameless resize cannot drift below/above them.
     void window_resize_target(double root_x, double root_y, int& new_x, int& new_y,
                               int& new_w, int& new_h) const {
-        const int min_w = 320;
-        const int min_h = 200;
         const double dx = root_x - m_window_resize_start_cursor_x;
         const double dy = root_y - m_window_resize_start_cursor_y;
         const int e = m_window_resize_edges_active;
@@ -714,24 +734,59 @@ struct AppState final : Ui {
         new_y = m_window_resize_start_y;
         new_w = m_window_resize_start_w;
         new_h = m_window_resize_start_h;
-        if (e & 8) new_w = std::max(min_w, m_window_resize_start_w + (int)std::lround(dx));
-        if (e & 4) {
-            const int dw = (int)std::lround(dx);
-            new_w = std::max(min_w, m_window_resize_start_w - dw);
-            new_x = m_window_resize_start_x + (m_window_resize_start_w - new_w);
-        }
-        if (e & 2) new_h = std::max(min_h, m_window_resize_start_h + (int)std::lround(dy));
-        if (e & 1) {
-            const int dh = (int)std::lround(dy);
-            new_h = std::max(min_h, m_window_resize_start_h - dh);
-            new_y = m_window_resize_start_y + (m_window_resize_start_h - new_h);
-        }
+        if (e & 8) new_w = m_window_resize_start_w + (int)std::lround(dx);
+        if (e & 4) new_w = m_window_resize_start_w - (int)std::lround(dx);
+        if (e & 2) new_h = m_window_resize_start_h + (int)std::lround(dy);
+        if (e & 1) new_h = m_window_resize_start_h - (int)std::lround(dy);
+        const WindowSize clamped =
+            clamp_window_size(new_w, new_h, m_window_size_limits);
+        new_w = clamped.width;
+        new_h = clamped.height;
+        // Dragging a left/top edge keeps the opposite edge fixed when the size
+        // is clamped by either the minimum or the maximum.
+        if (e & 4) new_x = m_window_resize_start_x + (m_window_resize_start_w - new_w);
+        if (e & 1) new_y = m_window_resize_start_y + (m_window_resize_start_h - new_h);
     }
 
     [[nodiscard]] bool window_is_maximized() const override {
         return m_window && glfwGetWindowAttrib(m_window, GLFW_MAXIMIZED);
     }
     [[nodiscard]] bool window_native_titlebar() const override { return m_native_titlebar; }
+
+    void set_window_size_limits(const WindowSizeLimits& limits) override {
+        m_window_size_limits = limits.normalized();
+        if (m_window) {
+            apply_window_size_limits(m_window, m_window_size_limits);
+            int w = 0, h = 0;
+            glfwGetWindowSize(m_window, &w, &h);
+            const WindowSize clamped =
+                clamp_window_size(w, h, m_window_size_limits);
+            if (clamped.width != w || clamped.height != h) {
+                glfwSetWindowSize(m_window, clamped.width, clamped.height);
+            }
+        }
+        m_resize = true;
+        m_dirty = true;
+        m_needs_render = true;
+    }
+
+    [[nodiscard]] WindowSizeLimits window_size_limits() const override {
+        return m_window_size_limits;
+    }
+
+    void set_window_size(int width, int height) override {
+        if (!m_window || width <= 0 || height <= 0) return;
+        const WindowSize target =
+            clamp_window_size(width, height, m_window_size_limits);
+        int w = 0, h = 0;
+        glfwGetWindowSize(m_window, &w, &h);
+        if (target.width != w || target.height != h) {
+            glfwSetWindowSize(m_window, target.width, target.height);
+        }
+        m_resize = true;
+        m_dirty = true;
+        m_needs_render = true;
+    }
 
     bool m_dirty = true;
     bool m_needs_render = false;
@@ -811,6 +866,17 @@ struct AppState final : Ui {
     // style even though the pointer already left it.
     NodeId m_hover_leave_node = kInvalidNode;
     NodeId m_drag_node = kInvalidNode;
+    // Stable key of the active drag surface so a rebuild mid-drag can
+    // re-resolve its node id (sliders and colour pickers write state while
+    // dragging, which schedules the tree rebuild).
+    std::string m_drag_node_key{};
+    // Last left press that landed on a node with on_double_click; used to
+    // detect the second press of a double-click without changing click/button
+    // semantics for every other component.
+    std::string m_last_click_key{};
+    double m_last_click_time = 0.0;
+    float m_last_click_x = 0.0f;
+    float m_last_click_y = 0.0f;
     NodeId m_scrollbar_hover_node = kInvalidNode;
     NodeId m_scrollbar_x_hover_node = kInvalidNode;
     NodeId m_scroll_container_hover_node = kInvalidNode;
@@ -1658,6 +1724,27 @@ void sync_pointer_surface(AppState& state) {
     state.m_pointer_surface_key.clear();
 }
 
+// Drag surfaces write state while the pointer is held, which schedules a
+// rebuild. Re-resolve the active drag node by its stable Element::key after
+// every build so the gesture keeps targeting the same control even when node
+// ids shift or optional siblings appear/disappear.
+void sync_drag_node(AppState& state) {
+    if (state.m_drag_node_key.empty()) return;
+    if (state.m_drag_node < state.frame.node_count() &&
+        state.frame.node(state.m_drag_node).key == state.m_drag_node_key) {
+        return;
+    }
+    state.m_drag_node = kInvalidNode;
+    for (NodeId id = 0; id < state.frame.node_count(); ++id) {
+        const Node& node = state.frame.node(id);
+        if (node.key == state.m_drag_node_key && (node.on_drag || node.on_drag_xy)) {
+            state.m_drag_node = id;
+            return;
+        }
+    }
+    state.m_drag_node_key.clear();
+}
+
 // A focus asked for by the app (Ui::focus_edit), applied after the rebuild so
 // the node it names exists: caret at the end of the buffer, no pointer needed.
 void apply_focus_request(AppState& state) {
@@ -2130,6 +2217,19 @@ void sync_editable(AppState& state, NodeId id) {
         edit.multiline = node.multiline;
 
         const bool focused = key == state.m_focused_edit;
+        // State-backed editable fields: while unfocused, adopt the freshly
+        // built text into the buffer. External changes (presets, sliders, a
+        // value prop) and invalid partial input therefore reset on rebuild
+        // without changing the node key and dropping focus mid-typing.
+        if (node.edit_mirror_text && !focused) {
+            const std::string fresh = node.text_placeholder ? std::string{} : node.text;
+            if (edit.text != fresh) {
+                edit.text = fresh;
+                if (edit.caret > edit.text.size())
+                    edit.caret = uint32_t(edit.text.size());
+                edit.anchor = edit.caret;
+            }
+        }
         if (focused) state.m_focused_node = id;
         // Keep the component's placeholder while empty/unfocused; once focused
         // or once there is real text, the core-owned edit buffer wins.
@@ -3783,6 +3883,7 @@ void refresh_metrics(AppState& state, bool configure_gpu = true) {
         state.m_focused_node = kInvalidNode;
         state.m_hover_node = kInvalidNode;
         state.m_drag_node = kInvalidNode;
+        state.m_drag_node_key.clear();
         state.m_scrollbar_hover_node = kInvalidNode;
         state.m_scrollbar_x_hover_node = kInvalidNode;
         state.m_scroll_container_hover_node = kInvalidNode;
@@ -3809,14 +3910,23 @@ void apply_module_appearance(AppState& state) {
         glfwSetWindowTitle(state.m_window, options->title.c_str());
         state.m_applied_window.title = options->title;
     }
-    if (options->width > 0 && options->height > 0 &&
-        (options->width != state.m_applied_window.width ||
-         options->height != state.m_applied_window.height)) {
-        glfwSetWindowSize(state.m_window, options->width, options->height);
-        state.m_applied_window.width = options->width;
-        state.m_applied_window.height = options->height;
-        state.m_resize = true;
-        state.m_dirty = true;
+    const WindowSizeLimits limits = options->size_limits.normalized();
+    if (!(limits == state.m_applied_window.size_limits)) {
+        state.set_window_size_limits(limits);
+        state.m_applied_window.size_limits = limits;
+    }
+    if (options->width > 0 && options->height > 0) {
+        const WindowSize target =
+            clamp_window_size(options->width, options->height,
+                              state.m_window_size_limits);
+        if (target.width != state.m_applied_window.width ||
+            target.height != state.m_applied_window.height) {
+            glfwSetWindowSize(state.m_window, target.width, target.height);
+            state.m_applied_window.width = target.width;
+            state.m_applied_window.height = target.height;
+            state.m_resize = true;
+            state.m_dirty = true;
+        }
     }
 }
 
@@ -3876,6 +3986,9 @@ int App::run(const WindowOptions& options, const Theme& theme,
     const auto startup_ms = [&] { return elapsed_ms(startup_begin); };
 
     AppState state;
+    state.m_window_size_limits = options.size_limits.normalized();
+    const WindowSize initial_size =
+        clamp_window_size(options.width, options.height, state.m_window_size_limits);
     // Dawn's device creation does not need a window. Start it before GLFW even
     // initializes, then hand the native handles to the worker once the window
     // exists. Everything else in GPU init stays on that worker.
@@ -3939,7 +4052,7 @@ int App::run(const WindowOptions& options, const Theme& theme,
 #endif
     }
 
-    GLFWwindow* window = glfwCreateWindow(options.width, options.height,
+    GLFWwindow* window = glfwCreateWindow(initial_size.width, initial_size.height,
                                           options.title.c_str(), nullptr, nullptr);
     if (!window) {
         BAMBOO_ERROR("GLFW: cannot create window");
@@ -3949,6 +4062,8 @@ int App::run(const WindowOptions& options, const Theme& theme,
     }
     state.m_window = window;
     state.m_native_titlebar = options.native_titlebar;
+    // Apply the same constraints the frameless/manual resize clamp uses.
+    apply_window_size_limits(window, state.m_window_size_limits);
     native_ok = state.m_gpu.capture_native(window, native);
     state.m_x11_window = native.x11_window;
     state.m_x11_display = native.display;
@@ -4015,8 +4130,9 @@ int App::run(const WindowOptions& options, const Theme& theme,
     // The app decides its look; the module may change it on any reload.
     Theme::set(theme);
     state.m_applied_window.title = options.title;
-    state.m_applied_window.width = options.width;
-    state.m_applied_window.height = options.height;
+    state.m_applied_window.width = initial_size.width;
+    state.m_applied_window.height = initial_size.height;
+    state.m_applied_window.size_limits = state.m_window_size_limits;
 
     // Hot reload is a property of the build, not of the app. cmake/BambooHot.cmake
     // emits the module description into the app target, and this weak lookup is
@@ -4312,7 +4428,7 @@ int App::run(const WindowOptions& options, const Theme& theme,
         update_hover(*st);
         update_cursor(*st);
     });
-    glfwSetMouseButtonCallback(window, [](GLFWwindow* w, int button, int action, int) {
+    glfwSetMouseButtonCallback(window, [](GLFWwindow* w, int button, int action, int mods) {
         auto* st = state_of(w);
         auto& selection = st->frame.selection();
 
@@ -4345,9 +4461,29 @@ int App::run(const WindowOptions& options, const Theme& theme,
             return;
         }
 
+        // Raw secondary buttons for nodes that want them (terminal mouse
+        // reporting, custom canvas controls). Returning true consumes the
+        // event before the core's autoscroll/context-menu left/right paths.
+        const auto offer_pointer_button = [&]() -> bool {
+            const NodeId hit =
+                input::hit_test(st->frame, st->m_mouse_x, st->m_mouse_y);
+            for (NodeId cur = hit; cur != kInvalidNode; cur = st->frame.node(cur).parent) {
+                Node& node = st->frame.node(cur);
+                if (!node.on_pointer_button) continue;
+                auto handler = node.on_pointer_button;
+                if (handler(button, action, mods, st->m_mouse_x - node.rect.x,
+                            st->m_mouse_y - node.rect.y)) {
+                    st->m_needs_render = true;
+                    return true;
+                }
+            }
+            return false;
+        };
+
         // Middle-click autoscroll works over every scroll viewport layout
         // creates. Press toggles it; the release never becomes a click.
         if (button == GLFW_MOUSE_BUTTON_MIDDLE) {
+            if (offer_pointer_button()) return;
             if (action == GLFW_PRESS) {
                 if (st->m_autoscroll_active) {
                     stop_autoscroll(*st);
@@ -4450,6 +4586,10 @@ int App::run(const WindowOptions& options, const Theme& theme,
             }
             }
 
+            if (button != GLFW_MOUSE_BUTTON_LEFT && button != GLFW_MOUSE_BUTTON_MIDDLE) {
+                if (offer_pointer_button()) return;
+            }
+
             // Focusable surfaces (full-app components) take keyboard focus on
             // press; a press anywhere else drops it, mirroring edit focus.
             if (button == GLFW_MOUSE_BUTTON_LEFT) {
@@ -4485,6 +4625,43 @@ int App::run(const WindowOptions& options, const Theme& theme,
                 }
             }
 
+            // Double-click detection for nodes that opt in (sliders reset on
+            // double-click). It runs before any drag/click gesture starts, and
+            // the second press is consumed so it cannot also move the control.
+            if (button == GLFW_MOUSE_BUTTON_LEFT) {
+                const NodeId dbl = input::double_clickable_at(
+                    st->frame, st->m_mouse_x, st->m_mouse_y);
+                const double now = glfwGetTime();
+                if (dbl != kInvalidNode) {
+                    const Node& dn = st->frame.node(dbl);
+                    const std::string click_key =
+                        dn.key.empty() ? std::to_string(dbl) : dn.key;
+                    const bool same =
+                        !st->m_last_click_key.empty() &&
+                        st->m_last_click_key == click_key &&
+                        now - st->m_last_click_time >= 0.0 &&
+                        now - st->m_last_click_time <= 0.4 &&
+                        std::fabs(st->m_mouse_x - st->m_last_click_x) <= 8.0f &&
+                        std::fabs(st->m_mouse_y - st->m_last_click_y) <= 8.0f;
+                    if (same) {
+                        std::function<void()> handler;
+                        if (dn.drag_hooks) handler = dn.drag_hooks->on_double_click;
+                        st->m_last_click_time = 0.0;
+                        st->m_last_click_key.clear();
+                        st->m_needs_render = true;
+                        if (handler) handler();
+                        return;
+                    }
+                    st->m_last_click_key = click_key;
+                    st->m_last_click_time = now;
+                    st->m_last_click_x = st->m_mouse_x;
+                    st->m_last_click_y = st->m_mouse_y;
+                } else {
+                    st->m_last_click_time = 0.0;
+                    st->m_last_click_key.clear();
+                }
+            }
+
             // The right button belongs to whichever node owns a context menu:
             // it never starts a drag, a selection or a click.
             if (button == GLFW_MOUSE_BUTTON_RIGHT) {
@@ -4505,11 +4682,17 @@ int App::run(const WindowOptions& options, const Theme& theme,
                 }
                 return;
             }
+            if (button != GLFW_MOUSE_BUTTON_LEFT) return;
             st->m_pressed = true;
             st->m_press_x = st->m_mouse_x;
             st->m_press_y = st->m_mouse_y;
             st->m_selection_dragged = false;
+            if (st->m_drag_node != kInvalidNode) {
+                input::dispatch_drag_end(st->frame, st->m_drag_node,
+                                         st->m_mouse_x, st->m_mouse_y);
+            }
             st->m_drag_node = kInvalidNode;
+            st->m_drag_node_key.clear();
             st->m_scroll_drag_node = kInvalidNode;
             st->m_splitter_node = kInvalidNode;
             st->m_splitter_drag.valid = false;
@@ -4588,8 +4771,11 @@ int App::run(const WindowOptions& options, const Theme& theme,
                 // Drag surfaces (sliders) own the gesture, including the click
                 // position that sets the first value.
                 st->m_drag_node = draggable;
+                st->m_drag_node_key = st->frame.node(draggable).key;
                 if (click_trace) std::fprintf(stderr, "[click] -> drag surface id=%u\n", draggable);
                 blur_editing(*st);
+                input::dispatch_drag_begin(st->frame, draggable, st->m_mouse_x,
+                                           st->m_mouse_y);
                 input::dispatch_drag(st->frame, draggable, st->m_mouse_x, st->m_mouse_y);
             } else if (const NodeId item =
                            input::drag_source_at(st->frame, st->m_mouse_x, st->m_mouse_y);
@@ -4635,6 +4821,10 @@ int App::run(const WindowOptions& options, const Theme& theme,
             }
             st->m_needs_render = true;
         } else if (action == GLFW_RELEASE) {
+            if (button != GLFW_MOUSE_BUTTON_LEFT && button != GLFW_MOUSE_BUTTON_MIDDLE) {
+                if (offer_pointer_button()) return;
+                return;
+            }
             if (st->m_window_resizing) {
                 st->m_window_resizing = false;
                 st->m_window_resize_wm_active = false;
@@ -4688,8 +4878,11 @@ int App::run(const WindowOptions& options, const Theme& theme,
                 }
                 if (st->m_drag_node != kInvalidNode) {
                     if (click_trace) std::fprintf(stderr, "[click] release: end drag surface id=%u\n", st->m_drag_node);
-                    input::dispatch_drag(st->frame, st->m_drag_node, st->m_mouse_x, st->m_mouse_y);
+                    const NodeId drag_id = st->m_drag_node;
+                    input::dispatch_drag(st->frame, drag_id, st->m_mouse_x, st->m_mouse_y);
+                    input::dispatch_drag_end(st->frame, drag_id, st->m_mouse_x, st->m_mouse_y);
                     st->m_drag_node = kInvalidNode;
+                    st->m_drag_node_key.clear();
                     st->m_pressed = false;
                     update_motion_press(*st, st->m_hover_node);
                     st->m_needs_render = true;
@@ -5327,6 +5520,12 @@ int App::run(const WindowOptions& options, const Theme& theme,
             !state.m_window_resizing && !state.m_dragging &&
             state.m_resize_target_node == kInvalidNode &&
             state.m_scroll_drag_node == kInvalidNode && state.m_splitter_node == kInvalidNode) {
+            if (state.m_drag_node != kInvalidNode) {
+                input::dispatch_drag_end(state.frame, state.m_drag_node, state.m_mouse_x,
+                                         state.m_mouse_y);
+                state.m_drag_node = kInvalidNode;
+                state.m_drag_node_key.clear();
+            }
             state.m_pressed = false;
             if (std::getenv("BAMBOO_CLICK_TRACE")) {
                 std::fprintf(stderr, "[click] recovered lost release (pressed latch)\n");
@@ -5699,6 +5898,7 @@ int App::run(const WindowOptions& options, const Theme& theme,
             apply_surface_focus_request(state);
             sync_surface_focus(state);
             sync_pointer_surface(state);
+            sync_drag_node(state);
 
             rebuild_key_index(state);
             // Resolve inherited font/size/color first so text bindings and the

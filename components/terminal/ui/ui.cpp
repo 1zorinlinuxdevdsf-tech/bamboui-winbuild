@@ -21,6 +21,8 @@
 
 #include <bamboo/components/text/TextApi.hpp>
 #include <bamboo/core/app.hpp>
+#include <bamboo/core/keyboard.hpp>
+#include <bamboo/ui/cursor.hpp>
 #include <bamboo/ui/element.hpp>
 
 #define GLFW_INCLUDE_NONE
@@ -43,6 +45,34 @@ VTermModifier vterm_mods(int mods) {
     if (mods & GLFW_MOD_CONTROL) out |= VTERM_MOD_CTRL;
     if (mods & GLFW_MOD_ALT) out |= VTERM_MOD_ALT;
     return static_cast<VTermModifier>(out);
+}
+
+// xterm mouse protocol modifier bits: 1 shift, 2 alt, 4 ctrl.
+int xterm_mods_from_glfw(int mods) {
+    int out = 0;
+    if (mods & GLFW_MOD_SHIFT) out |= 1;
+    if (mods & GLFW_MOD_ALT) out |= 2;
+    if (mods & GLFW_MOD_CONTROL) out |= 4;
+    return out;
+}
+
+int held_xterm_mods(Ui& ui) {
+    const int mods = ui.held_modifiers();
+    int out = 0;
+    if (mods & int(KeyMod::Shift)) out |= 1;
+    if (mods & int(KeyMod::Alt)) out |= 2;
+    if (mods & int(KeyMod::Control)) out |= 4;
+    return out;
+}
+
+int vterm_button_from_glfw(int button) {
+    if (button == GLFW_MOUSE_BUTTON_LEFT) return 1;
+    if (button == GLFW_MOUSE_BUTTON_MIDDLE) return 2;
+    if (button == GLFW_MOUSE_BUTTON_RIGHT) return 3;
+    if (button >= GLFW_MOUSE_BUTTON_4) {
+        return std::min(11, 8 + (button - GLFW_MOUSE_BUTTON_4));
+    }
+    return 0;
 }
 
 VTermKey map_key(int key) {
@@ -90,7 +120,8 @@ void paste_clipboard(Ui& ui, Session::Impl& impl) {
     flush_input(impl);
 }
 
-bool handle_key(Ui& ui, Session::Impl& impl, int key, int action, int mods) {
+bool handle_key(Ui& ui, Session::Impl& impl, int key, int action, int mods,
+                bool allow_scroll) {
     if (action != GLFW_PRESS && action != GLFW_REPEAT) return false;
     impl.last_mods = mods;
     const bool ctrl = (mods & GLFW_MOD_CONTROL) != 0;
@@ -107,25 +138,25 @@ bool handle_key(Ui& ui, Session::Impl& impl, int key, int action, int mods) {
         paste_clipboard(ui, impl);
         return true;
     }
-    if (shift && key == GLFW_KEY_PAGE_UP) {
+    if (allow_scroll && shift && key == GLFW_KEY_PAGE_UP) {
         impl.parser.scroll_scrollback(impl.parser.rows());
         selection_clear(impl);
         ui.request_repaint();
         return true;
     }
-    if (shift && key == GLFW_KEY_PAGE_DOWN) {
+    if (allow_scroll && shift && key == GLFW_KEY_PAGE_DOWN) {
         impl.parser.scroll_scrollback(-impl.parser.rows());
         selection_clear(impl);
         ui.request_repaint();
         return true;
     }
-    if (ctrl && shift && key == GLFW_KEY_HOME) {
+    if (allow_scroll && ctrl && shift && key == GLFW_KEY_HOME) {
         impl.parser.set_scrollback_position(impl.parser.scrollback_count());
         selection_clear(impl);
         ui.request_repaint();
         return true;
     }
-    if (ctrl && shift && key == GLFW_KEY_END) {
+    if (allow_scroll && ctrl && shift && key == GLFW_KEY_END) {
         impl.parser.set_scrollback_position(0);
         selection_clear(impl);
         ui.request_repaint();
@@ -438,8 +469,30 @@ Element build(Ui& ui, const Props& props_in) {
     const int rows = impl.parser.rows();
     const auto grid = impl.parser.grid();
 
+    const float base_radius = std::max(0.0f, props.radius);
+    const auto corner_radius = [base_radius](float value) {
+        return value < 0.0f ? base_radius : std::max(0.0f, value);
+    };
+    const float radius_tl = corner_radius(props.radius_tl);
+    const float radius_tr = corner_radius(props.radius_tr);
+    const float radius_br = corner_radius(props.radius_br);
+    const float radius_bl = corner_radius(props.radius_bl);
+
+    const bool pointer_on = props.pointer;
+    const bool clicks_on = pointer_on && props.clicks;
+    const bool scroll_on = pointer_on && props.scroll;
+
     Element root = div().flex_col().size_full().bg(props.palette.bg).clip();
-    root.key(props.name).focusable().ime_enabled(props.ime_enabled);
+    root.rounded_tl(radius_tl).rounded_tr(radius_tr).rounded_br(radius_br).rounded_bl(radius_bl);
+    // Pointer shape follows the CLI: a plain shell uses the text I-beam the
+    // core gives focusable surfaces (you are selecting text); once the running
+    // app enables mouse tracking (click/drag/hover reporting) the pointer
+    // switches to the normal arrow because those gestures belong to the app.
+    const bool cli_mouse_active =
+        props.mouse && (props.clicks || props.motion) && impl.parser.mouse_tracking();
+    root.key(props.name).focusable().ime_enabled(props.keyboard && props.ime_enabled)
+        .cursor(cli_mouse_active ? Cursor::Arrow : Cursor::IBeam);
+    if (!pointer_on) root.ignore_pointer(true);
     if (padding > 0.0f) root.p(padding);
 
     Element content = div().flex_col().w(px(float(cols) * cell_w)).h(px(float(rows) * line_h));
@@ -518,121 +571,205 @@ Element build(Ui& ui, const Props& props_in) {
         ui.request_repaint();
     });
 
-    root.on_key([&ui, session](int key, int action, int mods) {
-        return handle_key(ui, session->impl(), key, action, mods);
-    });
-    root.on_char([&ui, session](unsigned int codepoint) {
-        return handle_char(ui, session->impl(), codepoint);
-    });
-    root.on_ime_commit([&ui, session](std::string_view text) {
-        Session::Impl& state = session->impl();
-        state.last_mods = 0;
-        size_t i = 0;
-        while (i < text.size()) {
-            const unsigned char c = static_cast<unsigned char>(text[i]);
-            uint32_t cp = 0;
-            size_t len = 1;
-            if (c < 0x80) {
-                cp = c;
-            } else if ((c & 0xE0) == 0xC0 && i + 1 < text.size()) {
-                cp = ((c & 0x1F) << 6) | (static_cast<unsigned char>(text[i + 1]) & 0x3F);
-                len = 2;
-            } else if ((c & 0xF0) == 0xE0 && i + 2 < text.size()) {
-                cp = ((c & 0x0F) << 12) |
-                     ((static_cast<unsigned char>(text[i + 1]) & 0x3F) << 6) |
-                     (static_cast<unsigned char>(text[i + 2]) & 0x3F);
-                len = 3;
-            } else if ((c & 0xF8) == 0xF0 && i + 3 < text.size()) {
-                cp = ((c & 0x07) << 18) |
-                     ((static_cast<unsigned char>(text[i + 1]) & 0x3F) << 12) |
-                     ((static_cast<unsigned char>(text[i + 2]) & 0x3F) << 6) |
-                     (static_cast<unsigned char>(text[i + 3]) & 0x3F);
-                len = 4;
+    if (props.keyboard) {
+        root.on_key([&ui, session, scroll_on](int key, int action, int mods) {
+            return handle_key(ui, session->impl(), key, action, mods, scroll_on);
+        });
+        root.on_char([&ui, session](unsigned int codepoint) {
+            return handle_char(ui, session->impl(), codepoint);
+        });
+        root.on_ime_commit([&ui, session](std::string_view text) {
+            Session::Impl& state = session->impl();
+            state.last_mods = 0;
+            size_t i = 0;
+            while (i < text.size()) {
+                const unsigned char c = static_cast<unsigned char>(text[i]);
+                uint32_t cp = 0;
+                size_t len = 1;
+                if (c < 0x80) {
+                    cp = c;
+                } else if ((c & 0xE0) == 0xC0 && i + 1 < text.size()) {
+                    cp = ((c & 0x1F) << 6) | (static_cast<unsigned char>(text[i + 1]) & 0x3F);
+                    len = 2;
+                } else if ((c & 0xF0) == 0xE0 && i + 2 < text.size()) {
+                    cp = ((c & 0x0F) << 12) |
+                         ((static_cast<unsigned char>(text[i + 1]) & 0x3F) << 6) |
+                         (static_cast<unsigned char>(text[i + 2]) & 0x3F);
+                    len = 3;
+                } else if ((c & 0xF8) == 0xF0 && i + 3 < text.size()) {
+                    cp = ((c & 0x07) << 18) |
+                         ((static_cast<unsigned char>(text[i + 1]) & 0x3F) << 12) |
+                         ((static_cast<unsigned char>(text[i + 2]) & 0x3F) << 6) |
+                         (static_cast<unsigned char>(text[i + 3]) & 0x3F);
+                    len = 4;
+                } else {
+                    cp = 0xFFFD;
+                }
+                i += len;
+                if (cp >= 0x20) handle_char(ui, state, cp);
+            }
+            flush_input(state);
+            ui.request_repaint();
+        });
+        root.on_ime_delete_surrounding([](int, int) { return false; });
+    }
+
+    if (scroll_on) {
+        root.on_wheel([&ui, session, props](float, float dy) {
+            if (dy == 0.0f) return true;
+            Session::Impl& state = session->impl();
+            // Trackpads send many small deltas: accumulate them so one full
+            // notch emits one wheel press, never three and never none.
+            state.wheel_accum += dy;
+            int steps = 0;
+            while (state.wheel_accum >= 1.0f) {
+                state.wheel_accum -= 1.0f;
+                ++steps;
+            }
+            while (state.wheel_accum <= -1.0f) {
+                state.wheel_accum += 1.0f;
+                --steps;
+            }
+            if (steps == 0) return true;
+
+            bool forwarded = false;
+            if (props.mouse) {
+                // xterm wheel is buttons 4/5 and has no release: sending one
+                // would arrive as legacy button 3 / a click in some CLIs.
+                const int btn = steps > 0 ? 4 : 5;
+                const int mods = held_xterm_mods(ui);
+                for (int i = 0; i < std::abs(steps); ++i) {
+                    forwarded |= state.parser.mouse_button(btn, true, state.mouse_row,
+                                                           state.mouse_col, mods);
+                }
+                if (forwarded) flush_input(state);
+            }
+            if (!forwarded && !state.parser.alt_screen() &&
+                state.parser.scrollback_count() > 0) {
+                const int cur = state.parser.scrollback_position();
+                const int max = state.parser.scrollback_count();
+                state.parser.set_scrollback_position(
+                    std::clamp(cur + steps * 3, 0, max));
+                selection_clear(state);
+                ui.request_repaint();
+            }
+            return true;
+        });
+    }
+
+    if (pointer_on) {
+        // Motion reporting: updates the cell under the pointer for wheel
+        // routing and forwards hover motion to a mouse-tracking CLI. While a
+        // left drag is captured, on_pointer_move owns the report instead.
+        root.on_hover_move([&ui, session, props, padding, cell_w, line_h, cols,
+                            rows](float x, float y) {
+            Session::Impl& state = session->impl();
+            const CellPoint cell = cell_at(x, y, padding, cell_w, line_h, cols, rows);
+            state.mouse_row = cell.row;
+            state.mouse_col = cell.col;
+            if (state.left_down || !props.motion || !props.mouse) return;
+            if (state.parser.mouse_move(cell.row, cell.col, held_xterm_mods(ui))) {
+                flush_input(state);
+            }
+        });
+    }
+
+    if (pointer_on && (props.clicks || props.selection)) {
+        root.on_pointer_down([&ui, session, props, padding, cell_w, line_h, cols,
+                              rows](float x, float y) {
+            Session::Impl& state = session->impl();
+            const CellPoint cell = cell_at(x, y, padding, cell_w, line_h, cols, rows);
+            state.mouse_row = cell.row;
+            state.mouse_col = cell.col;
+            state.left_down = true;
+            const int mods = held_xterm_mods(ui);
+            // Forward the press even if local selection is enabled: a TUI can
+            // receive its click while the drag still selects cells.
+            if (props.clicks && props.mouse) {
+                if (state.parser.mouse_button(1, true, cell.row, cell.col, mods)) {
+                    flush_input(state);
+                }
+            }
+            if (props.selection) {
+                selection_start(state, cell.row, cell.col);
+                ui.request_repaint();
             } else {
-                cp = 0xFFFD;
+                selection_clear(state);
             }
-            i += len;
-            if (cp >= 0x20) handle_char(ui, state, cp);
-        }
-        flush_input(state);
-        ui.request_repaint();
-    });
-    root.on_ime_delete_surrounding([](int, int) { return false; });
+        });
 
-    root.on_wheel([&ui, session, props](float, float dy) {
-        if (dy == 0.0f) return false;
-        Session::Impl& state = session->impl();
-        const int steps = std::max(1, int(std::lround(std::fabs(dy))));
-        if (props.mouse) {
-            bool reported = false;
-            for (int i = 0; i < steps; ++i) {
-                reported |= state.parser.mouse_button(dy > 0.0f ? 4 : 5, true,
-                                                      state.mouse_row, state.mouse_col, 0);
-            }
-            if (reported) {
+        if (props.selection || (props.motion && props.mouse)) {
+            root.on_pointer_move([&ui, session, props, padding, cell_w, line_h, cols,
+                                  rows](float x, float y) {
+                Session::Impl& state = session->impl();
+                const CellPoint cell = cell_at(x, y, padding, cell_w, line_h, cols, rows);
+                state.mouse_row = cell.row;
+                state.mouse_col = cell.col;
+                if (props.selection && state.selecting) {
+                    selection_extend(state, cell.row, cell.col);
+                    ui.request_repaint();
+                }
+                if (state.left_down && props.motion && props.mouse) {
+                    if (state.parser.mouse_move(cell.row, cell.col, held_xterm_mods(ui))) {
+                        flush_input(state);
+                    }
+                }
+            });
+        }
+
+        root.on_pointer_up([&ui, session, props, padding, cell_w, line_h, cols,
+                            rows](float x, float y) {
+            Session::Impl& state = session->impl();
+            const CellPoint cell = cell_at(x, y, padding, cell_w, line_h, cols, rows);
+            state.mouse_row = cell.row;
+            state.mouse_col = cell.col;
+            state.left_down = false;
+            if (props.clicks && props.mouse &&
+                state.parser.mouse_button(1, false, cell.row, cell.col, held_xterm_mods(ui))) {
                 flush_input(state);
+            }
+            if (state.selecting) {
+                selection_end(state);
+                if (props.selection && props.copy_on_select) copy_selection(ui, state);
+                ui.request_repaint();
+            }
+        });
+
+        // Right / middle / extra buttons: forwarded to libvterm when the CLI
+        // asked for mouse tracking; middle pastes the selection, right clears
+        // it, and all of them are consumed so they never fall through as clicks.
+        if (props.clicks) {
+            root.on_pointer_button([&ui, session, props, padding, cell_w, line_h, cols,
+                                    rows](int button, int action, int mods, float x,
+                                          float y) -> bool {
+                if (button == GLFW_MOUSE_BUTTON_LEFT) return false;
+                Session::Impl& state = session->impl();
+                const CellPoint cell = cell_at(x, y, padding, cell_w, line_h, cols, rows);
+                state.mouse_row = cell.row;
+                state.mouse_col = cell.col;
+                const bool press = action == GLFW_PRESS;
+                const int vterm_btn = vterm_button_from_glfw(button);
+                if (props.mouse && vterm_btn != 0) {
+                    if (state.parser.mouse_button(vterm_btn, press, cell.row, cell.col,
+                                                  xterm_mods_from_glfw(mods))) {
+                        flush_input(state);
+                    }
+                }
+                if (button == GLFW_MOUSE_BUTTON_MIDDLE && press && props.selection) {
+                    const std::string text = selected_text(state);
+                    if (!text.empty()) {
+                        state.parser.paste(text);
+                        flush_input(state);
+                    }
+                }
+                if (button == GLFW_MOUSE_BUTTON_RIGHT && press) {
+                    selection_clear(state);
+                    ui.request_repaint();
+                }
                 return true;
-            }
+            });
         }
-        state.parser.scroll_scrollback(dy > 0.0f ? steps * 3 : -steps * 3);
-        selection_clear(state);
-        ui.request_repaint();
-        return true;
-    });
-
-    root.on_pointer_down([&ui, session, props, padding, cell_w, line_h, cols, rows](float x,
-                                                                                  float y) {
-        Session::Impl& state = session->impl();
-        const CellPoint cell = cell_at(x, y, padding, cell_w, line_h, cols, rows);
-        state.mouse_row = cell.row;
-        state.mouse_col = cell.col;
-        selection_clear(state);
-        if (props.mouse) {
-            if (state.parser.mouse_button(1, true, cell.row, cell.col, state.last_mods)) {
-                flush_input(state);
-                return;
-            }
-        }
-        selection_start(state, cell.row, cell.col);
-        ui.request_repaint();
-    });
-
-    root.on_pointer_move([&ui, session, props, padding, cell_w, line_h, cols, rows](float x,
-                                                                                   float y) {
-        Session::Impl& state = session->impl();
-        const CellPoint cell = cell_at(x, y, padding, cell_w, line_h, cols, rows);
-        if (state.selecting) {
-            selection_extend(state, cell.row, cell.col);
-            state.mouse_row = cell.row;
-            state.mouse_col = cell.col;
-            ui.request_repaint();
-            return;
-        }
-        if (props.mouse &&
-            state.parser.mouse_move(cell.row, cell.col, state.last_mods)) {
-            state.mouse_row = cell.row;
-            state.mouse_col = cell.col;
-            flush_input(state);
-        }
-    });
-
-    root.on_pointer_up([&ui, session, props, padding, cell_w, line_h, cols, rows](float x,
-                                                                                 float y) {
-        Session::Impl& state = session->impl();
-        const CellPoint cell = cell_at(x, y, padding, cell_w, line_h, cols, rows);
-        state.mouse_row = cell.row;
-        state.mouse_col = cell.col;
-        if (state.selecting) {
-            selection_end(state);
-            if (props.copy_on_select) copy_selection(ui, state);
-            ui.request_repaint();
-            return;
-        }
-        if (props.mouse) {
-            state.parser.mouse_button(1, false, cell.row, cell.col, state.last_mods);
-            flush_input(state);
-        }
-    });
+    }
 
     return root;
 }

@@ -76,6 +76,20 @@ bool dispatch_click_outside(Frame& frame, float x, float y);
 // receive x; vertical controls receive y.
 void dispatch_drag(Frame& frame, NodeId id, float x, float y);
 
+// Drag gesture lifecycle around dispatch_drag: begin on the press, end on the
+// release. Both pass the same normalized coordinate and are safe when the
+// handler rebuilds the frame (the callback is copied first).
+void dispatch_drag_begin(Frame& frame, NodeId id, float x, float y);
+void dispatch_drag_end(Frame& frame, NodeId id, float x, float y);
+
+// Nearest node under the cursor (including ancestors) with an on_double_click
+// handler, or kInvalidNode.
+NodeId double_clickable_at(const Frame& frame, float x, float y);
+
+// Invokes the nearest on_double_click handler under the cursor. Returns true
+// if one consumed the double-click.
+bool dispatch_double_click(Frame& frame, float x, float y);
+
 // Deepest scroll viewport under the cursor, on either axis. Used for wheel
 // input: shift and sideways gestures scroll the horizontal axis.
 NodeId scroll_at(const Frame& frame, float x, float y);

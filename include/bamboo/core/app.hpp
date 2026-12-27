@@ -19,6 +19,7 @@
 #include <bamboo/component/registry.hpp>
 #include <bamboo/core/keyboard.hpp>
 #include <bamboo/core/state.hpp>
+#include <bamboo/core/window_limits.hpp>
 #include <bamboo/platform/desktop/AppIdentity.hpp>
 #include <bamboo/ui/element.hpp>
 #include <bamboo/ui/signal.hpp>
@@ -52,6 +53,10 @@ struct WindowOptions {
     // costs nothing either way. Set true for strict FIFO pacing.
     bool vsync = false;
     bool native_titlebar = true; // false = frameless window (custom titlebar)
+    // Minimum/maximum window size; 0 = no limit in any field (see
+    // WindowSizeLimits). Defaults keep the historical 320x200 frameless floor.
+    // The initial width/height and programmatic resizes are clamped to these.
+    WindowSizeLimits size_limits = WindowSizeLimits::defaults();
     std::string font_path{};     // empty → bundled Inter, then system fallback
     // App identity applied before and after window creation: GLFW WM_CLASS /
     // Wayland app_id hints, desktop file/id hints and multi-scale window icon.
@@ -209,6 +214,17 @@ public:
     virtual void window_start_drag() {}
     [[nodiscard]] virtual bool window_is_maximized() const { return false; }
     [[nodiscard]] virtual bool window_native_titlebar() const { return true; }
+
+    // Window size and constraints (0 = no limit in any field, see
+    // WindowSizeLimits). set_window_size_limits updates both the native window
+    // constraints and the host's manual/frameless resize clamp, and shrinks
+    // the window immediately when it falls outside the new limits.
+    // set_window_size clamps the requested size before applying it.
+    virtual void set_window_size_limits(const WindowSizeLimits& /*limits*/) {}
+    [[nodiscard]] virtual WindowSizeLimits window_size_limits() const {
+        return WindowSizeLimits::unlimited();
+    }
+    virtual void set_window_size(int /*width*/, int /*height*/) {}
 
     // Values the window owns instead of the view. A view that keeps its state
     // here keeps it across a hot reload, and every write repaints on its own.

@@ -43,7 +43,7 @@ their complete schema; the folder contract is in
 | `entry` | string | No | Suffix of the entry point's C symbol. Must match the id (the symbol derives from it). Default: the id. |
 | `description` | string | No | Informational. It is the sentence that the component pages of this doc reproduce. |
 | `props` | object | Yes in practice | Prop schema: key → specification (below). |
-| `animations` | object | No | Role → clip id map (e.g., state → switch/state/thumb). The registry exposes it via animation(id, role). The canonical roles `hover`, `hover_transition`, `press`, `click`, `toggle`, `loop`, and `enter` are wired automatically by `src/anim/wiring.cpp` when creating the component; the specific ones (`state`, `caret`, `caret_line`, `caret_loop`, `menu_drop`, `hover_thumb`, `press_thumb`, `hover_dots`, `press_dot`, `press_capsule`, `btn_hover`, `exit`) are consumed by the component or the host with `ui.components().animation(id, role)`. |
+| `animations` | object | No | Role → clip id map (e.g., state → switch/state/thumb). The registry exposes it via animation(id, role). Nothing is played automatically when a component is created. Components and hosts read any role with `ui.components().animation(id, role)` and play it explicitly through `<bamboo/anim/Motion.hpp>` (`motion_hover`, `motion_press`, `motion_click`, `motion_loop`, `motion_enter`, `motion_manual`) or `ui.anim()` (`step`, `play`, `play_css`). Roles such as `state`, `caret`, `caret_loop`, `menu_drop`, `hover_thumb`, `press_thumb`, `hover_dots`, `press_dot`, `press_capsule`, and `btn_hover` are consumed by the component itself through that same API. |
 
 Each `props` entry:
 

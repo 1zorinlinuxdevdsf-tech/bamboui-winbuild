@@ -257,6 +257,14 @@ struct NodeImeState {
         on_surrounding_text{};
 };
 
+// Lazily allocated drag/double-click hooks so nodes that do not use them keep
+// the inline Node footprint small (perf budget test).
+struct NodeDragHooks {
+    std::function<void(float)> on_drag_begin{};
+    std::function<void(float)> on_drag_end{};
+    std::function<void()> on_double_click{};
+};
+
 struct Node {
     NodeKind kind = NodeKind::Container;
     Style style{};
@@ -314,6 +322,12 @@ struct Node {
     // Stable identity for user-resized dimensions.
     std::string resize_key{};
     bool editable = false;
+    // When true, an editable node mirrors its freshly built text into the
+    // host edit buffer while unfocused. Components whose field reflects
+    // external state (a colour picker's hex input) set this so presets,
+    // sliders and prop changes show up without changing the edit key (which
+    // would drop focus mid-typing).
+    bool edit_mirror_text = false;
     // When true, the text selection highlight is drawn with rounded
     // (bezier-like) corners instead of a sharp rectangle.
     bool selection_bezier = false;
@@ -420,6 +434,9 @@ struct Node {
     // Local normalized x, or y for drag_vertical nodes, while the pointer is
     // dragged over this node. Sliders use it; other controls can ignore it.
     std::function<void(float)> on_drag{};
+    // Drag-surface lifecycle around on_drag (begin on press, end on release)
+    // and double-click handlers. Heap-allocated only when used.
+    std::unique_ptr<NodeDragHooks> drag_hooks{};
     // Two-axis drag surface: local normalized (x, y) from the top-left. The
     // colour picker's saturation square and any 2D pad use it.
     std::function<void(float, float)> on_drag_xy{};
@@ -450,6 +467,11 @@ struct Node {
     std::function<void(float, float)> on_pointer_down{};
     std::function<void(float, float)> on_pointer_move{};
     std::function<void(float, float)> on_pointer_up{};
+    // Raw non-left pointer buttons (right, middle, extra) on any subtree hit
+    // by the press. Returning true consumes the event before core handling
+    // (autoscroll, context menu, etc.). Receives GLFW button/action/mod values
+    // plus local x, y from the node's top-left.
+    std::function<bool(int button, int action, int mods, float x, float y)> on_pointer_button{};
     std::function<void()> on_hover_enter{};
     std::function<void()> on_hover_leave{};
     std::function<void(float, float)> on_hover_move{};

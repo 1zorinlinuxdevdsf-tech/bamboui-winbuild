@@ -20,6 +20,7 @@
     "highlight": { "type": "boolean", "default": true },
     "show_properties": { "type": "boolean", "default": true },
     "footnotes_section": { "type": "boolean", "default": true },
+    "callout_icons": { "type": "boolean", "default": true },
     "code_max_height": { "type": "number", "default": 0 },
     "gfm": { "type": "boolean", "default": true },
     "obsidian": { "type": "boolean", "default": true },

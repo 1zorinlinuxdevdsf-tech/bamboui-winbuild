@@ -114,6 +114,7 @@ NodeId Frame::create(NodeKind kind, std::string_view text) {
     n.scroll_key.clear();
     n.resize_key.clear();
     n.editable = false;
+    n.edit_mirror_text = false;
     n.ime_enabled = true;
     if (n.ime_state) {
         NodeImeState& ims = *n.ime_state;
@@ -176,6 +177,7 @@ NodeId Frame::create(NodeKind kind, std::string_view text) {
     n.on_right_click = nullptr;
     n.on_click_outside = nullptr;
     n.on_drag = nullptr;
+    n.drag_hooks.reset();
     n.on_drag_xy = nullptr;
     n.on_drag_start = nullptr;
     n.on_drop = nullptr;
@@ -187,6 +189,7 @@ NodeId Frame::create(NodeKind kind, std::string_view text) {
     n.on_pointer_down = nullptr;
     n.on_pointer_move = nullptr;
     n.on_pointer_up = nullptr;
+    n.on_pointer_button = nullptr;
     n.on_hover_enter = nullptr;
     n.on_hover_move = nullptr;
     n.on_hover_leave = nullptr;
