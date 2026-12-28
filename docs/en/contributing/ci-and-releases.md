@@ -164,11 +164,11 @@ Triggers on tags `v*.*.*` and on `workflow_dispatch` with a `tag` input
    - creates/updates the GitHub Release from the changelog (as a draft while
      uploading assets, then publishes), uploading both SDK zips; auto-generated
      release notes are never used;
-   - dispatches the docs workflow pinned to the release tag and waits (best
-     effort: a failure warns but does not un-publish the release);
    - always runs `up docs disable --best-effort` in a final `if: always()`
      step, including on failure or cancellation, so the docs sync window always
-     closes.
+     closes. The website itself is built and uploaded from the local
+     `bambooui-web/` checkout (wrangler or the Cloudflare MCP) using docs data
+     fetched from this GitHub repository through the GitHub API.
 
 If a release job fails while a draft release exists, `up cancel` deletes that
 matching draft and forces docs sync disabled. Published tags, commits and
@@ -176,43 +176,29 @@ releases are never rewritten. Redeploying an existing published tag via
 `up deploy <version>` updates its assets/notes and docs without touching the
 tag commit.
 
-### Docs (`.github/workflows/docs.yml`)
+### Website deployment and the docs sync gate
 
-Triggers on default-branch pushes touching `docs/en`, `docs/changelog`,
-`docs-sync.state`, `.up.json` or the workflow, and on
-`workflow_dispatch` with `docs_ref` (branch/tag/SHA of repo docs/changelog to
-publish) and optional `release_tag`.
+There is **no second GitHub repository** for the website. The Astro site lives
+locally in `bambooui-web/` (not committed to this repository) and reads its
+documentation and changelogs from this GitHub repository through the GitHub
+API (see the next section). Deployments are direct uploads to Cloudflare Pages
+(`bambooui-web` project, custom domain `https://bamboui.art`) produced with
+wrangler or the Cloudflare MCP.
 
-1. **resolve**: checks out the default branch, reads `docs-sync.state` via
-   `up docs state --offline --github-output` (fail-closed), resolves
-   `docs.website_repository`, `docs.pages_project` and the docs ref through
-   `up config get`. Disabled state means the deploy job is skipped.
-2. **deploy**: checks out the website source repository (configured in
-   `.up.json`), installs Node dependencies, runs `npm run build` with
-   `DOCS_REPO=${{ github.repository }}`, `DOCS_REF=<pinned ref>` and
-   `GITHUB_TOKEN` so the website fetches docs/changelogs directly from GitHub,
-   then deploys `dist/` to Cloudflare Pages with
-   `npx wrangler pages deploy --project-name <pages_project> --branch <default_branch>`.
-   Concurrency cancels in-progress docs deploys when a newer one starts.
-
-The workflow needs these repository secrets/variables:
-
-| Name | Kind | Purpose |
-| --- | --- | --- |
-| `CLOUDFLARE_API_TOKEN` | secret | Cloudflare API token with **Cloudflare Pages: Edit** on the account. |
-| `CLOUDFLARE_ACCOUNT_ID` | secret or variable | Cloudflare account ID that owns the Pages project. |
-| `WEBSITE_REPO_TOKEN` | secret, optional | Token with read access to the website source repository (`docs.website_repository`), required if that repository is private; can also be a PAT for a public repo in another org. |
-| `DOCS_GITHUB_TOKEN` | secret, optional | Token with read access to this repository for private forks; falls back to `GITHUB_TOKEN` (`contents: read`). |
-
-Pushes made by the release workflow's `GITHUB_TOKEN` do not trigger new
-workflow runs; that is why the release explicitly dispatches `docs.yml` pinned
-to the release tag while docs sync is enabled.
+`./up docs deploy` builds the local website against a git ref and uploads
+`dist/` to Cloudflare Pages. It refuses to run while `docs-sync.state` is
+disabled unless `--force` is passed. `up docs enable|disable|status` manage the
+state; the release workflow enables it before publishing a GitHub Release and
+always disables it again in its final step. No website repository, website
+token or docs workflow exists: only `CLOUDFLARE_API_TOKEN` is needed for CLI
+uploads (and `CLOUDFLARE_ACCOUNT_ID` is already configured as a repository
+variable).
 
 ## Website docs and changelogs
 
-The Astro website lives in its own repository (configured as
-`docs.website_repository` in `.up.json`; do not commit it into the main
-repository). `src/lib/docs.ts` no longer reads website-owned copies:
+The Astro website lives locally in `bambooui-web/` (do **not** commit it into
+this repository). Its `src/lib/docs.ts` keeps no website-owned copies and uses
+only this GitHub repository through the GitHub API:
 
 - At build time it downloads the GitHub repository tarball for
   `DOCS_REPO` at `DOCS_REF` (default repository: `Scrakk-Team/bamboui`;
@@ -232,8 +218,8 @@ repository). `src/lib/docs.ts` no longer reads website-owned copies:
 
 The Cloudflare Pages project is configured in `.up.json` as
 `docs.pages_project` (`bamboui-web`, custom domain `https://bamboui.art`).
-Deployments are direct uploads built by `docs.yml` or `up docs deploy`; no
-website-owned docs or changelog copies exist.
+Deployments are direct uploads built locally with `up docs deploy` (or the
+Cloudflare MCP); no website-owned docs or changelog copies exist.
 
 Canonical docs sync state is the committed file `docs-sync.state` (configured
 by `docs.state_file`) on the default branch:
@@ -251,39 +237,36 @@ Missing or malformed state fails closed (disabled). Commands:
 ```bash
 ./up docs status [--json] [--offline]   # local file + remote default-branch state
 ./up docs enable [--reason "..."]       # commit enabled=true on the default branch
-./up docs disable [--reason "..."]      # commit enabled=false and cancel active docs runs
+./up docs disable [--reason "..."]      # commit enabled=false (and cancel active docs runs if configured)
 ./up docs state [--github-output]       # local gate used by workflows
-./up docs deploy [ref] [--workflow] [--dry-run] [--force]
+./up docs deploy [ref] [--dry-run] [--force]
 ```
 
 `enable`/`disable` update the file through the GitHub Contents API so they work
 from any fork and from tag checkouts; they commit to the detected default
 branch. Both are idempotent (no commit when already in the requested state).
-`disable` also cancels active `docs.yml` runs so an in-flight deploy cannot
-publish after the toggle is turned off.
+`disable` also cancels any active runs of `docs.workflow` when configured; this
+repository leaves `docs.workflow` empty because the website source lives
+locally, so no separate GitHub Actions docs workflow is used.
 
 Behavior:
 
-- **Disabled (default):** commits to the default branch (for example unreleased
-  API changes) run the docs workflow, resolve the state gate to `false` and skip
-  deployment, so public docs do not change. `up docs deploy` refuses unless
-  `--force` is passed.
-- **Enabled manually** (`up docs enable`): the state commit itself is pushed to
-  the default branch, so the docs workflow builds and deploys docs from that
-  commit (`DOCS_REF=github.sha`). Later default-branch pushes touching docs also
-  deploy. If an API-created commit does not trigger the workflow in your setup,
-  run `./up docs deploy --workflow` after enabling.
+- **Disabled (default):** `up docs deploy` refuses unless `--force` is passed, so
+  unreleased API changes can be merged to the default branch without updating
+  public docs until a release is prepared.
+- **Enabled manually** (`up docs enable`): `up docs deploy [ref]` accepts and
+  uploads the website using docs/changelogs fetched from this repository at
+  `ref` (default branch by default).
 - **During a release:** the publish job enables docs sync, uploads/publishes the
-  GitHub Release, dispatches `docs.yml` with `DOCS_REF=<release tag>` so public
-  docs show exactly the released content (including its new
-  `changelog-<version>.md`), then always disables docs sync. This is the only
-  automatic window in which docs sync is on; it always ends disabled.
+  GitHub Release, then always disables docs sync. To publish the site for a
+  release, run `./up docs deploy <tag> --force` (which builds the local
+  `bambooui-web/` with `DOCS_REF=<tag>` and uploads to Cloudflare Pages) or use
+  the Cloudflare MCP. This is the only automatic window in which docs sync is
+  on; it always ends disabled.
 - **Failure/cancel:** the publish job's final `if: always()` step disables docs
-  sync; `up cancel` also forces disabled, cancels active release/docs runs and
-  deletes a matching draft release. If the docs dispatch itself fails (for
-  example missing Cloudflare secrets), the GitHub Release stays published and a
-  GitHub Actions warning is emitted; docs sync still ends disabled so main does
-  not leak unreleased changes.
+  sync; `up cancel` also forces disabled, cancels active release runs and
+  deletes a matching draft release. The GitHub Release still publishes if
+  docs deployment is skipped or fails.
 
 ## Forking and customization
 
@@ -291,14 +274,13 @@ Behavior:
    `GITHUB_REPOSITORY` — nothing in scripts or workflows hardcodes
    `Scrakk-Team/bamboui`.
 2. Edit `.up.json`: `version_files`, `tag_prefix`, `changelog_url`,
-   `docs.pages_project`, `docs.site_url`, `docs.website_repository`,
-   `docs.website_dir`, `docs.deploy_command`, workflow names, etc.
-3. Set `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and (if needed)
-   `WEBSITE_REPO_TOKEN` in the fork's repository secrets; create a matching
-   Cloudflare Pages project and a website repository (or set
-   `docs.website_repository` to your own).
-4. Keep website docs/changelogs out of the website repository; they are fetched
-   from your fork at build time.
+   `docs.pages_project`, `docs.site_url`, `docs.website_dir`,
+   `docs.deploy_command`, workflow names, etc.
+3. Set `CLOUDFLARE_API_TOKEN` (and `CLOUDFLARE_ACCOUNT_ID`) in the fork's
+   repository secrets/variables; create a matching Cloudflare Pages project.
+4. Keep the website source local (`docs.website_dir`, default `bambooui-web`);
+   it fetches docs/changelogs from your fork via the GitHub API at build time.
+   There is no separate website repository or token.
 5. `node`/`npm`/`npx` and `wrangler` are only needed for docs deployment;
    `up version`, `changelog`, `doctor` and `status --offline` work with Python 3
    and git alone.
@@ -309,9 +291,11 @@ Behavior:
   available; GPU tests skip when no D3D12/Vulkan device is creatable. The Linux
   `hot_reload` test (POSIX compiler flags) and `app_metadata_tool` test (XDG/
   AppImage staging with `/bin/true`) are excluded on Windows.
-- The docs workflow requires the website source repository to be reachable on
-  GitHub and Cloudflare Pages credentials to be configured as secrets; without
-  them the release still publishes artifacts but reports a docs deploy warning.
+- Automatic GitHub Actions deployment of the website is not possible while the
+  website source is kept only locally: GitHub Releases and CI run on GitHub,
+  while the site is built/uploaded from the local `bambooui-web/` checkout via
+  `up docs deploy` or the Cloudflare MCP. `CLOUDFLARE_API_TOKEN` is required for
+  that upload.
 - Changelog extraction is strict; malformed files fail CI and the release
   workflow instead of producing degraded release notes.
 - The docs sync toggle commits `docs-sync.state` to the default branch and
@@ -319,7 +303,7 @@ Behavior:
   default branch must allow the workflow/CLI credentials to write that file
   (or rules must grant a bypass); `up docs disable --best-effort` warns if it
   cannot commit the state.
-- The configured website source repository (`docs.website_repository`) must
-  exist on GitHub and be readable with `WEBSITE_REPO_TOKEN` (or be public) for
-  the automated docs workflow; until it is pushed, use the local build and
-  wrangler/API deployment documented above.
+- The docs loader downloads the main repository tarball through the GitHub API;
+  for the private `Scrakk-Team/bamboui` repository it needs a `GITHUB_TOKEN`
+  (read-only contents access) when building locally. `DOCS_LOCAL_ROOT` is an
+  offline development escape hatch only.

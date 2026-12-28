@@ -16,11 +16,10 @@
     "repository": "auto"
   },
   "docs": {
-    "workflow": "docs.yml",
+    "workflow": "",
     "state_file": "docs-sync.state",
     "pages_project": "bamboui-web",
     "site_url": "https://bamboui.art",
-    "website_repository": "Scrakk-Team/bambooui-web",
     "website_dir": "bambooui-web",
     "package_manager": "npm",
     "build_command": "npm run build",

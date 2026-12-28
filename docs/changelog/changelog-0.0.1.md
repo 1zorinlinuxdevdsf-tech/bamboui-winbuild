@@ -34,7 +34,7 @@
 
 ### Limitations
 - This changelog is prepared for the first release but no tag or GitHub Release has been created yet; `VERSION` remains `0.0.0` until the maintainer runs `./up version`.
-- The wiki/website repository `Scrakk-Team/bambooui-web` is configured in `.up.json`; the docs workflow requires that repository (or an override) and Cloudflare credentials (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`) to deploy automatically. See `docs/en/contributing/ci-and-releases.md`.
+- The website source lives locally in `bambooui-web/` and has no GitHub repository; it fetches `docs/en` and `docs/changelog` from this repository through the GitHub API at build time. Docs deployment is a local `up docs deploy` / Cloudflare MCP upload gated by `docs-sync.state` (no GitHub Actions docs workflow). See `docs/en/contributing/ci-and-releases.md`.
 
 <!--
   Copyright 2026 BamboUI Contributors

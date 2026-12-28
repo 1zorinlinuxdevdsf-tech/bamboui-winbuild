@@ -105,9 +105,13 @@ class Config:
         docs = self.data.get("docs")
         if not isinstance(docs, dict):
             raise ConfigError(f"{self.path}: docs must be an object")
-        for key in ("workflow", "state_file", "build_command", "output_dir", "deploy_command"):
+        for key in ("state_file", "build_command", "output_dir", "deploy_command"):
             if not isinstance(docs.get(key), str) or not docs[key].strip():
                 raise ConfigError(f"{self.path}: docs.{key} must be a non-empty string")
+        # docs.workflow is optional: the website source/deploy is local (or via MCP), not a
+        # GitHub Actions workflow, so an empty value disables workflow dispatch/cancel.
+        if "workflow" in docs and not isinstance(docs.get("workflow"), str):
+            raise ConfigError(f"{self.path}: docs.workflow must be a string")
         for key in ("pages_project", "site_url", "website_repository", "website_dir", "package_manager"):
             if not isinstance(docs.get(key, ""), str):
                 raise ConfigError(f"{self.path}: docs.{key} must be a string")

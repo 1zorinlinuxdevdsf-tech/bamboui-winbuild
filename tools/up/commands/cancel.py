@@ -75,7 +75,7 @@ def run(args: Any) -> int:
         version, _ = read_version(root, cfg)
     tag = version_to_tag(version, cfg.tag_prefix)
     release_workflow = str(cfg.require("release_workflow"))
-    docs_workflow = str(cfg.require("docs.workflow"))
+    docs_workflow = str(cfg.get("docs.workflow", "") or "")
     state_file = str(cfg.require("docs.state_file"))
     client, repository = repository_client(root, cfg)
 
@@ -85,7 +85,8 @@ def run(args: Any) -> int:
         if args.run_id is not None:
             info(f"  cancel run: {args.run_id}")
         else:
-            info(f"  cancel active runs of {release_workflow} and {docs_workflow}")
+            wf = f"{release_workflow} and {docs_workflow}" if docs_workflow else release_workflow
+            info(f"  cancel active runs of {wf}")
         info(f"  delete draft release for tag: {tag} (published releases/tags are never touched)")
         info(f"  disable docs sync: {state_file} on default branch")
         return 0
@@ -101,7 +102,8 @@ def run(args: Any) -> int:
         info(f"Run URL: {client.run_url(run_data)}")
     else:
         _cancel_runs(client, release_workflow, "release")
-        _cancel_runs(client, docs_workflow, "docs")
+        if docs_workflow:
+            _cancel_runs(client, docs_workflow, "docs")
 
     # Clean a matching draft release (never published releases or tags).
     try:

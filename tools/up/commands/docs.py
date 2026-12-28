@@ -114,7 +114,7 @@ def _resolve_branch(root: Path, cfg: Any, client: GitHubClient | None,
 def _set_state(args: Any, enabled: bool) -> int:
     root, cfg = _config_root(args)
     state_file = str(cfg.require("docs.state_file"))
-    docs_workflow = str(cfg.require("docs.workflow"))
+    docs_workflow = str(cfg.get("docs.workflow", "") or "")
     try:
         client, repository = _client_and_repo(root, cfg)
         if args.dry_run:
@@ -125,7 +125,7 @@ def _set_state(args: Any, enabled: bool) -> int:
             info(f"  branch: {branch}")
             info(f"  state file: {state_file}")
             info(f"  enabled: {str(local.enabled).lower()} -> {str(enabled).lower()} ({args.reason})")
-            if not enabled and not getattr(args, "no_cancel_runs", False):
+            if not enabled and not getattr(args, "no_cancel_runs", False) and docs_workflow:
                 info(f"  cancel active runs of {docs_workflow}")
             return 0
         client.require_token()
@@ -137,7 +137,7 @@ def _set_state(args: Any, enabled: bool) -> int:
             info(f"Docs sync {state_word} on {repository}@{branch}: {state_file}{suffix}")
         else:
             info(f"Docs sync already {state_word} on {repository}@{branch}.")
-        if not enabled and not getattr(args, "no_cancel_runs", False):
+        if not enabled and not getattr(args, "no_cancel_runs", False) and docs_workflow:
             try:
                 active = client.active_runs(docs_workflow)
                 if not active:
@@ -273,7 +273,7 @@ def _ensure_site_dir(root: Path, cfg: Any, args: Any) -> tuple[Path, Path | None
 def run_deploy(args: Any) -> int:
     root, cfg = _config_root(args)
     client, repository = _client_and_repo(root, cfg)
-    docs_workflow = str(cfg.require("docs.workflow"))
+    docs_workflow = str(cfg.get("docs.workflow", "") or "")
     state_file = str(cfg.require("docs.state_file"))
     branch = _resolve_branch(root, cfg, client, None, dry_run=args.dry_run)
     raw_ref = args.ref_opt or args.target_ref or branch
@@ -312,6 +312,8 @@ def run_deploy(args: Any) -> int:
             )
 
     if args.workflow:
+        if not docs_workflow:
+            raise UpError("docs.workflow is not configured (the website is deployed locally via 'up docs deploy')")
         client.require_token()
         before = {int(r.get("id", 0)) for r in client.list_workflow_runs(docs_workflow, per_page=30)}
         inputs = {"docs_ref": ref}

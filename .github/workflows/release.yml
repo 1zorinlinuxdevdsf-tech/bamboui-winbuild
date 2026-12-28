@@ -264,7 +264,7 @@ jobs:
           retention-days: 7
 
   publish:
-    name: Publish GitHub Release and sync docs
+    name: Publish GitHub Release
     needs: [verify, build-linux, build-windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -336,20 +336,6 @@ jobs:
             gh release edit "$TAG" --draft=false
           fi
           gh release view "$TAG" --json url,isDraft,isPrerelease,tagName
-
-      - name: Deploy docs pinned to the release tag (best effort)
-        id: docs_deploy
-        continue-on-error: true
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-        run: |
-          python3 tools/up/cli.py docs deploy --workflow --ref "$TAG" --release-tag "$TAG" --timeout 1200
-
-      - name: Warn when docs deployment did not complete
-        if: steps.docs_deploy.outcome != 'success'
-        run: |
-          echo "::warning::Docs deployment for ${TAG} did not complete; the GitHub Release was published and docs sync will be disabled."
 
       - name: Disable docs sync after release (always)
         if: always()
