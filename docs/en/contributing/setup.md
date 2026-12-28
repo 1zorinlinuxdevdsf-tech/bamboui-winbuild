@@ -99,4 +99,5 @@ For the app identity, window icon, and desktop artifact system, see [App identit
 ## Next steps
 
 - [Architecture rules](architecture-rules.md) — the repo invariants.
+- [CI, releases and docs sync](ci-and-releases.md) — GitHub Actions, versioning, changelogs, the `up` CLI and docs sync.
 - [Benchmarks](../guides/benchmarks.md) — measuring startup fairly.

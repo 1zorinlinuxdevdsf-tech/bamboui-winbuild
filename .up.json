@@ -1,0 +1,30 @@
+{
+  "version_file": "VERSION",
+  "version_files": [
+    {
+      "path": "CMakeLists.txt",
+      "pattern": "project(BamboUI VERSION {version} LANGUAGES C CXX)"
+    }
+  ],
+  "tag_prefix": "v",
+  "default_branch": "auto",
+  "release_workflow": "release.yml",
+  "release_title_template": "{tag} — {title}",
+  "changelog_dir": "docs/changelog",
+  "changelog_url": "https://bamboui.art/docs/changelog-{version}",
+  "github": {
+    "repository": "auto"
+  },
+  "docs": {
+    "workflow": "docs.yml",
+    "state_file": "docs-sync.state",
+    "pages_project": "bamboui-web",
+    "site_url": "https://bamboui.art",
+    "website_repository": "Scrakk-Team/bambooui-web",
+    "website_dir": "bambooui-web",
+    "package_manager": "npm",
+    "build_command": "npm run build",
+    "output_dir": "dist",
+    "deploy_command": "npx --yes wrangler@4 pages deploy"
+  }
+}

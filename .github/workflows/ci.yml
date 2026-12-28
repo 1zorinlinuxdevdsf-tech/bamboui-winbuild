@@ -1,0 +1,216 @@
+# Copyright 2026 BamboUI Contributors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  cli-tests:
+    name: up CLI and changelog tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run up unit tests
+        run: python3 -m unittest discover -s tools/up/tests -v
+
+      - name: Validate changelog files
+        run: python3 tools/up/changelog.py validate --all
+
+  linux:
+    name: Linux build and tests (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config \
+            libglfw3-dev libharfbuzz-dev libfreetype-dev libicu-dev \
+            libwebp-dev libtiff-dev libglib2.0-dev \
+            libx11-dev libxext-dev libxrandr-dev libxinerama-dev \
+            libxcursor-dev libxi-dev libxxf86vm-dev \
+            libgl1-mesa-dev libegl1-mesa-dev \
+            libvulkan1 mesa-vulkan-drivers vulkan-tools \
+            xvfb xauth zip
+
+      - name: Cache Dawn (Linux prebuilt)
+        uses: actions/cache@v4
+        with:
+          path: third_party/dawn
+          key: dawn-linux-${{ hashFiles('cmake/Dependencies.cmake') }}
+
+      - name: Cache CMake FetchContent sources
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: deps-linux-${{ hashFiles('cmake/BambooVendored.cmake', 'cmake/Dependencies.cmake') }}-v1
+          restore-keys: |
+            deps-linux-
+
+      - name: Configure (Ninja, Dawn auto-download/cache)
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBAMBOO_DAWN_MODE=download
+
+      - name: Build
+        run: cmake --build build --parallel "$(nproc)"
+
+      - name: Run full ctest suite
+        run: |
+          ICD=""
+          for candidate in \
+            /usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
+            /usr/share/vulkan/icd.d/lvp_icd.json; do
+            if [ -f "$candidate" ]; then ICD="$candidate"; break; fi
+          done
+          if [ -n "$ICD" ]; then export VK_ICD_FILENAMES="$ICD"; fi
+          export LIBGL_ALWAYS_SOFTWARE=1
+          xvfb-run -a ctest --test-dir build --output-on-failure
+
+      - name: Verify install staging
+        run: |
+          cmake --install build --prefix stage/linux-x64 --component bamboo-sdk
+          test -f stage/linux-x64/include/bamboo/bamboo.hpp
+          find stage/linux-x64 -name 'libbamboo.so' -type f | grep -q .
+          find stage/linux-x64 -name 'bamboo.pc' -type f | grep -q .
+
+  windows:
+    name: Windows native build and tests (MSVC)
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Prepare vcpkg binary cache directory
+        shell: pwsh
+        run: |
+          $cacheDir = Join-Path $env:GITHUB_WORKSPACE "vcpkg-binary-cache"
+          New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
+          "VCPKG_BINARY_SOURCES=clear;files,$cacheDir,readwrite" |
+            Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Cache vcpkg binary packages
+        uses: actions/cache@v4
+        with:
+          path: vcpkg-binary-cache
+          key: vcpkg-x64-windows-static-md-v1-${{ hashFiles('cmake/Dependencies.cmake') }}
+          restore-keys: |
+            vcpkg-x64-windows-static-md-v1-
+
+      - name: Install vcpkg dependencies (x64-windows-static-md)
+        shell: pwsh
+        run: |
+          $vcpkg = $env:VCPKG_INSTALLATION_ROOT
+          if (-not $vcpkg -or -not (Test-Path (Join-Path $vcpkg "vcpkg.exe"))) {
+            Write-Host "Preinstalled vcpkg not found; cloning into .win-deps/vcpkg"
+            git clone --depth 1 https://github.com/microsoft/vcpkg .win-deps/vcpkg
+            & .\.win-deps\vcpkg\bootstrap-vcpkg.bat -disableMetrics
+            $vcpkg = (Resolve-Path .win-deps/vcpkg).Path
+          }
+          "BAMBOO_VCPKG_ROOT=$vcpkg" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          & (Join-Path $vcpkg "vcpkg.exe") install --triplet x64-windows-static-md `
+            icu glfw3 freetype "harfbuzz[freetype]" libwebp tiff
+
+      - name: Cache Dawn (Windows prebuilt)
+        uses: actions/cache@v4
+        with:
+          path: third_party/dawn-win
+          key: dawn-win-${{ hashFiles('cmake/Dependencies.cmake') }}
+
+      - name: Cache tree-sitter sources
+        uses: actions/cache@v4
+        with:
+          path: build-win-msvc/_deps
+          key: treesitter-win-${{ hashFiles('CMakeLists.txt') }}
+
+      - name: Build bamboo.dll + test executables and run headless ctest
+        shell: pwsh
+        run: |
+          $targets = @(
+            "bamboo",
+            "bamboo_tests", "bamboo_effects_tests", "bamboo_retained_tests",
+            "bamboo_cursor_tests", "bamboo_window_limits_tests",
+            "bamboo_markdown_tests", "bamboo_markdown_extended_tests",
+            "bamboo_markdown_ui_tests", "bamboo_markdown_conformance_tests",
+            "bamboo_markdown_fuzz_tests", "bamboo_terminal_tests",
+            "bamboo_layout_tests", "bamboo_code_editor_tests",
+            "bamboo_anim_tests", "bamboo_anim_css_tests",
+            "bamboo_css_runtime_tests", "bamboo_perf_pacing_tests",
+            "bamboo_gpu_layer_tests", "bamboo_shader_surface_tests",
+            "bamboo_shader_surface_state_tests", "bamboo_instanced_aa_tests",
+            "bamboo_canvas_tests", "bamboo_colorpicker_tests",
+            "bamboo_slider_tests", "bamboo_scene3d_tests",
+            "bamboo_gpu_effects_tests", "bamboo_ported_components_tests",
+            "bamboo_ime_tests", "bamboo_app_identity_tests",
+            "bamboo_native_surface_tests",
+            "bamboo_native_surface_test_plugin",
+            "bamboo_native_surface_bad_plugin",
+            "bamboo_shared_texture_tests", "bamboo_iconpack"
+          )
+          # hot_reload compiles with POSIX compiler flags; app_metadata_tool
+          # exercises Linux XDG/AppImage staging with /bin/true. Both are
+          # Linux-oriented suites; every portable headless suite runs on Windows.
+          ./build-windows.ps1 -BuildDir build-win-msvc -Target $targets -Tests `
+            -CTestExclude "hot_reload|app_metadata_tool"
+
+      - name: Stage Windows SDK artifact
+        shell: pwsh
+        run: |
+          $prefix = "stage/bambooui-windows-x64"
+          Remove-Item -Recurse -Force stage -ErrorAction SilentlyContinue
+          cmake --install build-win-msvc --prefix $prefix --component bamboo-sdk
+          if (-not (Test-Path "$prefix/bin/bamboo.dll")) { throw "Missing bin/bamboo.dll" }
+          if (-not (Test-Path "$prefix/lib/bamboo.lib")) { throw "Missing lib/bamboo.lib" }
+          Copy-Item LICENSE "$prefix/LICENSE"
+          Compress-Archive -Path $prefix -DestinationPath "bambooui-windows-x64-ci.zip" -Force
+
+      - name: Upload Windows SDK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-sdk-ci
+          path: bambooui-windows-x64-ci.zip
+          retention-days: 7

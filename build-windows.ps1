@@ -18,7 +18,8 @@ param(
     [string]$Config = "Release",
     [string[]]$Target = @(),
     [switch]$Clean,
-    [switch]$Tests
+    [switch]$Tests,
+    [string]$CTestExclude = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -75,7 +76,7 @@ if (-not (Test-Path $toolchain)) {
 
 $dawnRoot = if ($env:BAMBOO_DAWN_ROOT) { $env:BAMBOO_DAWN_ROOT } else { Join-Path $root "third_party\dawn-win" }
 if (-not (Test-Path (Join-Path $dawnRoot "include\dawn\webgpu_cpp.h"))) {
-    throw "Windows Dawn not found at $dawnRoot. Extract the windows-latest-Release Dawn asset there (or set BAMBOO_DAWN_ROOT)."
+    Write-Host "Windows Dawn not found at $dawnRoot; CMake will download/extract the pinned prebuilt archive there."
 }
 
 $buildPath = Join-Path $root $BuildDir
@@ -106,6 +107,10 @@ Write-Host "== artifacts: $buildPath"
 if ($Tests) {
     $ctest = Join-Path (Split-Path $cmake -Parent) "ctest.exe"
     if (-not (Test-Path $ctest)) { $ctest = "ctest" }
-    & $ctest --test-dir $buildPath --output-on-failure
+    $ctestArgs = @("--test-dir", $buildPath, "--output-on-failure")
+    if ($CTestExclude) { $ctestArgs += @("-E", $CTestExclude) }
+    # Run ctest in this same process so the imported MSVC environment is
+    # available to tests that invoke the compiler/build tool (hot reload).
+    & $ctest @ctestArgs
     exit $LASTEXITCODE
 }

@@ -246,7 +246,14 @@ Platform notes:
 - The DLL **exports everything** via `bamboo_exports_msvc.def` (generated
   from object `T` symbols). There are no `dllexport` annotations in the
   code; when a Windows DLL is published, a public curated `.def` must be
-  provided instead of the automatic one.
+  provided instead of the automatic one. The native Windows build
+  (`build-windows.ps1`, CI and release jobs) instead sets
+  `WINDOWS_EXPORT_ALL_SYMBOLS` and installs `bin/bamboo.dll`, `lib/bamboo.lib`,
+  headers and `lib/pkgconfig/bamboo.pc` via the `bamboo-sdk` install component
+  (`cmake --install <build> --prefix <dir> --component bamboo-sdk`).
+- When cross-compiling from Linux, CMake uses a host Linux `tint` from
+  `third_party/dawn/bin` (when present) to generate the SPIR-V headers because
+  the Windows `tint.exe` cannot run on the Linux host.
 - `BAMBOO_HOT_REPL` is OFF by default in the MSVC cross build (no linked
   clang); hot-reload works via the system build path.
 - Custom titlebar window icons come from the OS font

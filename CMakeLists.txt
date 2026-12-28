@@ -15,7 +15,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 cmake_minimum_required(VERSION 3.22)
-project(BamboUI VERSION 0.1.0 LANGUAGES C CXX)
+project(BamboUI VERSION 0.0.0 LANGUAGES C CXX)
 
 # Native Windows builds (MSVC/clang-cl on Windows) resolve dependencies with
 # find_package (vcpkg/system) and embed assets as resources. The Linux cross
@@ -140,9 +140,25 @@ inline constexpr const char* kFilterWGSL = ${BAMBOO_FILTER_WGSL_LIT};
 # The renderer creates modules from these blobs instead of compiling WGSL on
 # every application startup.
 if(WIN32)
-    set(BAMBOO_TINT "${BAMBOO_DAWN_ROOT}/bin/tint.exe")
-    if(NOT EXISTS "${BAMBOO_TINT}")
-        set(BAMBOO_TINT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/dawn-win/bin/tint.exe")
+    if(BAMBOO_NATIVE_WINDOWS)
+        set(BAMBOO_TINT "${BAMBOO_DAWN_ROOT}/bin/tint.exe")
+        if(NOT EXISTS "${BAMBOO_TINT}")
+            set(BAMBOO_TINT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/dawn-win/bin/tint.exe")
+        endif()
+    else()
+        # Cross-compiling Windows from Linux: the Windows tint.exe cannot run
+        # on the host, so use a host (Linux) Tint from the Linux Dawn package.
+        set(_bamboo_host_tint "${CMAKE_CURRENT_SOURCE_DIR}/third_party/dawn/bin/tint")
+        if(EXISTS "${_bamboo_host_tint}")
+            set(BAMBOO_TINT "${_bamboo_host_tint}")
+        else()
+            find_program(BAMBOO_HOST_TINT NAMES tint)
+            if(BAMBOO_HOST_TINT)
+                set(BAMBOO_TINT "${BAMBOO_HOST_TINT}")
+            else()
+                set(BAMBOO_TINT "${BAMBOO_DAWN_ROOT}/bin/tint.exe")
+            endif()
+        endif()
     endif()
 else()
     set(BAMBOO_TINT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/dawn/bin/tint")
@@ -1479,11 +1495,16 @@ endif()
 # an application needs: the headers and libbamboo.so. Copy that folder
 # anywhere and compile with -I<dir>/include -L<dir>/lib -lbamboo.
 include(GNUInstallDirs)
-install(TARGETS bamboo LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
-install(DIRECTORY include/bamboo DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+# RUNTIME/ARCHIVE cover the native Windows port (bamboo.dll in bin/,
+# bamboo.lib import library in lib/); LIBRARY covers libbamboo.so on Linux.
+install(TARGETS bamboo
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT bamboo-sdk
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT bamboo-sdk
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT bamboo-sdk)
+install(DIRECTORY include/bamboo DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} COMPONENT bamboo-sdk)
 configure_file(cmake/bamboo.pc.in "${CMAKE_CURRENT_BINARY_DIR}/bamboo.pc" @ONLY)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/bamboo.pc"
-        DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig COMPONENT bamboo-sdk)
 
 # NOTE (windows-port): the MinGW libstdc++/libgcc_eh archives that
 # older cross attempts linked here are intentionally NOT linked any

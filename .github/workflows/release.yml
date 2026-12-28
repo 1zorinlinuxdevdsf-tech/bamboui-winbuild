@@ -1,0 +1,359 @@
+# Copyright 2026 BamboUI Contributors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag to rebuild/redeploy (for example v0.0.1)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify version, changelog and Linux tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      title: ${{ steps.meta.outputs.title }}
+      changelog_path: ${{ steps.meta.outputs.changelog_path }}
+      changelog_url: ${{ steps.meta.outputs.changelog_url }}
+    steps:
+      - name: Checkout release ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run up unit tests
+        run: python3 -m unittest discover -s tools/up/tests -v
+
+      - name: Validate all changelog files
+        run: python3 tools/up/changelog.py validate --all
+
+      - name: Validate tag, VERSION and release changelog
+        id: meta
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: python3 tools/up/cli.py release info --tag "$TAG" --github-output >> "$GITHUB_OUTPUT"
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config \
+            libglfw3-dev libharfbuzz-dev libfreetype-dev libicu-dev \
+            libwebp-dev libtiff-dev libglib2.0-dev \
+            libx11-dev libxext-dev libxrandr-dev libxinerama-dev \
+            libxcursor-dev libxi-dev libxxf86vm-dev \
+            libgl1-mesa-dev libegl1-mesa-dev \
+            libvulkan1 mesa-vulkan-drivers vulkan-tools \
+            xvfb xauth
+
+      - name: Cache Dawn (Linux prebuilt)
+        uses: actions/cache@v4
+        with:
+          path: third_party/dawn
+          key: dawn-linux-${{ hashFiles('cmake/Dependencies.cmake') }}
+
+      - name: Cache CMake FetchContent sources
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: deps-linux-${{ hashFiles('cmake/BambooVendored.cmake', 'cmake/Dependencies.cmake') }}-v1
+          restore-keys: |
+            deps-linux-
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBAMBOO_DAWN_MODE=download
+
+      - name: Build
+        run: cmake --build build --parallel "$(nproc)"
+
+      - name: Run full ctest suite
+        run: |
+          ICD=""
+          for candidate in \
+            /usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
+            /usr/share/vulkan/icd.d/lvp_icd.json; do
+            if [ -f "$candidate" ]; then ICD="$candidate"; break; fi
+          done
+          if [ -n "$ICD" ]; then export VK_ICD_FILENAMES="$ICD"; fi
+          export LIBGL_ALWAYS_SOFTWARE=1
+          xvfb-run -a ctest --test-dir build --output-on-failure
+
+  build-linux:
+    name: Build and package Linux SDK
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout release ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config zip \
+            libglfw3-dev libharfbuzz-dev libfreetype-dev libicu-dev \
+            libwebp-dev libtiff-dev libglib2.0-dev \
+            libx11-dev libxext-dev libxrandr-dev libxinerama-dev \
+            libxcursor-dev libxi-dev libxxf86vm-dev \
+            libgl1-mesa-dev libegl1-mesa-dev
+
+      - name: Cache Dawn (Linux prebuilt)
+        uses: actions/cache@v4
+        with:
+          path: third_party/dawn
+          key: dawn-linux-${{ hashFiles('cmake/Dependencies.cmake') }}
+
+      - name: Cache CMake FetchContent sources
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: deps-linux-${{ hashFiles('cmake/BambooVendored.cmake', 'cmake/Dependencies.cmake') }}-v1
+          restore-keys: |
+            deps-linux-
+
+      - name: Configure and build
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBAMBOO_DAWN_MODE=download
+          cmake --build build --parallel "$(nproc)" --target bamboo
+
+      - name: Stage SDK and create zip
+        env:
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          rm -rf stage
+          cmake --install build --prefix "stage/bambooui-linux-x64" --component bamboo-sdk
+          test -f stage/bambooui-linux-x64/include/bamboo/bamboo.hpp
+          find stage/bambooui-linux-x64 -name 'libbamboo.so' -type f | grep -q .
+          find stage/bambooui-linux-x64 -name 'bamboo.pc' -type f | grep -q .
+          cp LICENSE stage/bambooui-linux-x64/LICENSE
+          (cd stage && zip -r "../bambooui-linux-x64-${TAG}.zip" bambooui-linux-x64)
+          ls -lh "bambooui-linux-x64-${TAG}.zip"
+
+      - name: Upload Linux SDK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-sdk
+          path: bambooui-linux-x64-${{ needs.verify.outputs.tag }}.zip
+          retention-days: 7
+
+  build-windows:
+    name: Build and package Windows SDK (bamboo.dll + bamboo.lib)
+    needs: verify
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout release ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Prepare vcpkg binary cache directory
+        shell: pwsh
+        run: |
+          $cacheDir = Join-Path $env:GITHUB_WORKSPACE "vcpkg-binary-cache"
+          New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
+          "VCPKG_BINARY_SOURCES=clear;files,$cacheDir,readwrite" |
+            Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Cache vcpkg binary packages
+        uses: actions/cache@v4
+        with:
+          path: vcpkg-binary-cache
+          key: vcpkg-x64-windows-static-md-v1-${{ hashFiles('cmake/Dependencies.cmake') }}
+          restore-keys: |
+            vcpkg-x64-windows-static-md-v1-
+
+      - name: Install vcpkg dependencies (x64-windows-static-md)
+        shell: pwsh
+        run: |
+          $vcpkg = $env:VCPKG_INSTALLATION_ROOT
+          if (-not $vcpkg -or -not (Test-Path (Join-Path $vcpkg "vcpkg.exe"))) {
+            Write-Host "Preinstalled vcpkg not found; cloning into .win-deps/vcpkg"
+            git clone --depth 1 https://github.com/microsoft/vcpkg .win-deps/vcpkg
+            & .\.win-deps\vcpkg\bootstrap-vcpkg.bat -disableMetrics
+            $vcpkg = (Resolve-Path .win-deps/vcpkg).Path
+          }
+          "BAMBOO_VCPKG_ROOT=$vcpkg" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          & (Join-Path $vcpkg "vcpkg.exe") install --triplet x64-windows-static-md `
+            icu glfw3 freetype "harfbuzz[freetype]" libwebp tiff
+
+      - name: Cache Dawn (Windows prebuilt)
+        uses: actions/cache@v4
+        with:
+          path: third_party/dawn-win
+          key: dawn-win-${{ hashFiles('cmake/Dependencies.cmake') }}
+
+      - name: Cache tree-sitter sources
+        uses: actions/cache@v4
+        with:
+          path: build-win-msvc/_deps
+          key: treesitter-win-${{ hashFiles('CMakeLists.txt') }}
+
+      - name: Build bamboo.dll and bamboo.lib
+        shell: pwsh
+        run: ./build-windows.ps1 -BuildDir build-win-msvc -Target bamboo
+
+      - name: Stage Windows SDK and create zip
+        shell: pwsh
+        env:
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          $prefix = "stage/bambooui-windows-x64"
+          Remove-Item -Recurse -Force stage -ErrorAction SilentlyContinue
+          cmake --install build-win-msvc --prefix $prefix --component bamboo-sdk
+          if (-not (Test-Path "$prefix/bin/bamboo.dll")) { throw "Missing bin/bamboo.dll" }
+          if (-not (Test-Path "$prefix/lib/bamboo.lib")) { throw "Missing lib/bamboo.lib" }
+          if (-not (Test-Path "$prefix/include/bamboo/bamboo.hpp")) { throw "Missing headers" }
+          Copy-Item LICENSE "$prefix/LICENSE"
+          Compress-Archive -Path $prefix -DestinationPath "bambooui-windows-x64-$env:TAG.zip" -Force
+          Get-Item "bambooui-windows-x64-$env:TAG.zip" | Select-Object Name, Length
+
+      - name: Upload Windows SDK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-sdk
+          path: bambooui-windows-x64-${{ needs.verify.outputs.tag }}.zip
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub Release and sync docs
+    needs: [verify, build-linux, build-windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      actions: write
+    env:
+      TAG: ${{ needs.verify.outputs.tag }}
+      VERSION: ${{ needs.verify.outputs.version }}
+      TITLE: ${{ needs.verify.outputs.title }}
+    steps:
+      - name: Checkout release ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download SDK artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Extract release notes from changelog
+        run: |
+          python3 tools/up/changelog.py extract --version "$VERSION" --format release --output release-body.md
+          cat release-body.md
+
+      - name: Enable docs sync for the release window
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: python3 tools/up/cli.py docs enable --reason "release ${TAG}"
+
+      - name: Create or update GitHub Release and upload SDK zips
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          shopt -s nullglob
+          assets=(artifacts/*.zip)
+          if [ "${#assets[@]}" -eq 0 ]; then
+            echo "::error::No SDK zip artifacts were downloaded"
+            exit 1
+          fi
+          ls -lh "${assets[@]}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            IS_DRAFT="$(gh release view "$TAG" --json isDraft --jq .isDraft)"
+            gh release upload "$TAG" "${assets[@]}" --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes-file release-body.md
+            if [ "$IS_DRAFT" = "true" ]; then
+              gh release edit "$TAG" --draft=false
+            fi
+          else
+            # Clean up a stale draft left by an interrupted earlier attempt.
+            gh api "repos/$GH_REPO/releases" \
+              --jq ".[] | select(.draft and .tag_name == \"$TAG\") | .id" |
+              while read -r draft_id; do
+                if [ -n "$draft_id" ]; then
+                  gh api -X DELETE "repos/$GH_REPO/releases/$draft_id"
+                fi
+              done
+            gh release create "$TAG" "${assets[@]}" --draft --verify-tag \
+              --title "$TITLE" --notes-file release-body.md
+            gh release edit "$TAG" --draft=false
+          fi
+          gh release view "$TAG" --json url,isDraft,isPrerelease,tagName
+
+      - name: Deploy docs pinned to the release tag (best effort)
+        id: docs_deploy
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          python3 tools/up/cli.py docs deploy --workflow --ref "$TAG" --release-tag "$TAG" --timeout 1200
+
+      - name: Warn when docs deployment did not complete
+        if: steps.docs_deploy.outcome != 'success'
+        run: |
+          echo "::warning::Docs deployment for ${TAG} did not complete; the GitHub Release was published and docs sync will be disabled."
+
+      - name: Disable docs sync after release (always)
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: python3 tools/up/cli.py docs disable --reason "release ${TAG} finished" --best-effort
