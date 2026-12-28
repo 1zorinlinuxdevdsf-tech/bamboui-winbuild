@@ -23,6 +23,11 @@
 // them here. (The Linux cross build gets the same helpers from
 // src/core/sse_intrinsics_shim.c; this file is only compiled on native
 // Windows.)
+// Newer MSVC STL versions (VS 2026 / 14.50+, _MSC_VER >= 1950) already export
+// these helpers from msvcprt.lib; defining them here would cause duplicate
+// symbol link errors. Only provide the shim for older toolchains that lack
+// them.
+#if !defined(_MSC_VER) || _MSC_VER < 1950
 extern "C" {
 
 static const void* min_max_element(const void* first, const void* last,
@@ -114,3 +119,4 @@ void* __std_unique_8(void* first, void* last, unsigned elem_size) {
 }
 
 } // extern "C"
+#endif // _MSC_VER < 1950

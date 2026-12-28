@@ -14,6 +14,7 @@
 - Slider: fixed thumb/fill endpoint alignment, border-aware switch-like geometry, mid-drag rebuilds, crossing thumbs, disabled interaction, and state not persisting through the registry path.
 - Markdown: fixed tab-expanded offset corruption, nested `==highlight==` children loss, ordered lists starting at `0`, table pipes inside multi-backtick code spans, malformed `<details>`, surrogate entities, Unicode slugs, streaming frontmatter/backticks, final-block caret placement, `selectable=false` leaks, callout title offsets, embed prop propagation, portrait image scaling and virtualization cache invalidation.
 - Removed the hardcoded core shortcut that closed the window on Escape; Escape is now an ordinary key handled by the app (`on_escape` / global key handlers).
+- Native Windows builds with VS 2026 (MSVC 14.50+) no longer fail linking `bamboo.dll` due to duplicate STL algorithm shim symbols already provided by `msvcprt.lib`.
 - Window sizing limits (native hints + manual/frameless clamp), switch thumb inside borders, terminal/markdown callout fixes, and animation wiring cleanup (including `hover_lift` keyframes).
 - Accepted PR #1: native Windows build (MSVC, Dawn D3D12, disk pipeline cache, DXGI display-GPU selection).
 
