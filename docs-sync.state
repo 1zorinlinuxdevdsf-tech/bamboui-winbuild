@@ -1,5 +1,5 @@
 {
-  "enabled": false,
-  "updated_at": "2026-12-27T00:00:00Z",
-  "reason": "initial state: automatic docs deployment is disabled until enabled or during a release"
+  "enabled": true,
+  "updated_at": "2026-12-28T19:12:08Z",
+  "reason": "release v0.0.1"
 }
