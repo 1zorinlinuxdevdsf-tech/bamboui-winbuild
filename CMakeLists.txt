@@ -15,7 +15,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 cmake_minimum_required(VERSION 3.22)
-project(BamboUI VERSION 0.0.0 LANGUAGES C CXX)
+project(BamboUI VERSION 0.0.1 LANGUAGES C CXX)
 
 # Native Windows builds (MSVC/clang-cl on Windows) resolve dependencies with
 # find_package (vcpkg/system) and embed assets as resources. The Linux cross
