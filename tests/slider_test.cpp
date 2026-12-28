@@ -28,8 +28,24 @@
 #include <bamboo/ui/layout.hpp>
 #include <bamboo/ui/theme.hpp>
 
+#if defined(__has_include) && __has_include(<GLFW/glfw3.h>)
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
+#else
+// GLFW key/action/mod constants are part of the public callback contract; keep
+// the test buildable on native Windows runners without GLFW headers installed.
+#define GLFW_KEY_TAB 258
+#define GLFW_KEY_RIGHT 262
+#define GLFW_KEY_LEFT 263
+#define GLFW_KEY_PAGE_UP 266
+#define GLFW_KEY_PAGE_DOWN 267
+#define GLFW_KEY_HOME 268
+#define GLFW_KEY_END 269
+#define GLFW_KEY_A 65
+#define GLFW_PRESS 1
+#define GLFW_REPEAT 2
+#define GLFW_MOD_SHIFT 0x0001
+#endif
 
 #include "input/input.hpp"
 
