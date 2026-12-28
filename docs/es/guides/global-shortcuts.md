@@ -173,7 +173,7 @@ PRESS / REPEAT
   ├─ superficie enfocada (Element::focusable + on_key)
   ├─ campos de texto editables
   ├─ atajos del core (SelectAll / Copy / Cut / Paste)
-  └─ Escape / cierre de ventana
+  └─ (Escape no cierra la ventana; la app lo maneja con on_escape / handlers globales)
 ```
 
 El orden importa: si el handler global no consume la tecla, el resto del flujo

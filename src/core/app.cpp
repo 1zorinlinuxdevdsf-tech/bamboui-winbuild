@@ -5188,11 +5188,6 @@ int App::run(const WindowOptions& options, const Theme& theme,
             }
             return;
         }
-        if (key == GLFW_KEY_ESCAPE) {
-            glfwSetWindowShouldClose(w, GLFW_TRUE);
-            return;
-        }
-
         const NodeId node_id = focused_node(*st);
         TextSelection& selection = st->frame.selection();
         const bool command = (mods & (GLFW_MOD_CONTROL | GLFW_MOD_SUPER)) != 0;

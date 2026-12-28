@@ -212,8 +212,8 @@ field.on_escape([&ui] { ui.state().set_string("search", ""); });
   so attaching it to that `Element` works the same way.
 - `on_enter` runs when Enter is pressed with focus on this node or a
   descendant (a field's editor, for example).
-- `on_escape` runs on Escape with focus here: the host offers it to the node
-  before closing anything.
+- `on_escape` runs on Escape with focus here. Escape is an ordinary key: the
+  core does not close the window on Escape; the app decides what it means.
 
 ## Editing shortcuts
 

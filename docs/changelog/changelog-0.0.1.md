@@ -13,6 +13,7 @@
 - Color picker: fixed stale/dropped clicks and drags on the SV field, hue and alpha lanes, thumb alignment, hue wrapping at the end stop, hex field focus/mirroring, nested-highlight runs and hardcoded Discord-style defaults.
 - Slider: fixed thumb/fill endpoint alignment, border-aware switch-like geometry, mid-drag rebuilds, crossing thumbs, disabled interaction, and state not persisting through the registry path.
 - Markdown: fixed tab-expanded offset corruption, nested `==highlight==` children loss, ordered lists starting at `0`, table pipes inside multi-backtick code spans, malformed `<details>`, surrogate entities, Unicode slugs, streaming frontmatter/backticks, final-block caret placement, `selectable=false` leaks, callout title offsets, embed prop propagation, portrait image scaling and virtualization cache invalidation.
+- Removed the hardcoded core shortcut that closed the window on Escape; Escape is now an ordinary key handled by the app (`on_escape` / global key handlers).
 - Window sizing limits (native hints + manual/frameless clamp), switch thumb inside borders, terminal/markdown callout fixes, and animation wiring cleanup (including `hover_lift` keyframes).
 - Accepted PR #1: native Windows build (MSVC, Dawn D3D12, disk pipeline cache, DXGI display-GPU selection).
 
@@ -50,6 +51,7 @@
 - New tests: `markdown_extended`, `markdown_ui`, `markdown_conformance` (embedded CommonMark/GFM/Obsidian corpus) and `markdown_fuzz`; data generation script `scripts/gen_markdown_data.py`; updated EN/ES docs and fixed `animations/markdown/hover_lift.json`.
 
 ### Text, components and UI
+- Escape no longer closes BamboUI windows by default: the core no longer binds `Escape` to `glfwSetWindowShouldClose`; apps control Escape through `Element::on_escape` or global key handlers. Docs updated in `guides/global-shortcuts.md` and `guides/events.md`.
 - Window size limits: `WindowSizeLimits` API, native window hints and manual/frameless resize clamping.
 - Switch: thumb sizing now accounts for border width and vertical centering.
 - Terminal: parser/session/UI fixes and new manifest props.
