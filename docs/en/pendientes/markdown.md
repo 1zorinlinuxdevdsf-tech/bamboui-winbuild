@@ -2,7 +2,7 @@
 title: "Obsidian / NSH-level Markdown"
 group: pendientes
 order: 20
-summary: "Plan to move from the text component's inline markdown to a complete system: parser with AST and positions, block reading renderer with streaming and per-part styles, extensions (wikilinks, callouts, math, code), and a Live Preview editor on top of code_editor. References: Obsidian, NSH TextView/RichEditor, and Zed."
+summary: "Historical plan and delivered status for the Obsidian/NSH-level markdown component: parser with AST/positions, block reading renderer with streaming and per-part styles, extensions, images/math/tables/virtualization, block-level Live Preview editing, and the remaining in-node conceal work on code_editor. References: Obsidian, NSH TextView/RichEditor, and Zed."
 ---
 
 <!--
@@ -27,34 +27,35 @@ summary: "Plan to move from the text component's inline markdown to a complete s
 
 # Obsidian / NSH-level Markdown
 
-> **Status:** most of the plan is implemented. The
-> [`markdown`](../components/markdown.md) component covers phases 1–3 (complete
-> reading, Obsidian extensions, streaming, and approximate math) and in-block conceal
-> editing (the finest part of phase 4) is still pending;
-> block editing with writes back to the source is already there. This page keeps the plan and marks
-> what was delivered so that open phases are visible at a glance.
+> **Status:** implemented in the [markdown component](../components/markdown.md).
+> Phases 0–3 and 5 are delivered, and phase 4 has block-level source editing,
+> block-level Live Preview (conceal), stable block ids and edit transactions.
+> In-node conceal / variables-height lines inside `code_editor` remain future
+> work. The component page lists the honest limits and the current API; the
+> proposed API snippets later in this page are historical design notes.
 
 ## Phase status
 
 | Phase | Status | Where |
 | --- | --- | --- |
-| 0 · Parser | Done with our own parser (CommonMark + GFM, no external dependency) | `components/markdown/syntax/{inline,block}.cpp` |
+| 0 · Parser | Done with our own parser (CommonMark + GFM, no external dependency) and one shared inline parser also used by the text component | `components/markdown/syntax/{inline,block,table,frontmatter,unicode,extensions}.cpp` |
 | 1 · Basic reading | Done | `ui/build.cpp` |
-| 2 · Full reading | Done: tables, highlighted code + Copy, callouts, footnotes, anchors, parse cache. Per-block virtualization is available opt-in (`virtualize` + viewport size) | `ui/{code,table,parts}.cpp`, `logic/document.cpp` |
-| 3 · Obsidian and streaming | Done: wikilinks, embeds with resolver, `==mark==`, tags, frontmatter, Unicode math, and incremental `Stream` | `syntax/*`, `logic/document.cpp` |
-| 4 · Editing | Partial: block editing with source visible (`ViewProps::editing` + `on_edit`). Conceal inside the node and variable height in `code_editor` are missing | `ui/parts.cpp` (`block_editor`), `ui/build.cpp` |
-| 5 · Third-party extensions | Partial: `render_code`, `highlighter`, `resolve_image`, `resolve_embed`, and `on_link`; a formal syntax extension registry is missing | `MarkdownTypes.hpp` |
+| 2 · Full reading | Done: content-aware tables with horizontal scroll/copy/caption, highlighted code + provider cache + Wrap + Copy + scrollbars, data-driven callouts, footnotes with inline footnotes/backrefs, anchors, parse cache, images with SVG/SVG-data/async loader/policy, math callback + native stacked fallback, variable-height virtualization with bounded caches and anchor jumps | `ui/{build,code,table,images,math,parts,virtual}.cpp`, `logic/{document,image_size,security}.cpp` |
+| 3 · Obsidian and streaming | Done: wikilinks, embeds with full ViewProps propagation and image embeds, `==mark==`, tags API, YAML/TOML frontmatter with typed properties and editable UI, Unicode math, incremental `Stream` with immutable snapshots and differential-safe `repair_stream` | `syntax/*`, `logic/{streaming,export}.cpp` |
+| 4 · Editing | Block-level delivered: raw block editing (`editing`/`live_preview` + `on_edit`), stable block-id state keys, edit transactions/add/delete/split helpers, editable properties. Still pending: in-node conceal and variable-height lines in `code_editor` | `ui/{build,parts}.cpp`, `logic/streaming.cpp` |
+| 5 · Third-party extensions | Done: `MarkdownExtension` + `ExtensionRegistry` (inline/block rules, fence renderers, highlighters, emoji overrides, postprocessors), plus `render_code`, `highlighter`, `syntax_provider`, `render_math`, `resolve_image`, `image_loader`, `resolve_embed`, `labels`, events and security policy | `MarkdownTypes.hpp`, `MarkdownApi.hpp`, `syntax/extensions.cpp` |
 
 ## Where we are
 
 | Piece | Today |
 | --- | --- |
-| Parser | `components/text/syntax/markdown.cpp` (566 lines): **inline only** (bold, italic, strikethrough, code, links, images, autolinks, escapes). Returns `TextRun`, with no tree or positions. |
-| Blocks | None: headings, lists, quotes, code, tables, and separators are composed by hand with separate nodes. |
-| Render | One text node = one paragraph. `TextRun` covers weight, italic, underline, strikethrough, code, link, image, and chip. |
-| Selection | Exists across nodes (`TextSelection::anchor_node/focus_node`, multi-node copy). |
-| Long lists | Virtualization with **fixed row height** (`virtual_row_height`). |
-| Editing | `code_editor`: piece-table, incremental tree-sitter (`SyntaxProvider`), range decorations, **uniform line height**, no range replacement by widgets. |
+| Parser | `components/markdown/syntax/*`: blocks (headings, setext, lists/tasks, quotes/callouts, tables, fences, HTML/details, containers, definitions, footnotes, frontmatter, TOC), inline tree with exact source offsets and a line model that preserves tabs, Unicode case-fold/entities data tables, shared with `components/text/syntax/markdown.cpp`. |
+| Blocks | All block kinds are real `Block` variants with ranges, task offsets, table cell ranges, stable ids and depth limits. |
+| Render | Per-block builders using text runs/backgrounds, flex rows/grids, scroll viewports; runs always cover the plain string; selectable=false reaches every text node; parts and i18n labels on every part. |
+| Selection | Exists across nodes (`TextSelection::anchor_node/focus_node`, multi-node copy); chrome/checkboxes/markers use `text_selectable(false)` and disable the I-beam. |
+| Long lists | Variable-height virtualization (opt-in), thread-safe Ui-scoped bounded LRU height cache, complete style hash + `style_version`, measured anchor map for outline/unmounted headings, incremental remeasurement. |
+| Editing | Block-level raw editing and block-level Live Preview conceal (active block source, rest rich), edit session stable keys, transactions and delete/split helpers, editable frontmatter properties. `code_editor` still has uniform line height and no conceal/widgets. |
+| Extensions | Formal `MarkdownExtension` / `ExtensionRegistry` with data callbacks; no hardcoded tool/language names. |
 
 ## How the references do it
 
@@ -104,7 +105,7 @@ summary: "Plan to move from the text component's inline markdown to a complete s
 **Conclusion:** all three separate **reading** from **editing**, and share a
 **document model** with source positions.
 
-## Proposed architecture
+## Proposed architecture (historical plan; delivered pieces summarized above)
 
 Four layers, in the project's component pattern (the core parses
 nothing: `text_run.hpp` says so; components decide):
@@ -167,20 +168,19 @@ components/code_editor/ (fase 4)     Live Preview: conceal + widgets + líneas d
   - code → box with horizontal scroll and highlighting reusing the
     `code_editor` `SyntaxProvider`/tree-sitter in read-only mode, plus a
     copy button;
-  - tables → `grid()` with `minmax(floor, auto)` columns and horizontal scroll;
+  - tables → content-aware column widths with horizontal scroll, caption and copy;
   - callouts → box with icon, per-type color, and folding;
   - images → `image_path` node;
   - math → phase 3.
 - **Per-block cache.** BamboUI rebuilds the tree every frame, so a block's
   build is memoized by (block hash, width, theme, style generation). A document
   with thousands of blocks cannot be rebuilt entirely every frame.
-- **Variable-height virtualization.** Today there is only fixed height. Each
-  block is measured when built, its height is stored, and only blocks near the
-  viewport are mounted, like Obsidian sections.
-- **Selection and copy:** cross-node selection already exists. Missing: copying as
-  **plain text or as markdown** depending on the option, excluding chrome
-  (bullets, numbers, icons), marked with `text_selectable(false)` and
-  `disable_cursor(Cursor::IBeam)`.
+- **Variable-height virtualization.** Implemented: each block is measured, its
+  height is stored in a bounded Ui-scoped LRU with a complete style hash, and
+  only blocks near the viewport are mounted, like Obsidian sections.
+- **Selection and copy:** cross-node selection excludes chrome via
+  `text_selectable(false)` and `disable_cursor(Cursor::IBeam)`; copy-as formats
+  are delivered through `export_document()` / Copy buttons.
 - **Heading anchors** (slug) and `scroll_to(anchor)` for internal links.
 
 ### 3 · Core additions needed
@@ -217,76 +217,37 @@ source is the truth and the view is decorated.
   but for markdown notes Obsidian's model preserves the exact source and reuses
   `code_editor`.
 
-## Proposed API
+## Delivered API
 
-### The simplest
+The production API is documented in the [markdown component](../components/markdown.md).
+The original sketch below has been superseded by the real surface:
 
 ```cpp
 #include <bamboo/components/markdown/MarkdownApi.hpp>
 
-Element doc = markdown::view(ui, readme);                 // markdown -> UI
-ui.components().create("markdown", ui, Props{}.set("source", readme));
-```
-
-### Complete
-
-```cpp
 markdown::ViewProps p;
-p.source = note_text;                     // o p.document = markdown::parse(note_text)
-p.options.gfm = true;                     // tablas, tareas, tachado, autolinks, footnotes
-p.options.obsidian = true;                // wikilinks, embeds, callouts, ==mark==, #tags, %%…%%
-p.options.math = true;
-p.options.frontmatter = true;
-p.streaming = true;                       // reparación de marcas abiertas + caret al final
-p.selectable = true;
-p.copy = markdown::Copy::Markdown;        // o Plain
-
-// Estilo por parte, sobre la tipografía por defecto (tokens del tema).
-p.parts.heading(1) = [](Element& e) { e.text_size(30.0f).font_weight(FontWeight::Bold); };
-p.parts.code_inline = [](Element& e) { e.bg(rgba(0xFFFFFF, 20)).rounded(4.0f); };
-p.parts.callout("tip") = [](Element& e) { e.border(1.0f, rgb(0x30D158)); };
-
-// Eventos y resolución.
-p.on_link = [](const markdown::LinkEvent& l) { open_url(l.href); };
-p.on_wikilink = [&](const markdown::WikiLink& w) { open_note(w.target); };
-p.resolve_embed = [&](std::string_view target) -> std::optional<std::string> { return read_note(target); };
-p.resolve_image = [&](std::string_view src) { return vault_path(src); };
-
-// Render functions: un fence o un nodo propio los pinta la app.
-p.render_code["mermaid"] = [](Ui& ui, const markdown::CodeBlock& c) { return mermaid_view(ui, c.text); };
-p.render_custom["mention"] = [](Ui& ui, const markdown::Custom& n) { return mention_chip(ui, n); };
-
+p.source = note_text;                      // or p.document = markdown::parse_cached(note_text)
+p.options.gfm = true;
+p.options.obsidian = true;
+p.typography.max_width = 720.0f;
+p.parts.heading[0] = [](Element& e) { e.text_color(rgb(0x9B87F5)); };
+p.on_link = [&](const markdown::LinkEvent& l) { return open_url(l.href); };
+p.on_edit = [&](uint32_t begin, uint32_t end, std::string_view text) {
+    source.replace(begin, end - begin, text);
+};
+p.labels.translate = [](std::string_view key, std::string_view fallback) {
+    return std::string(fallback);
+};
+p.extensions.push_back(my_extension);
 Element doc = markdown::view(ui, p);
+
+markdown::Document parsed = markdown::parse(text, p.options);
+auto next = markdown::reparse(parsed, new_text, markdown::Edit{at, removed, inserted});
+auto matches = markdown::search(parsed, "query");
+std::string html = markdown::to_html(parsed);
 ```
 
-### Parser without UI
-
-```cpp
-markdown::Document d = markdown::parse(text, options);
-std::string plain = d.plain_text();
-std::vector<markdown::Heading> toc = d.headings();      // tabla de contenidos
-markdown::walk(d, [](const markdown::Block& b) { ... });
-markdown::Document next = markdown::reparse(d, text, markdown::Edit{at, removed, inserted});
-markdown::Document streamed = markdown::append(d, chunk);
-```
-
-### Extensions
-
-```cpp
-markdown::Extension mentions;
-mentions.inline_pattern(R"(@(\w+))", [](const markdown::Match& m) {
-    return markdown::Inline::custom("mention", m[1]);
-});
-mentions.fence("chart", [](std::string_view body) { return markdown::Block::custom("chart", body); });
-p.options.extensions.push_back(mentions);
-```
-
-Principles: defaults that work without configuration, a single
-call for the common case, everything else optional and typed, and the same
-surface through the registry (manifest props) and the typed API, like the
-rest of the components.
-
-## Phases
+## Phases (original plan; see status above)
 
 | Phase | Deliverable | Exit criterion |
 | --- | --- | --- |
@@ -315,4 +276,4 @@ rest of the components.
 
 - Obsidian: [post-processing](https://docs.obsidian.md/Plugins/Editor/Markdown+post+processing), [`registerMarkdownCodeBlockProcessor`](https://docs.obsidian.md/Reference/TypeScript+API/Plugin/registerMarkdownCodeBlockProcessor), [its parser architecture](https://mnaoumov.dev/obsidian-markdown-parser/guides/architecture/), [`@lezer/markdown`](https://github.com/lezer-parser/markdown).
 - NSH: [TextView](https://nsh.dev/elements/text-view), [TextView internal design](https://github.com/longbridge/nsh/blob/main/docs/dev/text-view.md), [RichEditor](https://nsh.dev/elements/rich-editor.md).
-- BamboUI today: `components/text/syntax/markdown.cpp`, `include/bamboo/ui/text_run.hpp`, `docs/en/guides/text.md`, `docs/en/components/code_editor.md`.
+- BamboUI today: `components/markdown/syntax/{inline,block,table,frontmatter,unicode,extensions}.cpp`, `include/bamboo/ui/text_run.hpp`, `docs/en/guides/text.md`, `docs/en/components/code_editor.md`.

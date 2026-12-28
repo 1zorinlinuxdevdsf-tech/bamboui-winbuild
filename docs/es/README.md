@@ -75,7 +75,7 @@ int main() {
 | [Layout](guides/layout.md) | Flex con shrink CSS, block, grid, tamaños y `fit_content`, espaciado, posición absoluta/relativa, relayout por subárboles sucios y diagnóstico de overflow. |
 | [Estilo y tema](guides/styling-and-theme.md) | `Theme`, tokens, `Color`, gradientes, radios, bordes y la gramática de colores string. |
 | [Texto](guides/text.md) | El nodo primitivo, el componente `text`, markdown inline, wrap/ellipsis/clamp y medición. |
-| [Markdown](components/markdown.md) | Documento completo: parser GFM + Obsidian, renderer por bloques, código resaltado, tablas, callouts, math, anclas, outline, streaming, edición por bloques y virtualización. |
+| [Markdown](components/markdown.md) | Documento completo: parser GFM + Obsidian/P2, registro de extensiones, labels/i18n, código con proveedor/caché, tablas con scroll/copia, imágenes con política async, math con callback/fallback nativo, búsqueda/exportación/seguridad, anclas/outline, streaming, edición Live Preview por bloque y virtualización. |
 | [Estado](guides/state.md) | `Ui::state()` (del host, sobrevive al hot-reload) frente a `Signal<T>`. Componentes controlados. |
 | [Actualizaciones retenidas y bindings](guides/retained-updates.md) | Escena retenida, clasificación paint/layout/estructural/global, layout incremental, `Element::bind_*`, daño explícito y fallbacks. |
 | [Guía de decisión: default, bindings y paint-only manual](guides/paint-only-guide.md) | Tres niveles (default automático recomendado, paint-only manual avanzado, legacy rebuild fallback), checklist de seguridad, trazas y qué estadísticas son comparables. |

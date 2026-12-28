@@ -24,6 +24,7 @@
 
 #include <string>
 #include <string_view>
+#include <algorithm>
 
 namespace bamboo::markdown {
 
@@ -122,7 +123,19 @@ class Tex {
 public:
     explicit Tex(std::string_view s) : m_s(s) {}
 
+    struct DepthGuard {
+        int& depth;
+        explicit DepthGuard(int& d) : depth(d) { ++depth; }
+        ~DepthGuard() { --depth; }
+    };
+
     std::string expr(char stop = '\0') {
+        if (m_depth >= 64) {
+            while (m_i < m_s.size() && (stop == '\0' || m_s[m_i] != stop)) ++m_i;
+            if (m_i < m_s.size()) ++m_i;
+            return {};
+        }
+        DepthGuard guard(m_depth);
         std::string out;
         while (m_i < m_s.size()) {
             const char c = m_s[m_i];
@@ -138,6 +151,7 @@ public:
 private:
     std::string_view m_s;
     size_t m_i = 0;
+    int m_depth = 0;
 
     std::string atom_with_scripts() {
         std::string base = atom();
@@ -298,7 +312,20 @@ private:
 
 } // namespace
 
+bool tex_has_structure(std::string_view tex) {
+    static constexpr std::string_view kStructural[] = {
+        "\\frac", "\\dfrac", "\\tfrac", "\\sqrt", "\\begin", "\\matrix",
+        "\\pmatrix", "\\bmatrix", "\\vmatrix", "\\binom", "\\sum", "\\prod",
+        "\\int", "\\lim", "\\overline", "\\underline", "\\hat", "\\vec"
+    };
+    for (std::string_view token : kStructural) {
+        if (tex.find(token) != std::string_view::npos) return true;
+    }
+    return false;
+}
+
 std::string tex_to_unicode(std::string_view tex) {
+    if (tex.size() > 65536) tex = tex.substr(0, 65536);
     std::string out = Tex(tex).expr();
     // Collapse runs of spaces the source used for readability.
     std::string clean;

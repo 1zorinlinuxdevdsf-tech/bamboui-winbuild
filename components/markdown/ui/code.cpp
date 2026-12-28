@@ -14,12 +14,15 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// Fenced code: a framed box with a language header, a Copy button backed by
-// the system clipboard, optional line numbers, horizontal scrolling for long
-// lines and the built-in highlighter (or the host's own token source).
+// Fenced code: framed box with language header, Copy button, optional line
+// numbers, Wrap toggle, visible scrollbars (including vertical+horizontal
+// when code_max_height is set), cached tree-sitter/provider/extension/builtin
+// tokens and host render_code hooks.
 
 #include "MarkdownUi.hpp"
 #include "../logic/MarkdownLogic.hpp"
+#include "../syntax/highlight_internal.hpp"
+#include "../syntax/syntax_internal.hpp"
 
 #include <bamboo/ui/cursor.hpp>
 
@@ -87,7 +90,6 @@ Color token_color(const Palette& p, TokenKind kind) {
     return colors::transparent;
 }
 
-// Runs must cover the whole code text: plain gaps become unstyled runs.
 std::vector<TextRun> runs_for(const Ctx& ctx, const std::string& code,
                               const std::vector<Token>& tokens, const Palette& palette) {
     std::vector<TextRun> runs;
@@ -105,7 +107,8 @@ std::vector<TextRun> runs_for(const Ctx& ctx, const std::string& code,
             TextRun run;
             run.text = code.substr(begin, end - begin);
             run.font_family = ctx.code_family;
-            run.color = token_color(palette, token.kind);
+            const Color color = token_color(palette, token.kind);
+            if (color.visible()) run.color = color;
             runs.push_back(std::move(run));
         }
         at = std::max(at, end);
@@ -116,30 +119,29 @@ std::vector<TextRun> runs_for(const Ctx& ctx, const std::string& code,
         rest.font_family = ctx.code_family;
         runs.push_back(std::move(rest));
     }
+    if (runs.empty() && !code.empty()) {
+        TextRun run;
+        run.text = code;
+        run.font_family = ctx.code_family;
+        runs.push_back(std::move(run));
+    }
     return runs;
 }
 
-Element copy_button(Ctx& ctx, const std::string& code, const std::string& key) {
-    const std::string copied_key = key + "#copied";
-    const bool copied = ctx.ui.state().get_int(copied_key, 0) != 0;
+Element wrap_button(Ctx& ctx, const std::string& wrap_key, bool wrapped) {
     Element button = div().px(8.0f).py(3.0f).rounded(ctx.theme.radius_sm)
-                         .bg(copied ? with_alpha(ctx.theme.primary, 0.18f)
-                                    : with_alpha(ctx.surface, 0.7f))
+                         .bg(wrapped ? with_alpha(ctx.theme.primary, 0.18f)
+                                     : with_alpha(ctx.surface, 0.7f))
                          .cursor(Cursor::Hand);
-    Element label = text(copied ? "Copied" : "Copy");
-    label.text_size(ctx.size * 0.74f).font_family(ctx.family)
-        .text_color(copied ? ctx.theme.primary : ctx.muted)
+    Element label_el = text(label_with_fallback(ctx, "code_wrap", "Wrap"));
+    label_el.text_size(ctx.size * 0.72f).font_family(ctx.family)
+        .text_color(wrapped ? ctx.theme.primary : ctx.muted)
         .text_selectable(false).disable_cursor(Cursor::IBeam);
-    button.child(std::move(label));
+    button.child(std::move(label_el));
     Ui* ui = &ctx.ui;
-    button.on_click([ui, code, copied_key]() {
-        ui->set_clipboard_text(code);
-        ui->state().set_int(copied_key, 1);
+    button.on_click([ui, wrap_key, wrapped]() {
+        ui->state().set_int(wrap_key, wrapped ? 0 : 1);
         ui->request_repaint();
-        ui->schedule_after(1.2f, [ui, copied_key]() {
-            ui->state().set_int(copied_key, 0);
-            ui->request_repaint();
-        });
     });
     return button;
 }
@@ -147,34 +149,46 @@ Element copy_button(Ctx& ctx, const std::string& code, const std::string& key) {
 } // namespace
 
 Element code_block(Ctx& ctx, const Block& b) {
-    const std::string key = ctx.state_key("code", b.range.begin);
+    const std::string key = ctx.block_state("code", b);
     CodeBlockInfo info{b.info, b.text, b.range};
     if (!b.info.empty()) {
         const auto hook = ctx.props.render_code.find(b.info);
         if (hook != ctx.props.render_code.end() && hook->second) {
             return hook->second(ctx.ui, info);
         }
+        if (auto ext = detail::find_fence_renderer(b.info, ctx.props.extensions)) {
+            return ext(ctx.ui, info);
+        }
     }
 
     Element box = col().w(pct(100.0f)).rounded(ctx.theme.radius_md)
                       .bg(with_alpha(ctx.surface, 0.75f)).border(1.0f, ctx.border).clip();
-
-    Element header = row().w(pct(100.0f)).items_center().justify_between()
+    Element header = row().w(pct(100.0f)).items_center().justify_between().gap(6.0f)
                          .px(ctx.size * 0.75f).py(ctx.size * 0.35f)
                          .bg(with_alpha(ctx.code_bg, 0.55f));
-    Element language = text(b.info.empty() ? "code" : b.info);
+    Element language = text(b.info.empty() ? label(ctx, "code") : b.info);
     language.text_size(ctx.size * 0.74f).font_family(ctx.code_family).text_color(ctx.muted)
         .text_selectable(false).disable_cursor(Cursor::IBeam);
     header.child(std::move(language));
-    if (ctx.props.copy_button) header.child(copy_button(ctx, b.text, key));
+    Element actions = row().items_center().gap(4.0f);
+    const std::string wrap_key = ctx.block_state("code_wrap", b);
+    const bool wrapped = ctx.ui.state().get_int(wrap_key, ctx.props.code_wrap ? 1 : 0) != 0;
+    actions.child(wrap_button(ctx, wrap_key, wrapped));
+    if (ctx.props.copy_button) {
+        actions.child(copy_button(ctx, b.text, ctx.block_state("copied_code", b), "copy"));
+    }
+    header.child(std::move(actions));
     if (ctx.props.parts.code_header) ctx.props.parts.code_header(header);
     box.child(std::move(header));
 
-    // Tokens: the host's highlighter wins, then the built-in one.
     std::vector<Token> tokens;
     if (!b.text.empty() && ctx.props.highlight) {
-        if (ctx.props.highlighter) tokens = ctx.props.highlighter(b.info, b.text);
-        else tokens = highlight(b.info, b.text);
+        if (ctx.props.highlighter) {
+            tokens = ctx.props.highlighter(b.info, b.text);
+        } else {
+            tokens = detail::highlight_cached(b.info, b.text, ctx.props.syntax_provider,
+                                              ctx.props.extensions);
+        }
     }
     const Palette palette = palette_for(ctx.theme, ctx.props.typography.syntax);
     std::vector<TextRun> runs = runs_for(ctx, b.text, tokens, palette);
@@ -199,27 +213,42 @@ Element code_block(Ctx& ctx, const Block& b) {
     if (!runs.empty()) code.text_runs(std::move(runs));
     code.text_size(ctx.code_size).font_family(ctx.code_family).text_color(ctx.text)
         .leading(ctx.code_line).px(ctx.size * 0.7f).py(ctx.size * 0.5f)
-        .text_wrap(TextWrap::NoWrap);
+        .text_selectable(ctx.props.selectable)
+        .text_wrap(wrapped ? TextWrap::Wrap : TextWrap::NoWrap);
+    if (!ctx.props.selectable) code.disable_cursor(Cursor::IBeam);
 
-    if (ctx.props.code_max_height > 0.0f) {
-        Element scroller = col().grow().scroll_enabled(true).scroll_key(key + "#v")
-                               .h(px(ctx.props.code_max_height));
+    auto with_scroll = [&](bool vertical_cap, bool need_horizontal, std::string_view suffix) {
+        Element scroller = col().grow().scroll_enabled(true)
+                               .scroll_key(key + "#" + std::string(suffix));
         ScrollOptions so;
         so.enabled = true;
         so.mode = ScrollbarMode::Auto;
+        so.mode_x = need_horizontal ? ScrollbarMode::Auto : ScrollbarMode::Hidden;
+        so.axis = need_horizontal ? (vertical_cap ? ScrollAxis::Both : ScrollAxis::Horizontal)
+                                  : ScrollAxis::Vertical;
+        so.reserve_space = need_horizontal || vertical_cap;
+        if (vertical_cap) {
+            scroller.h(px(ctx.props.code_max_height));
+        }
+        if (!need_horizontal) scroller.w(pct(100.0f));
         scroller.scroll_options(so).child(std::move(code));
-        body.child(std::move(scroller));
+        return scroller;
+    };
+
+    Element scroller;
+    if (ctx.props.code_max_height > 0.0f) {
+        scroller = with_scroll(true, !wrapped, "code");
+    } else if (!wrapped) {
+        scroller = with_scroll(false, true, "h");
     } else {
-        Element scroller = col().grow().scroll_enabled(true).scroll_key(key + "#h");
-        ScrollOptions so;
-        so.enabled = true;
-        so.mode = ScrollbarMode::Hidden;
-        so.axis = ScrollAxis::Horizontal;
-        so.reserve_space = false;
-        scroller.scroll_options(so).child(std::move(code));
-        body.child(std::move(scroller));
+        Element wrap_col = col().w(pct(100.0f));
+        wrap_col.child(std::move(code));
+        scroller = std::move(wrap_col);
     }
+    if (ctx.props.parts.code_body) ctx.props.parts.code_body(scroller);
+    body.child(std::move(scroller));
     box.child(std::move(body));
+    box.key(ctx.block_key(b));
     if (ctx.props.parts.code_block) ctx.props.parts.code_block(box);
     return box;
 }

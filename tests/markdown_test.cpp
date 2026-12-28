@@ -276,6 +276,22 @@ int main() {
     const auto auto_link = parse_inline("<https://auto.example>");
     check(auto_link.size() == 1 && auto_link[0].href == "https://auto.example", "angle autolink");
     check(plain_text(parse_inline("&copy; &amp; &#65;")) == "© & A", "entities decode");
+    check(plain_text(parse_inline("&Aacute; &NotEqualTilde;")) == "Á ≂̸",
+          "broad HTML5 named entities decode");
+    check(plain_text(parse_inline("&#xD800;")) == "\xEF\xBF\xBD",
+          "surrogate numeric entity becomes U+FFFD");
+    check(slug("Café, World!") == "café-world", "Unicode slug");
+    check(plain_text(parse_inline("==x **bold** [l](https://x)==")) == "x bold l",
+          "highlight preserves nested plain text");
+    check(parse_inline("\\(x^2\\)").size() == 1 &&
+              parse_inline("\\(x^2\\)")[0].kind == InlineKind::Math,
+          "\\(...\\) inline math parses");
+    check(contains(Document{}.tags().empty() ? std::string("empty") : std::string(), "empty"),
+          "empty document has no tags");
+    check(contains(parse("a #tag").tags().at(0), "tag"), "Document::tags collects tags");
+    check(contains(to_html(parse("# T\n\n<script>x</script>")), "&lt;script&gt;"),
+          "to_html escapes raw HTML");
+    check(!search(parse("hello world"), "world").empty(), "search finds matches");
     check(plain_text(parse_inline(":rocket:")) == "🚀", "emoji shortcode");
     check(plain_text(parse_inline(":nope:")) == ":nope:", "unknown shortcode stays literal");
 

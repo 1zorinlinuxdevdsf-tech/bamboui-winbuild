@@ -883,6 +883,9 @@ std::string layout_cache_key(FontId id, const TextProps& props, std::string_view
                 uint64_t(run.chip_color.b) << 8 | uint64_t(run.chip_color.a));
         num(uint64_t(run.color.r) << 24 | uint64_t(run.color.g) << 16 |
                 uint64_t(run.color.b) << 8 | uint64_t(run.color.a));
+        num(uint64_t(run.background.r) << 24 | uint64_t(run.background.g) << 16 |
+                uint64_t(run.background.b) << 8 | uint64_t(run.background.a));
+        flt(run.background_radius);
         key.append(run.href);
         num(run.font_family.size());
         key.append(run.font_family);

@@ -17,6 +17,8 @@
 #pragma once
 #include <bamboo/components/markdown/MarkdownDocument.hpp>
 
+#include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 
@@ -32,9 +34,23 @@ namespace detail {
 // Moves every range in the tree by `delta` bytes (a tail parsed on its own).
 void shift_ranges(std::vector<Block>& blocks, uint32_t delta);
 
-// Pixel size of an image file from its header (PNG, JPEG, GIF, WebP, BMP),
-// cached by path. False when unreadable or unknown.
+// Pixel size of an image file from its header (PNG, JPEG, GIF, WebP, BMP,
+// SVG width/height/viewBox), cached by path in a bounded thread-safe LRU.
 bool image_size(const std::string& path, int& width, int& height);
+// Reads a text file up to max_bytes (used for safe local SVG loading).
+bool read_text_limited(const std::string& path, size_t max_bytes, std::string& out);
+// Extracts width/height from SVG markup (viewBox fallback). Returns false when
+// no intrinsic size can be determined.
+bool svg_dimensions(std::string_view svg, int& width, int& height);
+// File byte size (0 when unreadable).
+uint64_t file_size_bytes(const std::string& path);
+
+// Recomputes heading ids in a tail parsed separately so duplicate headings do
+// not collide with the stable prefix; also assigns block stable ids.
+void remap_tail_ids(std::vector<Block>& tail, const std::vector<Block>& prefix);
+
+// Stream helpers.
+bool frontmatter_open_at_start(std::string_view source);
 
 } // namespace detail
 } // namespace bamboo::markdown

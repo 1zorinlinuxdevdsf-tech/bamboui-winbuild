@@ -16,11 +16,17 @@
 
 // Inline tree -> TextRuns. The same style stack the renderer already knows
 // (weight, italic, underline, strike, code, chip, link) plus the run font
-// family, which is what makes inline code monospaced.
+// family and run backgrounds (inline code uses Typography::code_bg,
+// highlights use mark_bg). Every inline kind is traversed recursively and
+// runs always cover the plain string byte-for-byte.
 
 #include "MarkdownUi.hpp"
 
 #include <bamboo/ui/cursor.hpp>
+#include "../syntax/unicode.hpp"
+
+#include <algorithm>
+#include <cctype>
 
 namespace bamboo::markdown::ui {
 
@@ -57,11 +63,7 @@ std::string to_scripts(std::string_view text, bool sup) {
     return out;
 }
 
-void push_run(const Ctx& ctx, std::vector<TextRun>& runs, std::string& plain, const Inherit& st,
-              std::string_view text, bool chip = false, Color chip_color = colors::transparent,
-              bool link = false, std::string href = {}, Color color = colors::transparent,
-              bool image = false) {
-    if (text.empty()) return;
+TextRun make_run(const Ctx& ctx, const Inherit& st, std::string_view text) {
     TextRun run;
     run.text = std::string(text);
     run.weight = st.weight;
@@ -71,16 +73,104 @@ void push_run(const Ctx& ctx, std::vector<TextRun>& runs, std::string& plain, co
     run.strikethrough = st.strikethrough;
     run.code = st.code;
     run.font_family = st.family;
-    const Color chosen = color.visible() ? color : st.color;
-    run.color = chosen.visible() ? chosen : colors::transparent;
-    run.chip = chip;
-    run.chip_color = chip_color;
-    run.link = link;
-    run.href = std::move(href);
-    run.image = image;
-    if (run.chip && !run.chip_color.visible()) run.chip_color = ctx.tag_bg;
+    run.color = st.color.visible() ? st.color : colors::transparent;
+    if (st.code) {
+        run.background = ctx.code_bg;
+        run.background_radius = 3.0f;
+    } else if (st.mark) {
+        run.background = ctx.mark_bg;
+        run.background_radius = 2.5f;
+    }
+    return run;
+}
+
+void append_template_run(std::vector<TextRun>& runs, TextRun run, std::string& plain) {
+    if (run.text.empty()) return;
+    if (!runs.empty()) {
+        TextRun& last = runs.back();
+        const bool same = last.weight == run.weight && last.weight_num == run.weight_num &&
+                          last.italic == run.italic && last.underline == run.underline &&
+                          last.strikethrough == run.strikethrough && last.code == run.code &&
+                          last.link == run.link && last.image == run.image &&
+                          last.chip == run.chip && last.chip_color.r == run.chip_color.r &&
+                          last.chip_color.g == run.chip_color.g &&
+                          last.chip_color.b == run.chip_color.b &&
+                          last.chip_color.a == run.chip_color.a &&
+                          last.background.r == run.background.r &&
+                          last.background.g == run.background.g &&
+                          last.background.b == run.background.b &&
+                          last.background.a == run.background.a &&
+                          last.background_radius == run.background_radius &&
+                          last.color.r == run.color.r && last.color.g == run.color.g &&
+                          last.color.b == run.color.b && last.color.a == run.color.a &&
+                          last.href == run.href && last.font_family == run.font_family;
+        if (same) {
+            last.text += run.text;
+            plain += run.text;
+            return;
+        }
+    }
+    plain += run.text;
     runs.push_back(std::move(run));
-    plain += text;
+}
+
+// Emits text, splitting it into search-highlighted runs when a query is
+// active. The concatenated run text stays identical to `text`.
+void emit_text(const Ctx& ctx, std::vector<TextRun>& runs, std::string& plain,
+               const TextRun& base, std::string_view text) {
+    if (text.empty()) return;
+    if (!ctx.search_enabled || ctx.search_query_lower.empty() || !ctx.search_bg.visible()) {
+        TextRun run = base;
+        run.text.assign(text);
+        append_template_run(runs, std::move(run), plain);
+        return;
+    }
+    auto lower_byte = [](char c) { return (c >= 'A' && c <= 'Z') ? char(c - 'A' + 'a') : c; };
+    const std::string lowered = [&] {
+        std::string folded = detail::unicode_casefold(text);
+        if (folded.size() != text.size()) {
+            folded.assign(text);
+            for (char& c : folded) c = lower_byte(c);
+        }
+        return folded;
+    }();
+    size_t cursor = 0;
+    while (cursor < text.size()) {
+        const size_t hit = lowered.find(ctx.search_query_lower, cursor);
+        if (hit == std::string::npos) {
+            TextRun run = base;
+            run.text.assign(text.substr(cursor));
+            append_template_run(runs, std::move(run), plain);
+            break;
+        }
+        if (hit > cursor) {
+            TextRun run = base;
+            run.text.assign(text.substr(cursor, hit - cursor));
+            append_template_run(runs, std::move(run), plain);
+        }
+        TextRun hit_run = base;
+        hit_run.text.assign(text.substr(hit, ctx.search_query_lower.size()));
+        hit_run.background = ctx.search_bg;
+        hit_run.background_radius = 2.0f;
+        append_template_run(runs, std::move(hit_run), plain);
+        cursor = hit + ctx.search_query_lower.size();
+    }
+}
+
+void push_run(const Ctx& ctx, std::vector<TextRun>& runs, std::string& plain, const Inherit& st,
+              std::string_view text, bool chip = false, Color chip_color = colors::transparent,
+              bool link = false, std::string href = {}, Color color = colors::transparent,
+              bool image = false) {
+    if (text.empty()) return;
+    TextRun base = make_run(ctx, st, text);
+    if (color.visible()) base.color = color;
+    base.chip = chip;
+    base.chip_color = chip_color;
+    base.link = link;
+    base.href = std::move(href);
+    base.image = image;
+    if (base.chip && !base.chip_color.visible()) base.chip_color = ctx.tag_bg;
+    emit_text(ctx, runs, plain, base, text);
 }
 
 } // namespace
@@ -112,26 +202,26 @@ void collect_runs(const Ctx& ctx, const std::vector<Inline>& inlines, const Inhe
                 break;
             }
             case InlineKind::Highlight: {
+                // Recurse into every child kind (nested links, images,
+                // emphasis, code, ...) while preserving the highlight style.
                 Inherit st = base;
-                std::string text;
-                for (const Inline& c : n.children) {
-                    if (c.kind == InlineKind::Text) text += c.text;
-                    else if (c.kind == InlineKind::Code) text += c.text;
+                st.mark = true;
+                if (!n.children.empty()) {
+                    collect_runs(ctx, n.children, st, runs, plain);
+                } else if (!n.text.empty()) {
+                    push_run(ctx, runs, plain, st, n.text);
                 }
-                if (text.empty()) text = n.text;
-                push_run(ctx, runs, plain, st, text, true, ctx.mark_bg);
                 break;
             }
             case InlineKind::Code: {
                 Inherit st = base;
                 st.code = true;
                 st.family = ctx.code_family;
+                // Inline code uses the themed background through TextRun::background.
                 push_run(ctx, runs, plain, st, n.text);
                 break;
             }
             case InlineKind::Link: {
-                // Children may carry their own emphasis: collect them into
-                // their own buffers, then stamp the link onto every run.
                 std::vector<TextRun> inner;
                 std::string inner_plain;
                 collect_runs(ctx, n.children, base, inner, inner_plain);
@@ -163,7 +253,7 @@ void collect_runs(const Ctx& ctx, const std::vector<Inline>& inlines, const Inhe
                 Inherit st = base;
                 st.italic = true;
                 push_run(ctx, runs, plain, st, tex_to_unicode(n.text), false,
-                         colors::transparent, false, {}, ctx.text.visible() ? ctx.text : ctx.heading);
+                         colors::transparent, false, {}, ctx.heading);
                 break;
             }
             case InlineKind::Tag:
@@ -190,8 +280,6 @@ void collect_runs(const Ctx& ctx, const std::vector<Inline>& inlines, const Inhe
                 push_run(ctx, runs, plain, base, to_scripts(n.text, false));
                 break;
             case InlineKind::SoftBreak:
-                // Every character of the plain text must also be in a run:
-                // selection offsets and the painted glyphs share that string.
                 push_run(ctx, runs, plain, base, " ");
                 break;
             case InlineKind::LineBreak:

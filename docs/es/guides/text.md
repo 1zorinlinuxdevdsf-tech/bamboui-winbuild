@@ -56,12 +56,12 @@ Props del manifiesto (la tabla completa y exacta está en la página del compone
 
 ## Markdown inline
 
-Con `markdown: true` (default), `value` se parsea con `txt::markdown::parse` (`include/bamboo/components/text/TextMarkdown.hpp`). Lo soportado, tal cual lo declara la cabecera:
+Con `markdown: true` (default), `value` se parsea con `txt::markdown::parse` (`include/bamboo/components/text/TextMarkdown.hpp`), un adaptador fino sobre el parser inline compartido del componente markdown (`components/markdown/syntax/inline.cpp`). Lo soportado:
 
 - strong con dobles asteriscos, emphasis con asterisco simple y ambos con triple
 - tachado y código: ~~así~~ y `codigo` (el código usa la familia `monospace` vía `TextRun::font_family`)
 - enlaces con destino entre paréntesis, imágenes con signo de exclamación, enlaces de referencia, autolinks entre llaves angulares y URLs desnudas
-- escapes con barra invertida, entidades HTML y saltos duros
+- escapes con barra invertida, la tabla amplia de entidades HTML5 y saltos duros
 
 Los tramos de enlace son clicables y abren su href por la vía del sistema. Con `markdown: false` el string se pinta literal, útil para rutas, código o texto de usuario que no debe interpretarse.
 

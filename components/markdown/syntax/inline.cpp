@@ -16,17 +16,21 @@
 
 // Inline phase: one paragraph's text -> Inline tree. Follows the CommonMark
 // algorithm (delimiter runs, a bracket stack, process_emphasis) and adds GFM
-// (strikethrough, bare URLs, footnote references), Obsidian ([[wikilinks]],
-// ![[embeds]], ==highlight==, #tags, %%comments%%), math ($...$), a few
-// inline HTML tags and :emoji: shortcodes.
+// (strikethrough, bare URLs/emails, footnote references), Obsidian
+// ([[wikilinks]], ![[embeds]], ==highlight==, #tags, %%comments%%, sup/sub),
+// math ($…$, \(…\), \[…\]), inline footnotes (^[text]), a few inline HTML
+// tags, smart punctuation and :emoji: shortcodes. Extension rules run first.
 
 #include "syntax_internal.hpp"
 
 #include <bamboo/components/markdown/MarkdownApi.hpp>
 
+#include <algorithm>
 #include <iterator>
 #include <list>
 #include <string>
+
+#include "emoji_data.inc"
 
 namespace bamboo::markdown::detail {
 
@@ -54,32 +58,31 @@ struct Bracket {
 
 bool is_url_char(char c) { return !is_space(c) && c != '<' && c != '>'; }
 
-void append_utf8(std::string& out, uint32_t cp) {
-    if (cp == 0 || cp > 0x10FFFF) cp = 0xFFFD;
-    if (cp < 0x80) {
-        out.push_back(char(cp));
-    } else if (cp < 0x800) {
-        out.push_back(char(0xC0 | (cp >> 6)));
-        out.push_back(char(0x80 | (cp & 0x3F)));
-    } else if (cp < 0x10000) {
-        out.push_back(char(0xE0 | (cp >> 12)));
-        out.push_back(char(0x80 | ((cp >> 6) & 0x3F)));
-        out.push_back(char(0x80 | (cp & 0x3F)));
-    } else {
-        out.push_back(char(0xF0 | (cp >> 18)));
-        out.push_back(char(0x80 | ((cp >> 12) & 0x3F)));
-        out.push_back(char(0x80 | ((cp >> 6) & 0x3F)));
-        out.push_back(char(0x80 | (cp & 0x3F)));
-    }
+bool is_email_local(char c) {
+    return is_alnum(c) || c == '.' || c == '_' || c == '%' || c == '+' || c == '-';
 }
 
 class Parser {
 public:
     Parser(std::string_view s, uint32_t base, const InlineContext& cx)
-        : m_s(s), m_base(base), m_cx(cx), m_opt(*cx.options) {}
+        : m_s(s), m_base(base), m_cx(cx), m_opt(*cx.options),
+          m_map_begin(cx.map_begin), m_depth(cx.depth) {}
 
     std::vector<Inline> run() {
-        while (m_i < m_s.size()) step();
+        while (m_i < m_s.size()) {
+            if (m_cx.inline_budget && *m_cx.inline_budget == 0) {
+                // Budget exhausted: keep the remaining text literal.
+                flush();
+                Inline rest;
+                rest.kind = InlineKind::Text;
+                rest.text = std::string(m_s.substr(m_i));
+                rest.range = range(m_i, m_s.size());
+                if (!rest.text.empty()) m_items.push_back(std::move(rest));
+                m_i = m_s.size();
+                break;
+            }
+            step();
+        }
         flush();
         process_emphasis(0);
         std::vector<Inline> out;
@@ -107,9 +110,27 @@ private:
     std::vector<Bracket> m_brackets;
     std::string m_pending;
     size_t m_pending_begin = 0;
+    size_t m_map_begin = 0;
+    int m_depth = 0;
 
     char at(size_t i) const { return i < m_s.size() ? m_s[i] : '\0'; }
-    SourceRange range(size_t b, size_t e) const { return {m_base + uint32_t(b), m_base + uint32_t(e)}; }
+    SourceRange range(size_t b, size_t e) const {
+        if (m_cx.source_map) {
+            const size_t mb = m_map_begin + b;
+            const size_t me = m_map_begin + e;
+            if (me < m_cx.source_map->size()) {
+                return {(*m_cx.source_map)[mb], (*m_cx.source_map)[me]};
+            }
+            if (mb < m_cx.source_map->size()) {
+                return {(*m_cx.source_map)[mb], (*m_cx.source_map)[mb]};
+            }
+        }
+        return {m_base + uint32_t(b), m_base + uint32_t(e)};
+    }
+
+    void consume_budget() {
+        if (m_cx.inline_budget && *m_cx.inline_budget > 0) --(*m_cx.inline_budget);
+    }
 
     void text(std::string_view t, size_t begin) {
         if (m_pending.empty()) m_pending_begin = begin;
@@ -130,6 +151,7 @@ private:
     It push(Inline n) {
         flush();
         m_items.push_back(std::move(n));
+        consume_budget();
         return std::prev(m_items.end());
     }
     It push(InlineKind kind, std::string t, size_t b, size_t e) {
@@ -143,10 +165,33 @@ private:
     bool word_boundary_before(size_t i) const {
         if (i == 0) return true;
         const char p = m_s[i - 1];
-        return is_space(p) || p == '(' || p == '*' || p == '_' || p == '~' || p == '"' || p == '\'';
+        return is_space(p) || p == '(' || p == '*' || p == '_' || p == '~' || p == '"' ||
+               p == '\'' || p == '[' || p == '{' || p == '>';
+    }
+
+    bool try_extensions() {
+        if (!m_cx.extensions || m_cx.extensions->empty()) return false;
+        for (auto it = m_cx.extensions->rbegin(); it != m_cx.extensions->rend(); ++it) {
+            for (const InlineRule& rule : it->inline_rules) {
+                if (!rule.match) continue;
+                InlineRuleContext rcx{m_opt, m_cx.references, m_base, m_depth};
+                Inline out;
+                size_t consumed = 0;
+                if (rule.match(m_s, m_i, rcx, out, consumed) && consumed > 0) {
+                    if (out.range.begin == 0 && out.range.end == 0) {
+                        out.range = range(m_i, m_i + consumed);
+                    }
+                    push(std::move(out));
+                    m_i += consumed;
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     void step() {
+        if (try_extensions()) return;
         const char c = m_s[m_i];
         switch (c) {
             case '\\': return backslash();
@@ -154,10 +199,18 @@ private:
             case '*':
             case '_': return delimiter_run(c);
             case '~':
+                if (m_opt.gfm && at(m_i + 1) == '~') return delimiter_run(c);
+                if (m_opt.super_script && m_opt.obsidian && subscript()) return;
                 if (m_opt.gfm) return delimiter_run(c);
                 break;
             case '=':
                 if (m_opt.obsidian && at(m_i + 1) == '=') return delimiter_run(c);
+                break;
+            case '^':
+                if (m_opt.inline_footnotes && at(m_i + 1) == '[' && m_opt.gfm) {
+                    if (inline_footnote()) return;
+                }
+                if (m_opt.super_script && superscript()) return;
                 break;
             case '[': return open_bracket();
             case '!':
@@ -202,8 +255,41 @@ private:
                 break;
             default: break;
         }
+        if (m_opt.gfm && m_opt.email_autolinks && (is_alnum(c) || c == '.' || c == '_' || c == '%' || c == '+' || c == '-') &&
+            bare_email()) {
+            return;
+        }
+        if (m_opt.smart_punctuation && smart_punctuation()) return;
         text(c, m_i);
         ++m_i;
+    }
+
+    bool smart_punctuation() {
+        const char c = m_s[m_i];
+        if (c == '.' && m_i + 2 < m_s.size() && m_s[m_i + 1] == '.' && m_s[m_i + 2] == '.') {
+            text("…", m_i);
+            m_i += 3;
+            return true;
+        }
+        if (c == '-' && at(m_i + 1) == '-') {
+            if (at(m_i + 2) == '-') {
+                text("—", m_i);
+                m_i += 3;
+            } else {
+                text("–", m_i);
+                m_i += 2;
+            }
+            return true;
+        }
+        if (c == '"' || c == '\'') {
+            const bool opening = m_i == 0 || is_space(m_s[m_i - 1]) || m_s[m_i - 1] == '(' ||
+                                 m_s[m_i - 1] == '[' || m_s[m_i - 1] == '\n';
+            if (c == '"') text(opening ? "“" : "”", m_i);
+            else text(opening ? "‘" : "’", m_i);
+            ++m_i;
+            return true;
+        }
+        return false;
     }
 
     void backslash() {
@@ -213,6 +299,18 @@ private:
             m_i += 2;
             while (m_i < m_s.size() && (m_s[m_i] == ' ' || m_s[m_i] == '\t')) ++m_i;
             return;
+        }
+        if (m_opt.math && (n == '(' || n == '[')) {
+            const char close = n == '(' ? ')' : ']';
+            const std::string_view end_token = n == '(' ? "\\)" : "\\]";
+            const size_t close_pos = m_s.find(end_token, m_i + 2);
+            if (close_pos != std::string_view::npos && close_pos > m_i + 2) {
+                push(InlineKind::Math, std::string(trim(m_s.substr(m_i + 2, close_pos - m_i - 2))),
+                     m_i, close_pos + 2);
+                m_i = close_pos + 2;
+                return;
+            }
+            (void)close;
         }
         if (is_ascii_punct(n)) {
             text(n, m_i);
@@ -272,6 +370,89 @@ private:
             m_delims.push_back(Delim{node, c, int(n), int(n), can_open, can_close});
         }
         m_i += n;
+    }
+
+    bool superscript() {
+        if (at(m_i) != '^' || at(m_i + 1) == '^' || at(m_i + 1) == '[' || at(m_i + 1) == ' ' ||
+            at(m_i + 1) == '\0') return false;
+        const size_t close = m_s.find('^', m_i + 1);
+        if (close == std::string_view::npos || close == m_i + 1) return false;
+        if (m_s.find('\n', m_i + 1) < close) return false;
+        const std::string_view body = m_s.substr(m_i + 1, close - m_i - 1);
+        if (body.find(' ') != std::string_view::npos) return false;
+        push(InlineKind::Superscript, std::string(body), m_i, close + 1);
+        m_i = close + 1;
+        return true;
+    }
+
+    bool subscript() {
+        if (at(m_i) != '~' || at(m_i + 1) == '~' || at(m_i + 1) == ' ' || at(m_i + 1) == '\0') {
+            return false;
+        }
+        const size_t close = m_s.find('~', m_i + 1);
+        if (close == std::string_view::npos || close == m_i + 1) return false;
+        if (m_s.find('\n', m_i + 1) < close) return false;
+        const std::string_view body = m_s.substr(m_i + 1, close - m_i - 1);
+        if (body.find(' ') != std::string_view::npos) return false;
+        push(InlineKind::Subscript, std::string(body), m_i, close + 1);
+        m_i = close + 1;
+        return true;
+    }
+
+    bool inline_footnote() {
+        const size_t close = find_bracket_close(m_i + 1);
+        if (close == std::string_view::npos || close <= m_i + 2) return false;
+        const std::string_view body = m_s.substr(m_i + 2, close - m_i - 2);
+        if (body.find('\n') != std::string_view::npos) return false;
+        int number = 1;
+        std::string label;
+        if (m_cx.inline_footnotes && m_cx.inline_footnote_counter) {
+            number = ++(*m_cx.inline_footnote_counter);
+            label = "inline-" + std::to_string(number);
+            InlineContext sub = m_cx;
+            sub.depth = m_depth + 1;
+            sub.map_begin = m_map_begin + m_i + 2;
+            if (sub.depth <= m_opt.max_inline_depth) {
+                Block block;
+                block.kind = BlockKind::Paragraph;
+                block.range = range(m_i + 2, close);
+                block.inlines = parse_inlines(body, m_base + uint32_t(m_i + 2), sub);
+                block.text = std::string(body);
+                block.content_offset = block.range.begin;
+                (*m_cx.inline_footnotes)[label] = std::move(block);
+            }
+        } else {
+            label = "inline";
+        }
+        if (m_cx.footnote_order) {
+            if (std::find(m_cx.footnote_order->begin(), m_cx.footnote_order->end(), label) ==
+                m_cx.footnote_order->end()) {
+                m_cx.footnote_order->push_back(label);
+                number = int(m_cx.footnote_order->size());
+            }
+        }
+        It n = push(InlineKind::FootnoteRef, label, m_i, close + 1);
+        n->href = std::to_string(number);
+        m_i = close + 1;
+        return true;
+    }
+
+    size_t find_bracket_close(size_t open) const {
+        int depth = 0;
+        for (size_t j = open + 1; j < m_s.size(); ++j) {
+            const char c = m_s[j];
+            if (c == '\\') {
+                ++j;
+                continue;
+            }
+            if (c == '[') {
+                ++depth;
+            } else if (c == ']') {
+                if (depth == 0) return j;
+                --depth;
+            }
+        }
+        return std::string_view::npos;
     }
 
     void open_bracket() {
@@ -342,7 +523,6 @@ private:
         if (!alias.empty()) {
             n.text = std::string(alias);
         } else {
-            // "note#heading" shows as "note > heading", like Obsidian.
             std::string shown(target);
             const size_t hash = shown.find('#');
             if (hash != std::string::npos) {
@@ -471,7 +651,7 @@ private:
             link.text = plain_text(link.children);
             link.children.clear();
         }
-        link.range = SourceRange{b.node->range.begin, m_base + uint32_t(end)};
+        link.range = SourceRange{b.node->range.begin, range(0, end).end};
         *b.node = std::move(link);
         m_brackets.pop_back();
         if (!b.image) {
@@ -483,7 +663,7 @@ private:
     }
 
     void angle() {
-        // <https://autolink> and <mail@example.com>
+        const std::string_view rest = m_s.substr(m_i);
         const size_t close = m_s.find('>', m_i + 1);
         if (close != std::string_view::npos) {
             const std::string_view inner = m_s.substr(m_i + 1, close - m_i - 1);
@@ -492,9 +672,10 @@ private:
             if (!has_space && !inner.empty()) {
                 const size_t colon = inner.find(':');
                 const bool scheme = colon != std::string_view::npos && colon >= 2 && colon <= 32 &&
-                                    is_alnum(inner[0]);
+                                    is_alnum(inner[0]) && !inner.substr(0, colon).empty();
                 const size_t at_sign = inner.find('@');
-                if (scheme || (at_sign != std::string_view::npos && at_sign > 0 && inner.find('.', at_sign) != std::string_view::npos)) {
+                if (scheme || (at_sign != std::string_view::npos && at_sign > 0 &&
+                               inner.find('.', at_sign) != std::string_view::npos)) {
                     Inline n;
                     n.kind = InlineKind::Link;
                     n.href = scheme ? std::string(inner) : "mailto:" + std::string(inner);
@@ -509,12 +690,20 @@ private:
                 }
             }
         }
+        if (starts_with_ci(rest, "<br>") || starts_with_ci(rest, "<br/>") ||
+            starts_with_ci(rest, "<br />")) {
+            const size_t close = m_s.find('>', m_i);
+            if (close != std::string_view::npos) {
+                push(InlineKind::LineBreak, "", m_i, close + 1);
+                m_i = close + 1;
+                return;
+            }
+        }
         if (m_opt.html && html()) return;
         text('<', m_i);
         ++m_i;
     }
 
-    // A few inline tags have a meaning; any other tag is kept as Html.
     bool html() {
         const std::string_view rest = m_s.substr(m_i);
         if (starts_with(rest, "<!--")) {
@@ -523,7 +712,8 @@ private:
             m_i = close + 3;
             return true;
         }
-        if (starts_with_ci(rest, "<br>") || starts_with_ci(rest, "<br/>") || starts_with_ci(rest, "<br />")) {
+        if (starts_with_ci(rest, "<br>") || starts_with_ci(rest, "<br/>") ||
+            starts_with_ci(rest, "<br />")) {
             const size_t close = m_s.find('>', m_i);
             push(InlineKind::LineBreak, "", m_i, close + 1);
             m_i = close + 1;
@@ -563,15 +753,20 @@ private:
             if (p.kind == InlineKind::Kbd || p.kind == InlineKind::Code ||
                 p.kind == InlineKind::Superscript || p.kind == InlineKind::Subscript) {
                 n.text = std::string(body);
+            } else if (m_depth < m_opt.max_inline_depth) {
+                InlineContext sub = m_cx;
+                sub.depth = m_depth + 1;
+                sub.map_begin = m_map_begin + body_b;
+                n.children = parse_inlines(body, m_base + uint32_t(body_b), sub);
             } else {
-                n.children = parse_inlines(body, m_base + uint32_t(body_b), m_cx);
+                n.kind = InlineKind::Html;
+                n.text = std::string(m_s.substr(m_i, close + p.close.size() - m_i));
             }
             n.range = range(m_i, close + p.close.size());
             push(std::move(n));
             m_i = close + p.close.size();
             return true;
         }
-        // Any other well-formed tag: <tag ...>, </tag>, <tag/>
         size_t j = m_i + 1;
         if (at(j) == '/') ++j;
         if (!((at(j) >= 'a' && at(j) <= 'z') || (at(j) >= 'A' && at(j) <= 'Z'))) return false;
@@ -603,7 +798,7 @@ private:
             if (ch == '\n' && at(j + 1) == '\n') return false;
             if (ch != '$') continue;
             if (is_space(m_s[j - 1])) return false;
-            if (at(j + 1) >= '0' && at(j + 1) <= '9') return false; // "$5 and $6"
+            if (at(j + 1) >= '0' && at(j + 1) <= '9') return false;
             push(InlineKind::Math, std::string(m_s.substr(m_i + 1, j - m_i - 1)), m_i, j + 1);
             m_i = j + 1;
             return true;
@@ -632,7 +827,9 @@ private:
         size_t j = m_i + 1;
         while (j < m_s.size() && (is_alnum(m_s[j]) || m_s[j] == '_' || m_s[j] == '+' || m_s[j] == '-')) ++j;
         if (at(j) != ':' || j == m_i + 1) return false;
-        const char* e = emoji_for(m_s.substr(m_i + 1, j - m_i - 1));
+        const std::string_view name = m_s.substr(m_i + 1, j - m_i - 1);
+        const char* e = emoji_for_extension(name, m_cx.extensions);
+        if (!e) e = emoji_for(name);
         if (!e) return false;
         text(e, m_i);
         m_i = j + 1;
@@ -655,8 +852,6 @@ private:
         if (!www && !starts_with_ci(rest, "https://") && !starts_with_ci(rest, "http://")) return false;
         size_t j = m_i;
         while (j < m_s.size() && is_url_char(m_s[j])) ++j;
-        // Trailing punctuation belongs to the sentence, and an unbalanced ')'
-        // to the surrounding parenthesis.
         while (j > m_i) {
             const char ch = m_s[j - 1];
             if (ch == '?' || ch == '!' || ch == '.' || ch == ',' || ch == ':' || ch == '*' ||
@@ -685,6 +880,42 @@ private:
         n.href = www ? "http://" + url : url;
         Inline label;
         label.text = url;
+        label.range = range(m_i, j);
+        n.children.push_back(std::move(label));
+        n.range = range(m_i, j);
+        push(std::move(n));
+        m_i = j;
+        return true;
+    }
+
+    bool bare_email() {
+        if (!word_boundary_before(m_i)) return false;
+        if (m_i > 0 && is_email_local(m_s[m_i - 1])) return false;
+        size_t j = m_i;
+        while (j < m_s.size() && is_email_local(m_s[j])) ++j;
+        if (j >= m_s.size() || m_s[j] != '@' || j == m_i) return false;
+        const size_t at = j++;
+        size_t domain_begin = j;
+        bool dot = false;
+        while (j < m_s.size() && (is_alnum(m_s[j]) || m_s[j] == '.' || m_s[j] == '-')) {
+            if (m_s[j] == '.') dot = true;
+            ++j;
+        }
+        while (j > domain_begin && (m_s[j - 1] == '.' || m_s[j - 1] == '-')) --j;
+        if (!dot || j <= domain_begin || j <= at + 2) return false;
+        if (m_s.rfind('.', j - 1) == std::string_view::npos ||
+            j - 1 - m_s.rfind('.', j - 1) < 2) {
+            // The final label must have at least two characters.
+            const size_t last_dot = m_s.rfind('.', j - 1);
+            if (last_dot == std::string_view::npos || last_dot < domain_begin ||
+                j - last_dot - 1 < 2) return false;
+        }
+        const std::string email(m_s.substr(m_i, j - m_i));
+        Inline n;
+        n.kind = InlineKind::Link;
+        n.href = "mailto:" + email;
+        Inline label;
+        label.text = email;
         label.range = range(m_i, j);
         n.children.push_back(std::move(label));
         n.range = range(m_i, j);
@@ -774,66 +1005,30 @@ private:
 } // namespace
 
 std::vector<Inline> parse_inlines(std::string_view text, uint32_t base, const InlineContext& cx) {
+    if (cx.depth > (cx.options ? cx.options->max_inline_depth : 32)) {
+        Inline raw;
+        raw.kind = InlineKind::Text;
+        raw.text = std::string(text);
+        raw.range = {base, base + uint32_t(text.size())};
+        return {std::move(raw)};
+    }
     return Parser(text, base, cx).run();
 }
 
 std::string normalize_label(std::string_view label) {
+    const std::string folded = unicode_casefold(trim(label));
     std::string out;
     bool space = false;
-    for (char c : trim(label)) {
+    for (char c : folded) {
         if (is_space(c)) {
             space = true;
             continue;
         }
         if (space && !out.empty()) out.push_back(' ');
         space = false;
-        out.push_back(lower(c));
+        out.push_back(c);
     }
     return out;
-}
-
-bool decode_entity(std::string_view s, size_t& i, std::string& out) {
-    const size_t semi = s.find(';', i + 1);
-    if (semi == std::string_view::npos || semi - i > 32) return false;
-    const std::string_view name = s.substr(i + 1, semi - i - 1);
-    if (name.empty()) return false;
-    if (name[0] == '#') {
-        uint32_t cp = 0;
-        const bool hex = name.size() > 1 && (name[1] == 'x' || name[1] == 'X');
-        const std::string_view digits = name.substr(hex ? 2 : 1);
-        if (digits.empty() || digits.size() > 7) return false;
-        for (char c : digits) {
-            int v = -1;
-            if (c >= '0' && c <= '9') v = c - '0';
-            else if (hex && c >= 'a' && c <= 'f') v = c - 'a' + 10;
-            else if (hex && c >= 'A' && c <= 'F') v = c - 'A' + 10;
-            if (v < 0) return false;
-            cp = cp * (hex ? 16 : 10) + uint32_t(v);
-        }
-        append_utf8(out, cp);
-        i = semi + 1;
-        return true;
-    }
-    static const std::pair<std::string_view, std::string_view> kNamed[] = {
-        {"amp", "&"}, {"lt", "<"}, {"gt", ">"}, {"quot", "\""}, {"apos", "'"},
-        {"nbsp", "\u00A0"}, {"copy", "©"}, {"reg", "®"}, {"trade", "™"}, {"hellip", "…"},
-        {"mdash", "—"}, {"ndash", "–"}, {"laquo", "«"}, {"raquo", "»"}, {"middot", "·"},
-        {"bull", "•"}, {"deg", "°"}, {"times", "×"}, {"divide", "÷"}, {"plusmn", "±"},
-        {"rarr", "→"}, {"larr", "←"}, {"uarr", "↑"}, {"darr", "↓"}, {"harr", "↔"},
-        {"para", "¶"}, {"sect", "§"}, {"euro", "€"}, {"pound", "£"}, {"yen", "¥"},
-        {"cent", "¢"}, {"frac12", "½"}, {"frac14", "¼"}, {"frac34", "¾"}, {"iexcl", "¡"},
-        {"iquest", "¿"}, {"lsquo", "‘"}, {"rsquo", "’"}, {"ldquo", "“"}, {"rdquo", "”"},
-        {"check", "✓"}, {"star", "☆"}, {"hearts", "♥"}, {"infin", "∞"}, {"ne", "≠"},
-        {"le", "≤"}, {"ge", "≥"}, {"alpha", "α"}, {"beta", "β"}, {"pi", "π"}, {"micro", "µ"},
-    };
-    for (const auto& [k, v] : kNamed) {
-        if (name == k) {
-            out += v;
-            i = semi + 1;
-            return true;
-        }
-    }
-    return false;
 }
 
 std::string unescape(std::string_view s) {
@@ -852,31 +1047,24 @@ std::string unescape(std::string_view s) {
     return out;
 }
 
+const char* emoji_for_extension(std::string_view name,
+                                const std::vector<MarkdownExtension>* extensions) {
+    if (!extensions) return nullptr;
+    for (auto it = extensions->rbegin(); it != extensions->rend(); ++it) {
+        const auto found = it->emoji.find(name);
+        if (found != it->emoji.end()) return found->second.c_str();
+    }
+    return nullptr;
+}
+
 const char* emoji_for(std::string_view name) {
-    static const std::pair<std::string_view, const char*> kEmoji[] = {
-        {"smile", "😄"}, {"smiley", "😃"}, {"grin", "😁"}, {"joy", "😂"}, {"wink", "😉"},
-        {"slightly_smiling_face", "🙂"}, {"heart_eyes", "😍"}, {"sunglasses", "😎"},
-        {"thinking", "🤔"}, {"sweat_smile", "😅"}, {"sob", "😭"}, {"cry", "😢"},
-        {"rage", "😡"}, {"scream", "😱"}, {"partying_face", "🥳"}, {"robot", "🤖"},
-        {"heart", "❤️"}, {"+1", "👍"}, {"thumbsup", "👍"}, {"-1", "👎"}, {"thumbsdown", "👎"},
-        {"ok_hand", "👌"}, {"clap", "👏"}, {"wave", "👋"}, {"pray", "🙏"}, {"muscle", "💪"},
-        {"eyes", "👀"}, {"see_no_evil", "🙈"}, {"brain", "🧠"}, {"fire", "🔥"},
-        {"rocket", "🚀"}, {"tada", "🎉"}, {"sparkles", "✨"}, {"star", "⭐"}, {"zap", "⚡"},
-        {"boom", "💥"}, {"100", "💯"}, {"warning", "⚠️"}, {"white_check_mark", "✅"},
-        {"heavy_check_mark", "✔️"}, {"x", "❌"}, {"question", "❓"}, {"exclamation", "❗"},
-        {"information_source", "ℹ️"}, {"bulb", "💡"}, {"memo", "📝"}, {"books", "📚"},
-        {"book", "📖"}, {"bug", "🐛"}, {"wrench", "🔧"}, {"hammer", "🔨"}, {"gear", "⚙️"},
-        {"lock", "🔒"}, {"key", "🔑"}, {"link", "🔗"}, {"pushpin", "📌"}, {"package", "📦"},
-        {"calendar", "📅"}, {"chart_with_upwards_trend", "📈"}, {"construction", "🚧"},
-        {"rotating_light", "🚨"}, {"coffee", "☕"}, {"pizza", "🍕"}, {"cat", "🐱"},
-        {"dog", "🐶"}, {"panda_face", "🐼"}, {"bamboo", "🎍"}, {"earth_americas", "🌎"},
-        {"globe_with_meridians", "🌐"}, {"gem", "💎"}, {"trophy", "🏆"}, {"crown", "👑"},
-        {"moon", "🌙"}, {"sunny", "☀️"}, {"rainbow", "🌈"}, {"snowflake", "❄️"},
-        {"art", "🎨"}, {"computer", "💻"}, {"keyboard", "⌨️"}, {"mag", "🔍"}, {"bell", "🔔"},
-        {"arrow_right", "➡️"}, {"arrow_left", "⬅️"}, {"arrow_up", "⬆️"}, {"arrow_down", "⬇️"},
-    };
-    for (const auto& [k, v] : kEmoji) {
-        if (name == k) return v;
+    size_t lo = 0, hi = kEmojiEntryCount;
+    while (lo < hi) {
+        const size_t mid = lo + (hi - lo) / 2;
+        const int cmp = std::string_view(kEmojiEntries[mid].name).compare(name);
+        if (cmp < 0) lo = mid + 1;
+        else if (cmp > 0) hi = mid;
+        else return kEmojiEntries[mid].value;
     }
     return nullptr;
 }

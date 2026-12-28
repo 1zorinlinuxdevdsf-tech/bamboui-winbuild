@@ -13,8 +13,8 @@
       "at": 0,
       "values": {
         "t": 0,
-        "offset_y": -1,
-        "scale": 1.002
+        "offset_y": 0,
+        "scale": 1.0
       }
     },
     {

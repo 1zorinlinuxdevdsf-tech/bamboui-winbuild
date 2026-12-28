@@ -909,6 +909,21 @@ add_custom_command(TARGET bamboo_gpu_showcase_example POST_BUILD
         "$<TARGET_FILE_DIR:bamboo_gpu_showcase_example>/assets"
     COMMENT "Copying BamboUI assets")
 
+# ── FolioRenderer: 1:1 pixel-measured visual replica of the reference capture ──
+add_executable(bamboo_foliorenderer_example
+    examples/foliorenderer/main.cpp
+    examples/foliorenderer/view.cpp)
+target_link_libraries(bamboo_foliorenderer_example PRIVATE bamboo)
+target_include_directories(bamboo_foliorenderer_example PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/examples/foliorenderer")
+target_compile_definitions(bamboo_foliorenderer_example PRIVATE
+    BAMBOO_FOLIO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples/foliorenderer")
+add_custom_command(TARGET bamboo_foliorenderer_example POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/examples/foliorenderer/assets"
+        "$<TARGET_FILE_DIR:bamboo_foliorenderer_example>/folio_assets"
+    COMMENT "Copying FolioRenderer assets")
+
 # ── Demonstration apps (10 small applications exercising most of BamboUI) ──
 set(BAMBOO_DEMOSTRATION_APPS
     mesa
@@ -1160,6 +1175,31 @@ add_executable(bamboo_markdown_tests tests/markdown_test.cpp)
 target_link_libraries(bamboo_markdown_tests PRIVATE bamboo)
 target_include_directories(bamboo_markdown_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 add_test(NAME markdown COMMAND bamboo_markdown_tests)
+
+# Extended markdown: offsets/tabs, tables, details, entities, extensions,
+# streaming differential, editing transactions, export/search/security.
+add_executable(bamboo_markdown_extended_tests tests/markdown_extended_test.cpp)
+target_link_libraries(bamboo_markdown_extended_tests PRIVATE bamboo)
+target_include_directories(bamboo_markdown_extended_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_test(NAME markdown_extended COMMAND bamboo_markdown_extended_tests)
+
+# Headless markdown UI: runs, images/SVG/loader, math, virtualization, editing.
+add_executable(bamboo_markdown_ui_tests tests/markdown_ui_test.cpp)
+target_link_libraries(bamboo_markdown_ui_tests PRIVATE bamboo)
+target_include_directories(bamboo_markdown_ui_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_test(NAME markdown_ui COMMAND bamboo_markdown_ui_tests)
+
+# Self-contained CommonMark/GFM/Obsidian conformance corpus.
+add_executable(bamboo_markdown_conformance_tests tests/markdown_conformance_test.cpp)
+target_link_libraries(bamboo_markdown_conformance_tests PRIVATE bamboo)
+target_include_directories(bamboo_markdown_conformance_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_test(NAME markdown_conformance COMMAND bamboo_markdown_conformance_tests)
+
+# Deterministic fuzz/stress harness (ASAN-friendly).
+add_executable(bamboo_markdown_fuzz_tests tests/markdown_fuzz_test.cpp)
+target_link_libraries(bamboo_markdown_fuzz_tests PRIVATE bamboo)
+target_include_directories(bamboo_markdown_fuzz_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_test(NAME markdown_fuzz COMMAND bamboo_markdown_fuzz_tests)
 
 # Terminal: cell-mode text layout, libvterm grid, PTY spawn and grid -> runs.
 add_executable(bamboo_terminal_tests tests/terminal_test.cpp)

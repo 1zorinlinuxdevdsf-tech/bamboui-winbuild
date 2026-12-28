@@ -15,15 +15,23 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Block phase: source lines -> Block tree, then the inline phase over every
-// paragraph, heading, cell and title. Containers (quotes, callouts, list
-// items, footnotes, details) collect their lines, strip their prefix and
-// parse the result recursively, which keeps each construct in one place.
+// paragraph, heading, cell and title. The line model keeps raw bytes and exact
+// source offsets (tabs stay intact inside code/containers while tab stops are
+// honoured for indentation), so block ranges, task offsets, fence ranges and
+// table cell ranges are exact. Data-driven helpers live in table.cpp,
+// frontmatter.cpp, extensions.cpp and unicode.cpp.
 
 #include "syntax_internal.hpp"
+#include "frontmatter.hpp"
+#include "table.hpp"
 
 #include <bamboo/components/markdown/MarkdownApi.hpp>
 
 #include <algorithm>
+#include <array>
+#include <cctype>
+#include <limits>
+#include <map>
 #include <set>
 
 namespace bamboo::markdown {
@@ -32,72 +40,21 @@ namespace {
 
 using namespace detail;
 
-struct Line {
-    std::string text;
-    uint32_t offset = 0; // source offset of text[0]
-};
-
 using Lines = std::vector<Line>;
 
 struct BlockCx {
     const Options& opt;
     Document& doc;
+    std::string_view source{};
     std::set<std::string, std::less<>> footnote_labels;
+    const std::vector<MarkdownExtension>* extensions = nullptr;
+    std::map<std::string, Block, std::less<>>* inline_footnotes = nullptr;
+    int inline_footnote_counter = 0;
+    size_t block_count = 0;
+    bool truncated = false;
 };
 
-bool blank(const Line& l) {
-    for (char c : l.text) {
-        if (!is_space(c)) return false;
-    }
-    return true;
-}
-
-int indent_of(const Line& l) {
-    int n = 0;
-    for (char c : l.text) {
-        if (c != ' ') break;
-        ++n;
-    }
-    return n;
-}
-
-Line strip(const Line& l, int n) {
-    int k = 0;
-    while (k < n && k < int(l.text.size()) && l.text[size_t(k)] == ' ') ++k;
-    return Line{l.text.substr(size_t(k)), l.offset + uint32_t(k)};
-}
-
-Line strip_chars(const Line& l, size_t n) {
-    n = std::min(n, l.text.size());
-    return Line{l.text.substr(n), l.offset + uint32_t(n)};
-}
-
-Lines split_lines(std::string_view s, uint32_t base) {
-    Lines out;
-    size_t i = 0;
-    while (i <= s.size()) {
-        size_t e = s.find('\n', i);
-        if (e == std::string_view::npos) e = s.size();
-        std::string_view raw = s.substr(i, e - i);
-        if (!raw.empty() && raw.back() == '\r') raw.remove_suffix(1);
-        Line l;
-        l.offset = base + uint32_t(i);
-        // Leading tabs become spaces (tab stop 4); the rest stays as written.
-        size_t k = 0;
-        int col = 0;
-        while (k < raw.size() && (raw[k] == ' ' || raw[k] == '\t')) {
-            const int w = raw[k] == '\t' ? 4 - (col % 4) : 1;
-            l.text.append(size_t(w), ' ');
-            col += w;
-            ++k;
-        }
-        l.text.append(raw.substr(k));
-        out.push_back(std::move(l));
-        if (e == s.size()) break;
-        i = e + 1;
-    }
-    return out;
-}
+bool blank(const Line& l) { return line_blank(l); }
 
 // ── Line classifiers ────────────────────────────────────────────────────────
 
@@ -146,11 +103,24 @@ bool thematic_break(std::string_view t) {
     return n >= 3;
 }
 
+bool setext_underline(std::string_view t, int& level) {
+    t = trim(t);
+    if (t.empty()) return false;
+    const char c = t[0];
+    if (c != '=' && c != '-') return false;
+    for (char ch : t) {
+        if (ch != c) return false;
+    }
+    level = c == '=' ? 1 : 2;
+    return true;
+}
+
 struct Marker {
     bool ordered = false;
     char ch = 0;     // bullet char or ordered delimiter
     int number = 1;
-    int width = 0;   // marker length
+    int width = 0;   // marker width in visual columns
+    size_t bytes = 0; // marker byte length (digits + delimiter)
     bool empty = false; // nothing after the marker
 };
 
@@ -158,7 +128,7 @@ bool list_marker(std::string_view t, Marker& m) {
     if (t.empty()) return false;
     if (t[0] == '-' || t[0] == '+' || t[0] == '*') {
         if (t.size() > 1 && t[1] != ' ' && t[1] != '\t') return false;
-        m = Marker{false, t[0], 1, 1, trim(t.substr(1)).empty()};
+        m = Marker{false, t[0], 1, 1, 1, trim(t.substr(1)).empty()};
         return true;
     }
     size_t n = 0;
@@ -169,53 +139,8 @@ bool list_marker(std::string_view t, Marker& m) {
     }
     if (n == 0 || n >= t.size() || (t[n] != '.' && t[n] != ')')) return false;
     if (n + 1 < t.size() && t[n + 1] != ' ' && t[n + 1] != '\t') return false;
-    m = Marker{true, t[n], number, int(n) + 1, trim(t.substr(n + 1)).empty()};
+    m = Marker{true, t[n], number, int(n) + 1, n + 1, trim(t.substr(n + 1)).empty()};
     return true;
-}
-
-std::vector<std::string_view> split_row(std::string_view t) {
-    t = trim(t);
-    if (!t.empty() && t.front() == '|') t.remove_prefix(1);
-    if (!t.empty() && t.back() == '|' && (t.size() < 2 || t[t.size() - 2] != '\\')) t.remove_suffix(1);
-    std::vector<std::string_view> cells;
-    size_t b = 0;
-    bool in_code = false;
-    for (size_t i = 0; i < t.size(); ++i) {
-        if (t[i] == '\\') {
-            ++i;
-            continue;
-        }
-        if (t[i] == '`') in_code = !in_code;
-        if (t[i] == '|' && !in_code) {
-            cells.push_back(trim(t.substr(b, i - b)));
-            b = i + 1;
-        }
-    }
-    cells.push_back(trim(t.substr(b)));
-    return cells;
-}
-
-bool delimiter_row(std::string_view t, std::vector<Align>& aligns) {
-    t = trim(t);
-    if (t.find('-') == std::string_view::npos) return false;
-    if (t.find('|') == std::string_view::npos && t.find(':') == std::string_view::npos) {
-        // "---" alone is a thematic break / setext underline, not a table.
-        return false;
-    }
-    aligns.clear();
-    for (std::string_view c : split_row(t)) {
-        if (c.empty()) return false;
-        const bool left = c.front() == ':', right = c.back() == ':';
-        std::string_view dashes = c;
-        if (left) dashes.remove_prefix(1);
-        if (right && !dashes.empty()) dashes.remove_suffix(1);
-        if (dashes.empty()) return false;
-        for (char ch : dashes) {
-            if (ch != '-') return false;
-        }
-        aligns.push_back(left && right ? Align::Center : right ? Align::Right : left ? Align::Left : Align::None);
-    }
-    return !aligns.empty();
 }
 
 bool html_block_start(std::string_view t) {
@@ -230,7 +155,7 @@ bool html_block_start(std::string_view t) {
     size_t i = 1;
     if (t[i] == '/') ++i;
     size_t e = i;
-    while (e < t.size() && (is_alnum(t[e]))) ++e;
+    while (e < t.size() && is_alnum(t[e])) ++e;
     if (e == i) return false;
     const char after = e < t.size() ? t[e] : '\0';
     if (after != '\0' && after != ' ' && after != '>' && after != '/' && after != '\t') return false;
@@ -255,46 +180,192 @@ bool footnote_def(std::string_view t, std::string& label, size_t& content) {
     return true;
 }
 
-bool callout_head(std::string_view t, std::string& type, int& fold, std::string& title) {
+struct CalloutHead {
+    std::string type{};
+    int fold = 0;
+    std::string title{};
+    size_t title_byte = 0; // byte index in line text where title begins
+};
+
+bool github_alert_type(std::string_view type) {
+    static constexpr std::string_view kTypes[] = {"note", "tip", "important", "warning", "caution"};
+    for (std::string_view t : kTypes) {
+        if (type == t) return true;
+    }
+    return false;
+}
+
+bool callout_head(std::string_view t, const Options& opt, CalloutHead& out) {
     if (!starts_with(t, "[!")) return false;
     const size_t close = t.find(']');
     if (close == std::string_view::npos || close < 3) return false;
-    type.clear();
+    std::string type;
     for (char c : t.substr(2, close - 2)) {
         if (!is_alnum(c) && c != '-' && c != '_') return false;
         type.push_back(lower(c));
     }
-    std::string_view rest = t.substr(close + 1);
-    fold = 0;
-    if (!rest.empty() && (rest[0] == '+' || rest[0] == '-')) {
-        fold = rest[0] == '+' ? 1 : -1;
-        rest.remove_prefix(1);
+    if (type.empty()) return false;
+    if (!opt.obsidian && !opt.gfm) return false;
+    if (!opt.obsidian && opt.gfm && !github_alert_type(type)) return false;
+    out = CalloutHead{};
+    out.type = type;
+    size_t rest = close + 1;
+    if (opt.obsidian && rest < t.size() && (t[rest] == '+' || t[rest] == '-')) {
+        out.fold = t[rest] == '+' ? 1 : -1;
+        ++rest;
     }
-    title = std::string(trim(rest));
+    if (opt.obsidian) {
+        while (rest < t.size() && (t[rest] == ' ' || t[rest] == '\t')) ++rest;
+        out.title_byte = rest;
+        out.title = std::string(trim(t.substr(rest)));
+    } else {
+        // GitHub alerts do not take a custom title or fold marker; anything
+        // after the type is ignored (the default label is rendered).
+        out.fold = 0;
+        out.title_byte = t.size();
+        out.title.clear();
+    }
     return true;
 }
+
+// Parses a heading attribute suffix: {#id .class key=value}. Returns the
+// cleaned text end position (before optional spaces + attribute block).
+bool parse_heading_attrs(std::string_view body, std::string& id,
+                         std::vector<std::string>& classes, size_t& cleaned_end) {
+    cleaned_end = body.size();
+    if (body.size() < 3 || body.back() != '}') return false;
+    const size_t open = body.rfind('{');
+    if (open == std::string_view::npos || open == 0) return false;
+    if (open > 0 && body[open - 1] != ' ' && body[open - 1] != '\t') return false;
+    const std::string_view inner = body.substr(open + 1, body.size() - open - 2);
+    if (inner.find_first_of("#.") == std::string_view::npos) return false;
+    std::string parsed_id;
+    std::vector<std::string> parsed_classes;
+    bool seen = false;
+    size_t i = 0;
+    while (i < inner.size()) {
+        while (i < inner.size() && is_space(inner[i])) ++i;
+        if (i >= inner.size()) break;
+        if (inner[i] == '#') {
+            ++i;
+            const size_t b = i;
+            while (i < inner.size() && !is_space(inner[i]) && inner[i] != '#' && inner[i] != '.') ++i;
+            if (i > b) {
+                parsed_id.assign(inner.substr(b, i - b));
+                seen = true;
+            }
+        } else if (inner[i] == '.') {
+            ++i;
+            const size_t b = i;
+            while (i < inner.size() && !is_space(inner[i]) && inner[i] != '#' && inner[i] != '.') ++i;
+            if (i > b) {
+                parsed_classes.emplace_back(inner.substr(b, i - b));
+                seen = true;
+            }
+        } else {
+            const size_t b = i;
+            while (i < inner.size() && !is_space(inner[i])) ++i;
+            const std::string_view token = inner.substr(b, i - b);
+            const size_t eq = token.find('=');
+            if (eq != std::string_view::npos) {
+                // Recognised attribute syntax; ignore key/value pairs for now
+                // but consume them so the block is stripped cleanly.
+                const std::string_view key = token.substr(0, eq);
+                if (key == "id" && !parsed_id.empty()) parsed_id.clear();
+                seen = true;
+            }
+        }
+    }
+    if (!seen) return false;
+    // Trim whitespace before the attribute block.
+    size_t e = open;
+    while (e > 0 && is_space(body[e - 1])) --e;
+    cleaned_end = e;
+    if (!parsed_id.empty()) id = parsed_id;
+    classes.insert(classes.end(), parsed_classes.begin(), parsed_classes.end());
+    return true;
+}
+
+bool trailing_block_id(std::string_view text, std::string& id, size_t& new_len) {
+    size_t e = text.size();
+    while (e > 0 && (text[e - 1] == ' ' || text[e - 1] == '\t')) --e;
+    if (e < 2 || text[e - 1] == ']' || text[e - 1] == ')') return false;
+    size_t b = e;
+    while (b > 0 && (is_alnum(text[b - 1]) || text[b - 1] == '-' || text[b - 1] == '_')) --b;
+    if (b == e || b == 0 || text[b - 1] != '^') return false;
+    const size_t caret = b - 1;
+    if (caret > 0 && text[caret - 1] != ' ' && text[caret - 1] != '\t' && text[caret - 1] != '\n') {
+        return false;
+    }
+    id.assign(text.substr(b, e - b));
+    size_t cut = caret;
+    while (cut > 0 && (text[cut - 1] == ' ' || text[cut - 1] == '\t')) --cut;
+    new_len = cut;
+    return true;
+}
+
+// Builds a source map for a text slice copied from a line.
+std::vector<uint32_t> dense_map(size_t length, uint32_t start) {
+    std::vector<uint32_t> map;
+    map.reserve(length + 1);
+    for (size_t i = 0; i <= length; ++i) map.push_back(start + uint32_t(i));
+    return map;
+}
+
+struct MapBuilder {
+    std::string text;
+    std::vector<uint32_t> map; // size == text.size() + 1 when non-empty
+
+    void append(std::string_view bytes, uint32_t source_start) {
+        if (!map.empty()) map.pop_back(); // old end sentinel
+        for (size_t i = 0; i < bytes.size(); ++i) {
+            text.push_back(bytes[i]);
+            map.push_back(source_start + uint32_t(i));
+        }
+        map.push_back(source_start + uint32_t(bytes.size()));
+    }
+    void append_byte(char c, uint32_t source_offset) {
+        if (!map.empty()) map.pop_back();
+        text.push_back(c);
+        map.push_back(source_offset);
+        map.push_back(source_offset);
+    }
+    void finish(uint32_t end_offset) {
+        if (map.empty()) map.push_back(end_offset);
+        else map.back() = end_offset;
+    }
+};
 
 class BlockParser {
 public:
     BlockParser(BlockCx& cx) : m_cx(cx), m_opt(cx.opt) {}
 
-    // Does this line start a block that interrupts a paragraph?
     bool interrupts(const Line& l) const {
         if (blank(l)) return true;
-        if (indent_of(l) >= 4) return false;
-        const std::string_view t = std::string_view(l.text).substr(size_t(indent_of(l)));
+        const int indent = line_indent(l);
+        if (indent >= 4) return false;
+        const Line stripped = strip_columns(l, indent);
+        const std::string_view t = stripped.text;
         Fence f;
         Marker m;
         std::string label;
         size_t content = 0;
-        if (atx_level(t) || thematic_break(t) || fence_open(t, f) || t[0] == '>') return true;
-        if (m_opt.math && starts_with(t, "$$")) return true;
-        if (m_opt.html && html_block_start(t) && !starts_with_ci(t, "<a") && !starts_with_ci(t, "<img") &&
-            !starts_with_ci(t, "<br")) {
+        if (atx_level(t) || thematic_break(t) || fence_open(t, f) || (!t.empty() && t[0] == '>')) {
+            return true;
+        }
+        if (m_opt.math && (starts_with(t, "$$") || starts_with(t, "\\["))) return true;
+        if (m_opt.html && html_block_start(t) && !starts_with_ci(t, "<a") &&
+            !starts_with_ci(t, "<img") && !starts_with_ci(t, "<br")) {
             return true;
         }
         if (list_marker(t, m) && !m.empty && (!m.ordered || m.number == 1)) return true;
         if (m_opt.gfm && footnote_def(t, label, content)) return true;
+        if (m_opt.obsidian && starts_with(t, "%%")) return true;
+        if (m_opt.obsidian && m_opt.containers && starts_with(t, ":::")) return true;
+        if (m_opt.obsidian && m_opt.toc &&
+            (starts_with_ci(trim(t), "[toc]") || starts_with_ci(trim(t), "[[toc]]"))) {
+            return true;
+        }
         return false;
     }
 
@@ -302,54 +373,68 @@ public:
         std::vector<Block> out;
         size_t k = 0;
         while (k < lines.size()) {
+            if (m_cx.block_count >= m_opt.max_blocks) {
+                m_cx.truncated = true;
+                break;
+            }
             const Line& line = lines[k];
             if (blank(line)) {
                 ++k;
                 continue;
             }
-            const int ind = indent_of(line);
-            const std::string_view t = std::string_view(line.text).substr(size_t(std::min(ind, 3)));
+            const int raw_indent = line_indent(line);
+            const Line top = strip_columns(line, std::min(raw_indent, 3));
+            const std::string_view t = top.text;
 
-            if (depth == 0 && k == 0 && m_opt.frontmatter && trim(line.text) == "---" &&
-                line.offset == 0 && frontmatter(lines, k, out)) {
+            if (depth == 0 && k == 0 && m_opt.frontmatter && frontmatter(lines, k, out)) {
                 continue;
             }
-            if (ind >= 4) {
+            if (m_opt.obsidian && m_opt.containers && starts_with(t, ":::") && depth < m_opt.max_depth) {
+                if (container(lines, k, depth, out)) continue;
+            }
+            if (m_opt.obsidian && starts_with(t, "%%")) {
+                comment(lines, k);
+                continue;
+            }
+            // Extension block rules run before built-in constructs so a host
+            // can add syntax without modifying the parser.
+            if (m_cx.extensions) {
+                if (try_extension_block(lines, k, depth, out)) continue;
+            }
+            if (raw_indent >= 4) {
                 indented_code(lines, k, out);
                 continue;
             }
             Fence fence;
             if (fence_open(t, fence)) {
-                fenced_code(lines, k, ind, fence, out);
+                fenced_code(lines, k, raw_indent, fence, out);
                 continue;
             }
-            if (m_opt.math && starts_with(t, "$$")) {
+            if (m_opt.math && (starts_with(t, "$$") || starts_with(t, "\\["))) {
                 math_block(lines, k, out);
                 continue;
             }
             if (const int level = atx_level(t)) {
-                heading(line, t, level, out);
+                heading(line, top, level, out);
                 ++k;
                 continue;
             }
             if (thematic_break(t)) {
                 Block b;
                 b.kind = BlockKind::ThematicBreak;
-                b.range = {line.offset, line.offset + uint32_t(line.text.size())};
-                out.push_back(std::move(b));
+                b.range = {line.offset, line.end};
+                emit(out, std::move(b));
                 ++k;
                 continue;
             }
-            if (m_opt.obsidian && starts_with(t, "%%")) {
-                comment(lines, k);
-                continue;
-            }
-            if (t[0] == '>' && depth < m_opt.max_depth) {
+            if (!t.empty() && t[0] == '>' && depth < m_opt.max_depth) {
                 quote(lines, k, depth, out);
                 continue;
             }
             if (m_opt.html && starts_with_ci(t, "<details")) {
-                if (details(lines, k, depth, out)) continue;
+                if (depth < m_opt.max_depth && details(lines, k, depth, out)) continue;
+                html(lines, k, out);
+                continue;
             }
             if (m_opt.html && html_block_start(t)) {
                 html(lines, k, out);
@@ -358,22 +443,44 @@ public:
             std::string label;
             size_t content = 0;
             if (m_opt.gfm && footnote_def(t, label, content)) {
-                footnote(lines, k, depth, label, content);
+                footnote(lines, k, depth, label, content, out);
                 continue;
             }
             std::vector<Align> aligns;
-            if (m_opt.gfm && t.find('|') != std::string_view::npos && k + 1 < lines.size() &&
-                indent_of(lines[k + 1]) < 4 && delimiter_row(lines[k + 1].text, aligns) &&
-                split_row(t).size() == aligns.size()) {
-                table(lines, k, aligns, out);
-                continue;
+            if (m_opt.gfm && t.find('|') != std::string_view::npos && k + 1 < lines.size()) {
+                const Line& next = lines[k + 1];
+                const int nind = line_indent(next);
+                if (nind < 4) {
+                    const Line ns = strip_columns(next, std::min(nind, 3));
+                    if (parse_table_delimiter(ns.text, aligns, m_opt.max_columns)) {
+                        const TableRowSplit header_split = split_table_row(top.text);
+                        if (header_split.cells.size() == aligns.size()) {
+                            table(lines, k, raw_indent, aligns, out);
+                            continue;
+                        }
+                    }
+                }
             }
             Marker marker;
-            if (list_marker(t, marker) && depth < m_opt.max_depth) {
-                list(lines, k, depth, out);
-                continue;
+            if (list_marker(t, marker)) {
+                if (depth < m_opt.max_depth) {
+                    list(lines, k, depth, out);
+                    continue;
+                }
             }
-            paragraph(lines, k, out);
+            if (m_opt.obsidian && m_opt.toc) {
+                const std::string_view tt = trim(t);
+                if (starts_with_ci(tt, "[toc]") || starts_with_ci(tt, "[[toc]]")) {
+                    Block toc;
+                    toc.kind = BlockKind::Toc;
+                    toc.range = {line.offset, line.end};
+                    emit(out, std::move(toc));
+                    ++k;
+                    continue;
+                }
+            }
+            if (m_opt.definitions && definition_list(lines, k, depth, out)) continue;
+            paragraph(lines, k, depth, out);
         }
         return out;
     }
@@ -382,53 +489,168 @@ private:
     BlockCx& m_cx;
     const Options& m_opt;
 
+    void emit(std::vector<Block>& out, Block b) {
+        if (m_cx.block_count >= m_opt.max_blocks) {
+            m_cx.truncated = true;
+            return;
+        }
+        ++m_cx.block_count;
+        out.push_back(std::move(b));
+    }
+
     static SourceRange span(const Lines& lines, size_t b, size_t e) {
-        if (b >= e) return {};
-        return {lines[b].offset, lines[e - 1].offset + uint32_t(lines[e - 1].text.size())};
+        if (b >= e || b >= lines.size()) return {};
+        const size_t last = std::min(e, lines.size()) - 1;
+        return {lines[b].offset, lines[last].end};
+    }
+
+    bool try_extension_block(const Lines& lines, size_t& k, int depth, std::vector<Block>& out) {
+        if (!m_cx.extensions) return false;
+        for (auto it = m_cx.extensions->rbegin(); it != m_cx.extensions->rend(); ++it) {
+            for (const BlockRule& rule : it->block_rules) {
+                if (!rule.match) continue;
+                BlockRuleContext rcx{m_opt, m_cx.source, depth, m_opt.max_depth};
+                std::vector<Block> produced;
+                size_t consumed = 0;
+                if (rule.match(lines[k].text, lines[k].offset, rcx, produced, consumed) &&
+                    consumed > 0) {
+                    for (Block& b : produced) emit(out, std::move(b));
+                    k = std::min(lines.size(), k + consumed);
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     bool frontmatter(const Lines& lines, size_t& k, std::vector<Block>& out) {
+        const std::string_view opener = trim(lines[k].text);
+        bool toml = false;
+        if (opener == "---") {
+            toml = false;
+        } else if (opener == "+++") {
+            toml = true;
+        } else {
+            return false;
+        }
         size_t m = k + 1;
-        while (m < lines.size() && trim(lines[m].text) != "---" && trim(lines[m].text) != "...") ++m;
+        while (m < lines.size()) {
+            const std::string_view t = trim(lines[m].text);
+            if (toml ? t == "+++" : (t == "---" || t == "...")) break;
+            ++m;
+        }
         if (m >= lines.size()) return false;
+        if (m == k + 1) {
+            // Empty frontmatter is valid.
+        }
+        if (lines[m].offset - lines[k].offset > m_opt.max_frontmatter_bytes) return false;
+        FrontmatterData data;
+        data.toml = toml;
+        parse_frontmatter(lines, k + 1, m, data);
+        for (auto& [key, value] : data.properties) m_cx.doc.properties.emplace_back(key, value);
+        for (Property& p : data.info) m_cx.doc.property_info.push_back(std::move(p));
         Block b;
         b.kind = BlockKind::Frontmatter;
         b.range = span(lines, k, m + 1);
-        std::string last_key;
-        for (size_t i = k + 1; i < m; ++i) {
-            b.text += lines[i].text;
-            b.text.push_back('\n');
-            const std::string_view t = lines[i].text;
-            const std::string_view tt = trim(t);
-            if (tt.empty() || tt[0] == '#') continue;
-            if (starts_with(tt, "- ") && !last_key.empty() && !m_cx.doc.properties.empty()) {
-                std::string& v = m_cx.doc.properties.back().second;
-                if (!v.empty()) v += ", ";
-                v += std::string(trim(tt.substr(2)));
-                continue;
-            }
-            const size_t colon = t.find(':');
-            if (colon == std::string_view::npos || indent_of(lines[i]) > 0) continue;
-            last_key = std::string(trim(t.substr(0, colon)));
-            std::string value(trim(t.substr(colon + 1)));
-            if (value.size() >= 2 && value.front() == '[' && value.back() == ']') {
-                value = value.substr(1, value.size() - 2);
-            }
-            if (value.size() >= 2 && (value.front() == '"' || value.front() == '\'') && value.back() == value.front()) {
-                value = value.substr(1, value.size() - 2);
-            }
-            m_cx.doc.properties.emplace_back(last_key, value);
-        }
-        if (!b.text.empty()) b.text.pop_back();
-        out.push_back(std::move(b));
+        b.text = std::move(data.body);
+        emit(out, std::move(b));
         k = m + 1;
+        return true;
+    }
+
+    bool container(const Lines& lines, size_t& k, int depth, std::vector<Block>& out) {
+        const Line first = strip_columns(lines[k], std::min(line_indent(lines[k]), 3));
+        const std::string_view t = first.text;
+        if (!starts_with(t, ":::")) return false;
+        size_t colons = 0;
+        while (colons < t.size() && t[colons] == ':') ++colons;
+        if (colons < 3) return false;
+        const std::string_view info_line = trim(t.substr(colons));
+        // A bare ::: line at top level opens an untyped container only when
+        // followed eventually by a close? We accept untyped containers too.
+        size_t close_line = lines.size();
+        int nest = 1;
+        for (size_t m = k + 1; m < lines.size(); ++m) {
+            const int ind = line_indent(lines[m]);
+            if (ind >= 4) continue;
+            const Line s = strip_columns(lines[m], std::min(ind, 3));
+            const std::string_view st = s.text;
+            if (!starts_with(st, ":::")) continue;
+            size_t c = 0;
+            while (c < st.size() && st[c] == ':') ++c;
+            const std::string_view rest = trim(st.substr(c));
+            if (rest.empty()) {
+                if (--nest == 0) {
+                    close_line = m;
+                    break;
+                }
+            } else if (c >= 3) {
+                // Nested opening container.
+                ++nest;
+            }
+        }
+        if (close_line >= lines.size()) return false;
+        Block b;
+        b.kind = BlockKind::Container;
+        b.range = {lines[k].offset, lines[close_line].end};
+        b.info = std::to_string(colons);
+        // Parse "type title" data.
+        std::string_view spec = info_line;
+        std::string type;
+        if (!spec.empty() && spec[0] == '[') {
+            const size_t close = spec.find(']');
+            if (close != std::string_view::npos) {
+                type.assign(spec.substr(1, close - 1));
+                spec = trim(spec.substr(close + 1));
+            }
+        } else {
+            size_t end = 0;
+            while (end < spec.size() && !is_space(spec[end])) ++end;
+            type.assign(spec.substr(0, end));
+            spec = trim(spec.substr(end));
+        }
+        for (char& c : type) c = lower(c);
+        b.info = type;
+        b.text = std::string(spec);
+        const size_t body_start = t.find(spec.empty() ? std::string_view{} : spec);
+        const size_t first_non_ws = t.find_first_not_of(" \t:");
+        const size_t spec_pos = info_line.empty() ? t.size() : size_t(info_line.data() - t.data());
+        if (!b.text.empty()) {
+            // Exact title position within the raw first line.
+            const size_t p = t.find(spec, spec_pos);
+            if (p != std::string_view::npos) {
+                b.content_offset = first.offset + uint32_t(p);
+                b.source_map = dense_map(b.text.size(), b.content_offset);
+            }
+        }
+        (void)body_start;
+        (void)first_non_ws;
+        Lines inner;
+        for (size_t i = k + 1; i < close_line; ++i) inner.push_back(lines[i]);
+        b.children = depth + 1 < m_opt.max_depth ? parse(inner, depth + 1) : std::vector<Block>{};
+        if (depth + 1 >= m_opt.max_depth && !inner.empty()) {
+            Block p;
+            p.kind = BlockKind::Paragraph;
+            p.range = span(inner, 0, inner.size());
+            MapBuilder mb;
+            for (size_t i = 0; i < inner.size(); ++i) {
+                if (i) mb.append_byte('\n', inner[i - 1].end);
+                mb.append(inner[i].text, inner[i].offset);
+            }
+            p.text = std::move(mb.text);
+            p.source_map = std::move(mb.map);
+            p.content_offset = inner.front().offset;
+            emit(b.children, std::move(p));
+        }
+        emit(out, std::move(b));
+        k = close_line + 1;
         return true;
     }
 
     void indented_code(const Lines& lines, size_t& k, std::vector<Block>& out) {
         size_t m = k;
         size_t last = k;
-        while (m < lines.size() && (blank(lines[m]) || indent_of(lines[m]) >= 4)) {
+        while (m < lines.size() && (blank(lines[m]) || line_indent(lines[m]) >= 4)) {
             if (!blank(lines[m])) last = m;
             ++m;
         }
@@ -436,14 +658,15 @@ private:
         b.kind = BlockKind::CodeBlock;
         b.range = span(lines, k, last + 1);
         for (size_t i = k; i <= last; ++i) {
-            b.text += strip(lines[i], 4).text;
-            if (i != last) b.text.push_back('\n');
+            if (i != k) b.text.push_back('\n');
+            b.text += strip_columns(lines[i], 4).text;
         }
-        out.push_back(std::move(b));
+        emit(out, std::move(b));
         k = last + 1;
     }
 
-    void fenced_code(const Lines& lines, size_t& k, int ind, const Fence& fence, std::vector<Block>& out) {
+    void fenced_code(const Lines& lines, size_t& k, int ind, const Fence& fence,
+                     std::vector<Block>& out) {
         size_t m = k + 1;
         Block b;
         b.kind = BlockKind::CodeBlock;
@@ -452,29 +675,37 @@ private:
         bool closed = false;
         while (m < lines.size()) {
             const Line& l = lines[m];
-            if (indent_of(l) < 4 && fence_close(std::string_view(l.text).substr(size_t(indent_of(l))), fence)) {
-                closed = true;
-                break;
+            const int found = line_indent(l);
+            if (found < 4) {
+                const Line stripped = strip_columns(l, found);
+                if (fence_close(stripped.text, fence)) {
+                    closed = true;
+                    break;
+                }
             }
             if (m > k + 1) b.text.push_back('\n');
-            b.text += strip(l, ind).text;
+            b.text += strip_columns(l, std::min(ind, line_indent(l))).text;
             ++m;
         }
         b.range = span(lines, k, closed ? m + 1 : m);
-        out.push_back(std::move(b));
+        emit(out, std::move(b));
         k = closed ? m + 1 : m;
     }
 
     void math_block(const Lines& lines, size_t& k, std::vector<Block>& out) {
         Block b;
         b.kind = BlockKind::MathBlock;
-        std::string_view first = trim(lines[k].text);
-        first.remove_prefix(2);
-        const size_t close = first.find("$$");
+        const Line first_line = strip_columns(lines[k], std::min(line_indent(lines[k]), 3));
+        std::string_view first = trim(first_line.text);
+        const bool bracket = starts_with(first, "\\[");
+        const std::string_view opener = bracket ? "\\[" : "$$";
+        const std::string_view closer = bracket ? "\\]" : "$$";
+        first.remove_prefix(opener.size());
+        const size_t close = first.find(closer);
         if (close != std::string_view::npos) {
             b.text = std::string(trim(first.substr(0, close)));
-            b.range = span(lines, k, k + 1);
-            out.push_back(std::move(b));
+            b.range = {lines[k].offset, lines[k].end};
+            emit(out, std::move(b));
             ++k;
             return;
         }
@@ -482,7 +713,7 @@ private:
         size_t m = k + 1;
         for (; m < lines.size(); ++m) {
             const std::string_view t = trim(lines[m].text);
-            const size_t end = t.find("$$");
+            const size_t end = t.find(closer);
             if (end != std::string_view::npos) {
                 if (!body.empty() && end > 0) body.push_back('\n');
                 body += std::string(trim(t.substr(0, end)));
@@ -493,23 +724,48 @@ private:
         }
         b.text = body;
         b.range = span(lines, k, std::min(m + 1, lines.size()));
-        out.push_back(std::move(b));
+        emit(out, std::move(b));
         k = std::min(m + 1, lines.size());
     }
 
-    void heading(const Line& line, std::string_view t, int level, std::vector<Block>& out) {
-        std::string_view body = trim(t.substr(size_t(level)));
+    void heading(const Line& raw_line, const Line& top, int level, std::vector<Block>& out) {
+        const Line after_hashes = strip_bytes(top, size_t(level));
+        std::string_view body = trim(after_hashes.text);
+        // Byte offset of trimmed body within after_hashes.text.
+        size_t lead = 0;
+        while (lead < after_hashes.text.size() &&
+               (after_hashes.text[lead] == ' ' || after_hashes.text[lead] == '\t')) {
+            ++lead;
+        }
         // Closing sequence: " ##" at the end.
-        size_t e = body.size();
-        while (e > 0 && body[e - 1] == '#') --e;
-        if (e == 0 || body[e - 1] == ' ') body = trim(body.substr(0, e));
+        size_t end = body.size();
+        while (end > 0 && body[end - 1] == '#') --end;
+        if (end == 0 || (end > 0 && (body[end - 1] == ' ' || body[end - 1] == '\t'))) {
+            body = trim(body.substr(0, end));
+        }
+        std::string custom_id;
+        if (m_opt.heading_attributes) {
+            size_t cleaned = body.size();
+            if (parse_heading_attrs(body, custom_id, m_classes_scratch, cleaned)) {
+                body = trim(body.substr(0, cleaned));
+            }
+        }
         Block b;
         b.kind = BlockKind::Heading;
         b.level = level;
         b.text = std::string(body);
-        b.range = {line.offset, line.offset + uint32_t(line.text.size())};
-        out.push_back(std::move(b));
+        b.range = {raw_line.offset, raw_line.end};
+        b.content_offset = after_hashes.offset + uint32_t(lead);
+        b.source_map = dense_map(b.text.size(), b.content_offset);
+        if (!custom_id.empty()) b.id = custom_id;
+        if (!m_classes_scratch.empty()) {
+            b.classes = m_classes_scratch;
+            m_classes_scratch.clear();
+        }
+        emit(out, std::move(b));
     }
+
+    std::vector<std::string> m_classes_scratch{};
 
     void comment(const Lines& lines, size_t& k) {
         const std::string_view t = trim(lines[k].text);
@@ -518,29 +774,31 @@ private:
             return;
         }
         size_t m = k + 1;
-        while (m < lines.size() && lines[m].text.find("%%") == std::string::npos) ++m;
+        while (m < lines.size() && lines[m].text.find("%%") == std::string_view::npos) ++m;
         k = std::min(m + 1, lines.size());
     }
 
     void quote(const Lines& lines, size_t& k, int depth, std::vector<Block>& out) {
         Lines inner;
+        std::vector<size_t> inner_line_indices;
         const size_t start = k;
         bool last_para = false;
         while (k < lines.size()) {
             const Line& l = lines[k];
-            const int ind = indent_of(l);
-            const std::string_view t = std::string_view(l.text).substr(size_t(std::min(ind, 3)));
-            if (ind < 4 && !t.empty() && t[0] == '>') {
-                Line s = strip_chars(l, size_t(std::min(ind, 3)) + 1);
-                if (!s.text.empty() && s.text[0] == ' ') s = strip_chars(s, 1);
+            const int ind = line_indent(l);
+            if (ind >= 4) break;
+            const Line top = strip_columns(l, ind);
+            if (!top.text.empty() && top.text[0] == '>') {
+                Line s = strip_one_space(strip_bytes(top, 1));
                 last_para = !blank(s);
                 inner.push_back(std::move(s));
+                inner_line_indices.push_back(k);
                 ++k;
                 continue;
             }
-            // Lazy continuation of a paragraph inside the quote.
             if (last_para && !blank(l) && !interrupts(l)) {
-                inner.push_back(strip(l, ind));
+                inner.push_back(strip_columns(l, ind));
+                inner_line_indices.push_back(k);
                 ++k;
                 continue;
             }
@@ -548,175 +806,394 @@ private:
         }
         Block b;
         b.range = span(lines, start, k);
-        std::string type, title;
-        int fold = 0;
-        if (!inner.empty() && callout_head(inner[0].text, type, fold, title) && (m_opt.obsidian || m_opt.gfm)) {
+        if (inner.empty()) {
+            emit(out, std::move(b));
+            return;
+        }
+        CalloutHead head;
+        if (callout_head(inner[0].text, m_opt, head)) {
             b.kind = BlockKind::Callout;
-            b.info = type;
-            b.fold = fold;
-            b.text = title;
-            const uint32_t title_off = inner[0].offset + uint32_t(inner[0].text.size() - title.size());
-            b.level = int(title_off); // used for the title's inline offset, then reset
+            b.info = head.type;
+            b.fold = head.fold;
+            b.text = head.title;
+            b.content_offset = inner[0].offset + uint32_t(head.title_byte);
+            b.source_map = dense_map(b.text.size(), b.content_offset);
             inner.erase(inner.begin());
+            inner_line_indices.erase(inner_line_indices.begin());
         } else {
             b.kind = BlockKind::Quote;
         }
         b.children = parse(inner, depth + 1);
-        out.push_back(std::move(b));
+        emit(out, std::move(b));
+    }
+
+    static bool tag_name_at(std::string_view s, size_t pos, std::string_view name, bool closing) {
+        // Matches "<name" or "</name" case-insensitively followed by >, /, whitespace or EOL.
+        size_t i = pos;
+        if (i >= s.size() || s[i] != '<') return false;
+        ++i;
+        if (closing) {
+            if (i >= s.size() || s[i] != '/') return false;
+            ++i;
+        } else if (i < s.size() && s[i] == '/') {
+            return false;
+        }
+        if (i + name.size() > s.size()) return false;
+        for (size_t k = 0; k < name.size(); ++k) {
+            if (std::tolower(static_cast<unsigned char>(s[i + k])) !=
+                std::tolower(static_cast<unsigned char>(name[k]))) return false;
+        }
+        i += name.size();
+        if (i < s.size()) {
+            const char c = s[i];
+            if (!(c == '>' || c == '/' || c == ' ' || c == '\t' || c == '\n' || c == '\r')) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static bool attr_open(std::string_view open_tag) {
+        // Boolean "open" attribute (not data-open, open="..." etc.).
+        size_t i = 0;
+        while (i < open_tag.size() && open_tag[i] != '>') ++i;
+        // Parse attribute name/value pairs after "<details".
+        size_t p = 0;
+        while (p < open_tag.size() && open_tag[p] != ' ' && open_tag[p] != '\t' &&
+               open_tag[p] != '\n' && open_tag[p] != '>') ++p;
+        while (p < open_tag.size()) {
+            while (p < open_tag.size() &&
+                   (open_tag[p] == ' ' || open_tag[p] == '\t' || open_tag[p] == '\n' ||
+                    open_tag[p] == '\r' || open_tag[p] == '/')) ++p;
+            if (p >= open_tag.size() || open_tag[p] == '>') break;
+            const size_t name_b = p;
+            while (p < open_tag.size() && open_tag[p] != '=' && open_tag[p] != ' ' &&
+                   open_tag[p] != '\t' && open_tag[p] != '\n' && open_tag[p] != '\r' &&
+                   open_tag[p] != '>') ++p;
+            const std::string_view name = open_tag.substr(name_b, p - name_b);
+            while (p < open_tag.size() &&
+                   (open_tag[p] == ' ' || open_tag[p] == '\t' || open_tag[p] == '\n' ||
+                    open_tag[p] == '\r')) ++p;
+            if (p < open_tag.size() && open_tag[p] == '=') {
+                ++p;
+                while (p < open_tag.size() && (open_tag[p] == ' ' || open_tag[p] == '\t')) ++p;
+                if (p < open_tag.size() && (open_tag[p] == '"' || open_tag[p] == '\'')) {
+                    const char q = open_tag[p++];
+                    while (p < open_tag.size() && open_tag[p] != q) ++p;
+                    if (p < open_tag.size()) ++p;
+                } else {
+                    while (p < open_tag.size() && open_tag[p] != ' ' && open_tag[p] != '\t' &&
+                           open_tag[p] != '\n' && open_tag[p] != '>') ++p;
+                }
+            } else {
+                std::string lower_name(name);
+                for (char& c : lower_name) c = char(std::tolower(static_cast<unsigned char>(c)));
+                if (lower_name == "open") return true;
+            }
+        }
+        return false;
     }
 
     bool details(const Lines& lines, size_t& k, int depth, std::vector<Block>& out) {
-        size_t m = k;
-        while (m < lines.size() && lines[m].text.find("</details>") == std::string::npos) ++m;
-        if (m >= lines.size()) return false;
-        std::string all;
-        for (size_t i = k; i <= m; ++i) {
-            all += lines[i].text;
-            all.push_back('\n');
+        // Concatenate lines from k onward into a flat string with a source map.
+        MapBuilder all;
+        std::vector<uint32_t> line_start_map;
+        std::vector<size_t> line_lengths;
+        for (size_t i = k; i < lines.size(); ++i) {
+            if (i > k) all.append_byte('\n', lines[i - 1].end);
+            line_start_map.push_back(uint32_t(all.text.size()));
+            line_lengths.push_back(lines[i].text.size());
+            all.append(lines[i].text, lines[i].offset);
+        }
+        const std::string_view s = all.text;
+        const Line first = strip_columns(lines[k], std::min(line_indent(lines[k]), 3));
+        const size_t base_offset_in_all = lines[k].text.size() - first.text.size();
+        if (!tag_name_at(s, base_offset_in_all, "details", false)) return false;
+        const size_t open_lt = base_offset_in_all;
+        const size_t open_end = s.find('>', open_lt);
+        if (open_end == std::string_view::npos) return false;
+        // Find matching </details> with nested <details> counting.
+        int nest = 1;
+        size_t close_pos = std::string_view::npos;
+        for (size_t i = open_end + 1; i + 2 < s.size(); ++i) {
+            if (s[i] != '<') continue;
+            if (tag_name_at(s, i, "details", false)) {
+                const size_t end = s.find('>', i);
+                if (end == std::string_view::npos) break;
+                ++nest;
+                i = end;
+            } else if (tag_name_at(s, i, "details", true)) {
+                const size_t end = s.find('>', i);
+                if (end == std::string_view::npos) break;
+                if (--nest == 0) {
+                    close_pos = i;
+                    break;
+                }
+                i = end;
+            }
+        }
+        if (close_pos == std::string_view::npos) return false;
+        // Map close_pos back to line index.
+        size_t close_line = k;
+        for (size_t i = k; i < lines.size(); ++i) {
+            const size_t ls = line_start_map[i - k];
+            const size_t le = ls + line_lengths[i - k];
+            if (close_pos >= ls && close_pos <= le + 1) {
+                close_line = i;
+                if (close_pos > le) close_line = std::min(lines.size() - 1, i + 1);
+                break;
+            }
+            close_line = i;
         }
         Block b;
         b.kind = BlockKind::Details;
-        b.range = span(lines, k, m + 1);
-        const size_t open_end = all.find('>');
-        b.fold = all.substr(0, open_end).find("open") != std::string::npos ? 1 : -1;
-        const size_t sb = all.find("<summary>");
-        const size_t se = all.find("</summary>");
-        size_t body_from_line = k + 1;
-        if (sb != std::string::npos && se != std::string::npos && se > sb) {
-            b.text = std::string(trim(std::string_view(all).substr(sb + 9, se - sb - 9)));
-            // Body starts on the line after the one holding </summary>.
-            size_t acc = 0;
-            for (size_t i = k; i <= m; ++i) {
-                acc += lines[i].text.size() + 1;
-                if (acc > se) {
-                    body_from_line = i + 1;
-                    break;
+        b.range = {lines[k].offset, lines[close_line].end};
+        b.fold = attr_open(std::string_view(s).substr(open_lt, open_end - open_lt + 1)) ? 1 : -1;
+
+        // Summary: first top-level <summary> inside details.
+        size_t body_begin = open_end + 1;
+        size_t summary_open = std::string_view::npos;
+        size_t search = open_end + 1;
+        int dnest = 0;
+        while (search < close_pos) {
+            if (s[search] != '<') {
+                ++search;
+                continue;
+            }
+            if (tag_name_at(s, search, "details", false)) ++dnest;
+            else if (tag_name_at(s, search, "details", true) && dnest > 0) --dnest;
+            else if (dnest == 0 && tag_name_at(s, search, "summary", false)) {
+                summary_open = search;
+                break;
+            }
+            ++search;
+        }
+        if (summary_open != std::string_view::npos) {
+            const size_t summary_gt = s.find('>', summary_open);
+            if (summary_gt != std::string_view::npos) {
+                // Find matching </summary> (first close; nested summaries are rare).
+                size_t summary_close = std::string_view::npos;
+                for (size_t i = summary_gt + 1; i < close_pos; ++i) {
+                    if (tag_name_at(s, i, "summary", true)) {
+                        summary_close = i;
+                        break;
+                    }
+                }
+                if (summary_close != std::string_view::npos) {
+                    const size_t content_b = summary_gt + 1;
+                    std::string_view raw_summary = s.substr(content_b, summary_close - content_b);
+                    size_t trim_l = 0, trim_r = raw_summary.size();
+                    while (trim_l < trim_r && is_space(raw_summary[trim_l])) ++trim_l;
+                    while (trim_r > trim_l && is_space(raw_summary[trim_r - 1])) --trim_r;
+                    b.text = std::string(raw_summary.substr(trim_l, trim_r - trim_l));
+                    b.content_offset = all.map[content_b + trim_l];
+                    b.source_map = dense_map(b.text.size(), b.content_offset);
+                    const size_t close_end = s.find('>', summary_close);
+                    body_begin = close_end == std::string_view::npos ? summary_close : close_end + 1;
                 }
             }
-        } else {
-            b.text = "Details";
         }
+        // Build body lines from [body_begin, close_pos) with exact source offsets.
         Lines inner;
-        for (size_t i = body_from_line; i < m; ++i) inner.push_back(lines[i]);
-        // Text before </details> on its own line.
-        const size_t close = lines[m].text.find("</details>");
-        if (m >= body_from_line && close > 0) {
-            Line tail = lines[m];
-            tail.text = tail.text.substr(0, close);
-            inner.push_back(std::move(tail));
+        size_t pos = body_begin;
+        while (pos < close_pos) {
+            size_t e = s.find('\n', pos);
+            if (e == std::string_view::npos || e > close_pos) e = close_pos;
+            Line l;
+            l.text = std::string(s.substr(pos, e - pos));
+            // Trim one leading CR if present (CRLF handled by line splitting).
+            if (!l.text.empty() && l.text.back() == '\r') l.text.pop_back();
+            l.offset = all.map[pos];
+            l.end = l.offset + uint32_t(l.text.size());
+            l.column = 0;
+            if (!l.text.empty() || pos < close_pos) inner.push_back(std::move(l));
+            pos = e + 1;
         }
-        b.level = int(lines[k].offset);
-        b.children = parse(inner, depth + 1);
-        out.push_back(std::move(b));
-        k = m + 1;
+        // Drop leading/trailing empty lines created by same-line tags.
+        while (!inner.empty() && blank(inner.front())) inner.erase(inner.begin());
+        while (!inner.empty() && blank(inner.back())) inner.pop_back();
+        if (depth + 1 < m_opt.max_depth) {
+            b.children = parse(inner, depth + 1);
+        } else if (!inner.empty()) {
+            Block p;
+            p.kind = BlockKind::Paragraph;
+            p.range = span(inner, 0, inner.size());
+            p.text = inner.front().text;
+            p.content_offset = inner.front().offset;
+            p.source_map = dense_map(p.text.size(), p.content_offset);
+            emit(b.children, std::move(p));
+        }
+        emit(out, std::move(b));
+        k = close_line + 1;
         return true;
     }
 
     void html(const Lines& lines, size_t& k, std::vector<Block>& out) {
-        const bool comment = starts_with(trim(lines[k].text), "<!--");
+        const std::string_view first = trim(strip_columns(lines[k], std::min(line_indent(lines[k]), 3)).text);
+        const bool comment = starts_with(first, "<!--");
+        const bool script = starts_with_ci(first, "<script") || starts_with_ci(first, "<style");
         size_t m = k;
         std::string text;
         while (m < lines.size()) {
-            if (!comment && blank(lines[m])) break;
+            if (!comment && !script && blank(lines[m])) break;
             if (m > k) text.push_back('\n');
             text += lines[m].text;
             ++m;
             if (comment && text.find("-->") != std::string::npos) break;
+            if (script && (text.find("</script>") != std::string::npos ||
+                           text.find("</style>") != std::string::npos)) break;
         }
         Block b;
         b.kind = BlockKind::Html;
         b.text = std::move(text);
         b.range = span(lines, k, m);
-        out.push_back(std::move(b));
+        emit(out, std::move(b));
         k = m;
     }
 
-    void footnote(const Lines& lines, size_t& k, int depth, const std::string& label, size_t content) {
-        const int ind = indent_of(lines[k]);
+    void footnote(const Lines& lines, size_t& k, int depth, const std::string& label,
+                  size_t content, std::vector<Block>& out) {
+        const int ind = line_indent(lines[k]);
         Lines inner;
-        Line first = strip_chars(lines[k], size_t(ind) + content);
-        if (!first.text.empty() && first.text[0] == ' ') first = strip_chars(first, 1);
+        const Line top = strip_columns(lines[k], std::min(ind, 3));
+        Line first = strip_bytes(top, content);
+        if (m_opt.gfm && !first.text.empty() && first.text[0] == ' ') first = strip_bytes(first, 1);
         inner.push_back(std::move(first));
         size_t m = k + 1;
         bool prev_blank = false;
+        size_t last_line = k;
         while (m < lines.size()) {
             const Line& l = lines[m];
             if (blank(l)) {
-                inner.push_back(Line{"", l.offset});
+                inner.push_back(Line{"", l.offset, l.end, 0});
                 prev_blank = true;
                 ++m;
                 continue;
             }
-            if (indent_of(l) >= 2) {
-                inner.push_back(strip(l, 4));
+            if (line_indent(l) >= 2) {
+                inner.push_back(strip_columns(l, 4));
                 prev_blank = false;
+                last_line = m;
                 ++m;
                 continue;
             }
             if (!prev_blank && !interrupts(l)) {
-                inner.push_back(l);
+                inner.push_back(strip_columns(l, std::min(line_indent(l), 3)));
+                prev_blank = false;
+                last_line = m;
                 ++m;
                 continue;
             }
             break;
         }
         while (!inner.empty() && blank(inner.back())) inner.pop_back();
-        Footnote fn;
-        fn.label = label;
-        fn.blocks = parse(inner, depth + 1);
+        const bool duplicate = m_cx.footnote_labels.count(label) > 0;
+        if (!duplicate && m_cx.doc.footnotes.size() < m_opt.max_footnotes) {
+            Footnote fn;
+            fn.label = label;
+            fn.range = span(lines, k, last_line + 1);
+            if (depth + 1 < m_opt.max_depth) {
+                fn.blocks = parse(inner, depth + 1);
+            } else if (!inner.empty()) {
+                Block p;
+                p.kind = BlockKind::Paragraph;
+                p.range = span(inner, 0, inner.size());
+                p.text = inner.front().text;
+                p.content_offset = inner.front().offset;
+                p.source_map = dense_map(p.text.size(), p.content_offset);
+                emit(fn.blocks, std::move(p));
+            }
+            m_cx.doc.footnotes.push_back(std::move(fn));
+        }
         m_cx.footnote_labels.insert(label);
-        m_cx.doc.footnotes.push_back(std::move(fn));
         k = m;
+        (void)out;
     }
 
-    void table(const Lines& lines, size_t& k, const std::vector<Align>& aligns, std::vector<Block>& out) {
+    static TableCell make_empty_cell(uint32_t at) {
+        TableCell cell;
+        cell.range = {at, at};
+        return cell;
+    }
+
+    void table(const Lines& lines, size_t& k, int indent_hint, const std::vector<Align>& aligns,
+               std::vector<Block>& out) {
         Block b;
         b.kind = BlockKind::Table;
         b.aligns = aligns;
-        auto row = [&](const Line& l) {
+        const size_t columns = aligns.size();
+        auto add_row = [&](const Line& l) {
+            const int ind = std::min(line_indent(l), 3);
+            const Line top = strip_columns(l, ind);
+            std::vector<ParsedTableCell> parsed =
+                parse_table_cells(top.text, top.offset, {}, columns);
             std::vector<TableCell> cells;
-            for (std::string_view c : split_row(l.text)) {
-                TableCell cell;
-                Inline raw;
-                // Escaped pipes are literal inside cells.
-                std::string text;
-                for (size_t i = 0; i < c.size(); ++i) {
-                    if (c[i] == '\\' && i + 1 < c.size() && c[i + 1] == '|') continue;
-                    text.push_back(c[i]);
+            cells.reserve(columns);
+            for (size_t i = 0; i < columns; ++i) {
+                if (i < parsed.size()) {
+                    TableCell cell;
+                    cell.range = parsed[i].range;
+                    cell.content_offset = parsed[i].range.begin;
+                    cell.source_map = std::move(parsed[i].source_map);
+                    Inline raw;
+                    raw.kind = InlineKind::Text;
+                    raw.text = std::move(parsed[i].text);
+                    raw.range = cell.range;
+                    cell.content.push_back(std::move(raw));
+                    cells.push_back(std::move(cell));
+                } else {
+                    cells.push_back(make_empty_cell(l.end));
                 }
-                raw.text = std::move(text);
-                const size_t at = std::string_view(l.text).find(c);
-                cell.range.begin = l.offset + uint32_t(at == std::string_view::npos ? 0 : at);
-                cell.range.end = cell.range.begin + uint32_t(c.size());
-                cell.content.push_back(std::move(raw));
-                cells.push_back(std::move(cell));
             }
-            cells.resize(aligns.size());
-            return cells;
+            b.rows.push_back(std::move(cells));
         };
         const size_t start = k;
-        b.rows.push_back(row(lines[k]));
-        k += 2;
-        while (k < lines.size() && !blank(lines[k])) {
+        add_row(lines[k]);
+        k += 2; // header + delimiter
+        while (k < lines.size() && !blank(lines[k]) && b.rows.size() < m_opt.max_table_rows) {
             const Line& l = lines[k];
-            const std::string_view t = std::string_view(l.text).substr(size_t(std::min(indent_of(l), 3)));
+            const int ind = line_indent(l);
+            if (ind >= 4) break;
+            const Line top = strip_columns(l, ind);
+            const std::string_view t = top.text;
             Fence f;
-            if (indent_of(l) < 4 && (t[0] == '>' || atx_level(t) || fence_open(t, f) || thematic_break(t))) break;
-            b.rows.push_back(row(l));
+            if (!t.empty() && (t[0] == '>' || atx_level(t) || fence_open(t, f) || thematic_break(t))) {
+                break;
+            }
+            if (const std::string_view tt = trim(t);
+                starts_with_ci(tt, "table:")) {
+                b.caption = std::string(trim(tt.substr(6)));
+                ++k;
+                break;
+            }
+            add_row(l);
             ++k;
         }
+        // Pandoc-style caption on the following line (no blank line required).
+        if (k < lines.size() && b.caption.empty() && !blank(lines[k])) {
+            const int ind = line_indent(lines[k]);
+            if (ind < 4) {
+                const std::string_view tt = trim(strip_columns(lines[k], ind).text);
+                if (starts_with_ci(tt, "table:")) {
+                    b.caption = std::string(trim(tt.substr(6)));
+                    ++k;
+                }
+            }
+        }
         b.range = span(lines, start, k);
-        out.push_back(std::move(b));
+        emit(out, std::move(b));
+        (void)indent_hint;
     }
 
     void list(const Lines& lines, size_t& k, int depth, std::vector<Block>& out) {
         Block list;
         list.kind = BlockKind::List;
+        list.container_depth = depth + 1;
         const size_t start = k;
         Marker first;
         {
-            const int ind = indent_of(lines[k]);
-            list_marker(std::string_view(lines[k].text).substr(size_t(ind)), first);
+            const int ind = line_indent(lines[k]);
+            list_marker(strip_columns(lines[k], std::min(ind, 3)).text, first);
         }
         list.ordered = first.ordered;
         list.start = first.number;
@@ -725,84 +1202,122 @@ private:
 
         while (k < lines.size()) {
             const Line& l = lines[k];
-            const int ind = indent_of(l);
+            const int ind = line_indent(l);
             if (ind >= 4) break;
-            const std::string_view t = std::string_view(l.text).substr(size_t(ind));
+            const Line top = strip_columns(l, ind);
+            const std::string_view t = top.text;
             Marker m;
             if (!list_marker(t, m) || m.ordered != first.ordered || m.ch != first.ch) break;
             if (thematic_break(t)) break;
 
-            // Content column: marker plus 1..4 spaces (5+ means indented code: use 1).
+            // Spaces after the marker: 1..4 columns use that amount; 0/5+ use 1.
+            const Line after_marker = strip_bytes(top, m.bytes);
             int sp = 0;
-            while (size_t(m.width + sp) < t.size() && t[size_t(m.width + sp)] == ' ') ++sp;
-            if (m.empty) sp = 1;
-            else if (sp > 4) sp = 1;
+            {
+                int col = after_marker.column;
+                for (size_t i = 0; i < after_marker.text.size(); ++i) {
+                    const char c = after_marker.text[i];
+                    if (c == ' ') {
+                        ++sp;
+                        ++col;
+                    } else if (c == '\t') {
+                        const int w = 4 - (col % 4);
+                        sp += w;
+                        col += w;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            if (m.empty) {
+                sp = 1;
+            } else if (sp == 0 || sp > 4) {
+                sp = 1;
+            }
             const int content_indent = ind + m.width + sp;
 
             Block item;
             item.kind = BlockKind::ListItem;
+            item.container_depth = depth + 1;
             Lines inner;
-            Line firstl = strip_chars(l, size_t(std::min<int>(content_indent, int(l.text.size()))));
-            if (m_opt.gfm && firstl.text.size() >= 3 && firstl.text[0] == '[' && firstl.text[2] == ']' &&
+            Line firstl = strip_columns(after_marker, sp);
+            if (m_opt.gfm && firstl.text.size() >= 3 && firstl.text[0] == '[' &&
+                firstl.text[2] == ']' &&
                 (firstl.text[1] == ' ' || firstl.text[1] == 'x' || firstl.text[1] == 'X') &&
-                (firstl.text.size() == 3 || firstl.text[3] == ' ')) {
+                (firstl.text.size() == 3 || firstl.text[3] == ' ' || firstl.text[3] == '\t')) {
                 item.task = firstl.text[1] == ' ' ? 0 : 1;
                 item.task_offset = firstl.offset + 1;
-                firstl = strip_chars(firstl, firstl.text.size() > 3 ? 4 : 3);
+                size_t cut = 3;
+                if (firstl.text.size() > 3 && firstl.text[3] == ' ') cut = 4;
+                firstl = strip_bytes(firstl, cut);
             }
             inner.push_back(std::move(firstl));
             size_t m2 = k + 1;
             bool prev_blank = false;
             bool inner_blank = false;
+            size_t last_nonblank = k;
             while (m2 < lines.size()) {
                 const Line& n = lines[m2];
                 if (blank(n)) {
-                    inner.push_back(Line{"", n.offset});
+                    inner.push_back(Line{"", n.offset, n.end, 0});
                     prev_blank = true;
                     ++m2;
                     continue;
                 }
-                const int nind = indent_of(n);
+                const int nind = line_indent(n);
                 if (nind >= content_indent) {
                     if (prev_blank) inner_blank = true;
-                    inner.push_back(strip(n, content_indent));
+                    inner.push_back(strip_columns(n, content_indent));
                     prev_blank = false;
+                    last_nonblank = m2;
                     ++m2;
                     continue;
                 }
                 if (!prev_blank && !interrupts(n)) {
                     Marker nm;
-                    if (!list_marker(std::string_view(n.text).substr(size_t(nind)), nm)) {
-                        inner.push_back(strip(n, nind));
+                    const Line ns = strip_columns(n, std::min(nind, 3));
+                    if (!list_marker(ns.text, nm)) {
+                        inner.push_back(strip_columns(n, nind));
+                        last_nonblank = m2;
                         ++m2;
                         continue;
                     }
                 }
                 break;
             }
-            // Trailing blanks belong between items, not to this one.
             size_t trailing = 0;
             while (!inner.empty() && blank(inner.back())) {
                 inner.pop_back();
                 ++trailing;
             }
-            item.range = span(lines, k, m2 - trailing);
-            item.children = parse(inner, depth + 1);
+            item.range = span(lines, k, last_nonblank + 1);
+            if (depth + 1 < m_opt.max_depth) {
+                item.children = parse(inner, depth + 1);
+            } else if (!inner.empty()) {
+                Block p;
+                p.kind = BlockKind::Paragraph;
+                p.range = span(inner, 0, inner.size());
+                p.text = inner.front().text;
+                p.content_offset = inner.front().offset;
+                p.source_map = dense_map(p.text.size(), p.content_offset);
+                emit(item.children, std::move(p));
+            }
             if (inner_blank && item.children.size() > 1) list.tight = false;
             k = m2;
             if (trailing > 0 && k < lines.size()) {
-                const int nind = indent_of(lines[k]);
+                const int nind = line_indent(lines[k]);
                 Marker nm;
-                if (nind < 4 && list_marker(std::string_view(lines[k].text).substr(size_t(nind)), nm) &&
-                    nm.ordered == first.ordered && nm.ch == first.ch) {
+                const Line ns = strip_columns(lines[k], std::min(nind, 3));
+                if (nind < 4 && list_marker(ns.text, nm) && nm.ordered == first.ordered &&
+                    nm.ch == first.ch) {
                     blank_between = true;
                 }
             }
-            list.children.push_back(std::move(item));
+            emit(list.children, std::move(item));
         }
         if (blank_between) list.tight = false;
         list.range = span(lines, start, k);
-        out.push_back(std::move(list));
+        emit(out, std::move(list));
     }
 
     bool reference_def(std::string_view t) {
@@ -828,77 +1343,230 @@ private:
         if (!tail.empty()) {
             const char open = tail[0];
             const char closer = open == '(' ? ')' : open;
-            if ((open != '"' && open != '\'' && open != '(') || tail.size() < 2 || tail.back() != closer) return false;
+            if ((open != '"' && open != '\'' && open != '(') || tail.size() < 2 ||
+                tail.back() != closer) return false;
             title = std::string(tail.substr(1, tail.size() - 2));
+        }
+        if (m_cx.doc.references.size() >= m_opt.max_references &&
+            !m_cx.doc.references.count(label)) {
+            return true;
         }
         m_cx.doc.references.try_emplace(label, unescape(href), unescape(title));
         return true;
     }
 
-    void paragraph(const Lines& lines, size_t& k, std::vector<Block>& out) {
+    bool definition_list(const Lines& lines, size_t& k, int depth, std::vector<Block>& out) {
+        if (k + 1 >= lines.size()) return false;
+        const int ind = line_indent(lines[k]);
+        if (ind >= 4) return false;
+        const Line term_top = strip_columns(lines[k], ind);
+        const std::string_view term = trim(term_top.text);
+        if (term.empty() || term.find_first_of("|") != std::string_view::npos) return false;
+        // Avoid treating normal paragraphs/headings/setext as definitions.
+        Fence f;
+        Marker m;
+        if (atx_level(term) || thematic_break(term) || fence_open(term, f) ||
+            (list_marker(term, m) && !m.ordered) || term[0] == '>' || term[0] == '<') {
+            return false;
+        }
+        if (m_cx.doc.references.count(normalize_label(term))) return false;
+        const Line& next = lines[k + 1];
+        const int nind = line_indent(next);
+        if (nind >= 4) return false;
+        const Line next_top = strip_columns(next, nind);
+        if (!(starts_with(next_top.text, ": ") || starts_with(next_top.text, ":\t") ||
+              starts_with(next_top.text, "~ "))) {
+            return false;
+        }
+        Block b;
+        b.kind = BlockKind::Definition;
+        b.range = {lines[k].offset, lines[k].end};
+        const Line term_line = strip_columns(lines[k], std::min(ind, 3));
+        b.text = std::string(term);
+        size_t term_start = 0;
+        while (term_start < term_line.text.size() && is_space(term_line.text[term_start])) ++term_start;
+        b.content_offset = term_line.offset + uint32_t(term_start);
+        b.source_map = dense_map(b.text.size(), b.content_offset);
+        size_t mline = k + 1;
+        while (mline < lines.size() && b.children.size() < m_opt.max_blocks) {
+            const int di = line_indent(lines[mline]);
+            if (di >= 4) break;
+            const Line dt = strip_columns(lines[mline], di);
+            const bool colon = starts_with(dt.text, ": ") || starts_with(dt.text, ":\t");
+            const bool tilde = starts_with(dt.text, "~ ");
+            if (!colon && !tilde) break;
+            const Line def_line = strip_one_space(strip_bytes(dt, 1));
+            Block p;
+            p.kind = BlockKind::Paragraph;
+            p.range = {lines[mline].offset, lines[mline].end};
+            // Derive range/content from the original source slice.
+            const size_t first_non = lines[mline].text.find_first_of(di >= 4 ? "" : ":~");
+            (void)first_non;
+            // Use the stripped line's exact offset and bytes.
+            p.content_offset = def_line.offset;
+            p.text = def_line.text;
+            p.source_map = dense_map(p.text.size(), p.content_offset);
+            if (depth + 1 < m_opt.max_depth) {
+                // Definition body is inline/paragraph content for now; nested
+                // block constructs can be added by extensions.
+                Inline raw;
+                raw.kind = InlineKind::Text;
+                raw.text = p.text;
+                raw.range = p.range;
+                p.inlines.push_back(std::move(raw));
+            }
+            emit(b.children, std::move(p));
+            b.range.end = lines[mline].end;
+            ++mline;
+            // Continuation lines indented >= 2 belong to the definition.
+            while (mline < lines.size() && !blank(lines[mline]) &&
+                   line_indent(lines[mline]) >= 2) {
+                Line cont = strip_columns(lines[mline], 2);
+                if (!b.children.empty()) {
+                    Block& prev = b.children.back();
+                    MapBuilder mb;
+                    mb = MapBuilder{};
+                    // Rebuild previous text+map with newline + continuation.
+                    for (size_t i = 0; i < prev.text.size(); ++i) mb.append_byte(prev.text[i], prev.source_map[i]);
+                    const uint32_t nl = lines[mline - 1].end;
+                    mb.append_byte('\n', nl);
+                    mb.append(cont.text, cont.offset);
+                    prev.text = std::move(mb.text);
+                    prev.source_map = std::move(mb.map);
+                    prev.range.end = lines[mline].end;
+                }
+                ++mline;
+            }
+        }
+        if (b.children.empty()) return false;
+        emit(out, std::move(b));
+        k = mline;
+        return true;
+    }
+
+    void paragraph(const Lines& lines, size_t& k, int depth, std::vector<Block>& out) {
         // Link reference definitions sit at the start of a paragraph.
-        while (k < lines.size() && !blank(lines[k]) && indent_of(lines[k]) < 4 &&
-               reference_def(trim(lines[k].text))) {
+        while (k < lines.size() && !blank(lines[k]) && line_indent(lines[k]) < 4) {
+            const Line top = strip_columns(lines[k], std::min(line_indent(lines[k]), 3));
+            if (!reference_def(trim(top.text))) break;
             ++k;
         }
         if (k >= lines.size() || blank(lines[k])) return;
         const size_t start = k;
-        std::string text(std::string_view(lines[k].text).substr(size_t(indent_of(lines[k]))));
+        MapBuilder mb;
+        auto append_line = [&](const Line& l) {
+            const int ind = std::min(line_indent(l), 3);
+            const Line top = strip_columns(l, ind);
+            if (!mb.map.empty()) mb.append_byte('\n', lines[k - 1].end);
+            mb.append(top.text, top.offset);
+            (void)ind;
+        };
+        append_line(lines[k]);
+        size_t last_line = k;
         ++k;
+        // Setext heading underline check on the second line and later.
+        bool setext_handled = false;
         while (k < lines.size()) {
             const Line& l = lines[k];
-            const int ind = indent_of(l);
-            const std::string_view t = std::string_view(l.text).substr(size_t(std::min(ind, 3)));
+            const int ind = line_indent(l);
+            const Line top = strip_columns(l, std::min(ind, 3));
             if (blank(l)) break;
-            if (ind < 4 && !t.empty() && (t[0] == '=' || t[0] == '-')) {
-                const std::string_view tt = trim(t);
-                bool all = !tt.empty();
-                for (char c : tt) all = all && c == tt[0];
-                if (all) {
+            if (ind < 4) {
+                int level = 0;
+                if (setext_underline(top.text, level)) {
+                    // Trim trailing whitespace from paragraph text.
+                    size_t e = mb.text.size();
+                    while (e > 0 && is_space(mb.text[e - 1])) --e;
+                    mb.text.resize(e);
                     Block h;
                     h.kind = BlockKind::Heading;
-                    h.level = tt[0] == '=' ? 1 : 2;
-                    while (!text.empty() && is_space(text.back())) text.pop_back();
-                    h.text = std::move(text);
-                    h.range = span(lines, start, k + 1);
-                    out.push_back(std::move(h));
+                    h.level = level;
+                    h.text = mb.text;
+                    h.range = {lines[start].offset, l.end};
+                    h.content_offset = mb.map.empty() ? lines[start].offset : mb.map.front();
+                    h.source_map = mb.map;
+                    if (!h.source_map.empty()) h.source_map.resize(h.text.size() + 1);
+                    emit(out, std::move(h));
                     ++k;
-                    return;
+                    setext_handled = true;
+                    break;
                 }
             }
             if (interrupts(l)) break;
+            // A table header cannot interrupt a paragraph; it must start a block.
             std::vector<Align> aligns;
-            if (m_opt.gfm && t.find('|') != std::string_view::npos && k + 1 < lines.size() &&
-                delimiter_row(lines[k + 1].text, aligns) && split_row(t).size() == aligns.size()) {
-                break;
+            if (m_opt.gfm && top.text.find('|') != std::string_view::npos && k + 1 < lines.size()) {
+                const Line& nx = lines[k + 1];
+                const int nind = line_indent(nx);
+                if (nind < 4) {
+                    const Line ns = strip_columns(nx, std::min(nind, 3));
+                    if (parse_table_delimiter(ns.text, aligns, m_opt.max_columns) &&
+                        split_table_row(top.text).cells.size() == aligns.size()) {
+                        break;
+                    }
+                }
             }
-            text.push_back('\n');
-            text += std::string(std::string_view(l.text).substr(size_t(ind)));
+            append_line(l);
+            last_line = k;
             ++k;
         }
-        while (!text.empty() && is_space(text.back())) text.pop_back();
+        if (setext_handled) return;
+        while (!mb.text.empty() && is_space(mb.text.back())) {
+            mb.text.pop_back();
+            if (mb.map.size() > 1) mb.map.pop_back();
+        }
+        if (mb.map.empty()) mb.map.push_back(lines[start].offset);
+        // Trailing Obsidian block id: " ^id".
+        std::string block_id;
+        if (m_opt.obsidian && m_opt.block_ids) {
+            size_t new_len = mb.text.size();
+            if (trailing_block_id(mb.text, block_id, new_len)) {
+                mb.text.resize(new_len);
+                if (mb.map.size() > new_len) mb.map.resize(new_len + 1);
+            }
+        }
         Block p;
         p.kind = BlockKind::Paragraph;
-        p.text = std::move(text);
-        p.range = span(lines, start, k);
-        out.push_back(std::move(p));
+        p.range = span(lines, start, last_line + 1);
+        p.text = mb.text;
+        p.content_offset = mb.map.empty() ? lines[start].offset : mb.map.front();
+        p.source_map = std::move(mb.map);
+        if (!block_id.empty()) p.block_id = block_id;
+        emit(out, std::move(p));
+        (void)depth;
     }
 };
 
 // ── Inline phase ────────────────────────────────────────────────────────────
 
-void inline_pass(std::vector<Block>& blocks, const InlineContext& cx) {
+void inline_blocks(std::vector<Block>& blocks, InlineContext& cx) {
     for (Block& b : blocks) {
+        auto parse_block_text = [&](uint32_t base, std::vector<uint32_t>& map) {
+            InlineContext sub = cx;
+            if (map.size() == b.text.size() + 1) {
+                sub.source_map = &map;
+                sub.map_begin = 0;
+            } else {
+                sub.source_map = nullptr;
+                sub.map_begin = 0;
+            }
+            b.inlines = parse_inlines(b.text, base, sub);
+        };
         switch (b.kind) {
             case BlockKind::Paragraph:
             case BlockKind::Heading:
-                b.inlines = parse_inlines(b.text, b.range.begin, cx);
+            case BlockKind::Definition: {
+                const uint32_t base = b.content_offset != 0 ? b.content_offset : b.range.begin;
+                parse_block_text(base, b.source_map);
                 break;
+            }
             case BlockKind::Callout:
+            case BlockKind::Container:
             case BlockKind::Details: {
-                const uint32_t at = uint32_t(b.level);
-                b.level = 0;
-                b.inlines = parse_inlines(b.text, at, cx);
+                if (!b.text.empty()) {
+                    const uint32_t base = b.content_offset != 0 ? b.content_offset : b.range.begin;
+                    parse_block_text(base, b.source_map);
+                }
                 break;
             }
             case BlockKind::Table:
@@ -906,74 +1574,219 @@ void inline_pass(std::vector<Block>& blocks, const InlineContext& cx) {
                     for (TableCell& cell : row) {
                         if (cell.content.size() == 1 && cell.content[0].kind == InlineKind::Text) {
                             const std::string raw = std::move(cell.content[0].text);
-                            cell.content = parse_inlines(raw, cell.range.begin, cx);
+                            InlineContext sub = cx;
+                            if (cell.source_map.size() == raw.size() + 1) {
+                                sub.source_map = &cell.source_map;
+                                sub.map_begin = 0;
+                            } else {
+                                sub.source_map = nullptr;
+                            }
+                            const uint32_t base = cell.content_offset != 0 ? cell.content_offset : cell.range.begin;
+                            cell.content = parse_inlines(raw, base, sub);
                         }
+                        cell.source_map.clear();
                     }
                 }
                 break;
             default: break;
         }
-        inline_pass(b.children, cx);
+        inline_blocks(b.children, cx);
+        b.source_map.clear();
     }
 }
 
 void assign_ids(std::vector<Block>& blocks, std::map<std::string, int, std::less<>>& seen) {
     for (Block& b : blocks) {
         if (b.kind == BlockKind::Heading) {
-            std::string id = slug(plain_text(b.inlines));
-            if (id.empty()) id = "section";
-            const int n = seen[id]++;
-            if (n > 0) id += "-" + std::to_string(n);
-            b.id = std::move(id);
+            if (b.id.empty()) {
+                std::string id = slug(plain_text(b.inlines));
+                if (id.empty()) id = "section";
+                const int n = seen[id]++;
+                if (n > 0) id += "-" + std::to_string(n);
+                b.id = std::move(id);
+            } else {
+                seen[b.id]++;
+            }
         }
         assign_ids(b.children, seen);
+    }
+}
+
+void clear_maps(std::vector<Block>& blocks) {
+    for (Block& b : blocks) {
+        b.source_map.clear();
+        for (auto& row : b.rows) {
+            for (TableCell& c : row) c.source_map.clear();
+        }
+        clear_maps(b.children);
+    }
+}
+
+uint64_t block_hash(const Block& b) {
+    uint64_t h = 0xCBF29CE484222325ull;
+    auto mix = [&](uint8_t byte) {
+        h ^= byte;
+        h *= 0x100000001B3ull;
+    };
+    auto mix_string = [&](std::string_view s) {
+        for (char c : s) mix(uint8_t(c));
+        mix(0xFF);
+    };
+    mix(uint8_t(b.kind));
+    mix(uint8_t(uint32_t(b.level) & 0xFF));
+    mix(uint8_t(b.ordered ? 1 : 0));
+    mix(uint8_t(uint32_t(b.start) & 0xFF));
+    mix(uint8_t(uint8_t(b.marker)));
+    mix(uint8_t(int8_t(b.task + 1)));
+    mix(uint8_t(int8_t(b.fold + 1)));
+    mix_string(b.text);
+    mix_string(b.info);
+    mix_string(b.id);
+    mix_string(b.block_id);
+    mix_string(plain_text(b.inlines));
+    for (const Block& c : b.children) {
+        const uint64_t ch = block_hash(c);
+        for (int i = 0; i < 8; ++i) mix(uint8_t((ch >> (i * 8)) & 0xFF));
+    }
+    for (const auto& row : b.rows) {
+        for (const TableCell& cell : row) mix_string(plain_text(cell.content));
+    }
+    return h ? h : 1;
+}
+
+void assign_stable_ids(std::vector<Block>& blocks, std::map<uint64_t, int>& seen) {
+    for (Block& b : blocks) {
+        const uint64_t base = block_hash(b);
+        const int n = seen[base]++;
+        uint64_t id = base ^ (uint64_t(n) * 0x9E3779B97F4A7C15ull);
+        if (id == 0) id = 1;
+        b.stable_id = id;
+        assign_stable_ids(b.children, seen);
+    }
+}
+
+void walk_plain_tags(const std::vector<Inline>& inlines, std::vector<std::string>& tags,
+                     std::map<std::string, int, std::less<>>& counts) {
+    for (const Inline& n : inlines) {
+        if (n.kind == InlineKind::Tag) {
+            if (!counts.count(n.text)) tags.push_back(n.text);
+            counts[n.text]++;
+        }
+        walk_plain_tags(n.children, tags, counts);
+    }
+}
+
+void collect_doc_tags(const std::vector<Block>& blocks, std::vector<std::string>& tags,
+                      std::map<std::string, int, std::less<>>& counts) {
+    for (const Block& b : blocks) {
+        walk_plain_tags(b.inlines, tags, counts);
+        for (const auto& row : b.rows) {
+            for (const TableCell& c : row) walk_plain_tags(c.content, tags, counts);
+        }
+        collect_doc_tags(b.children, tags, counts);
     }
 }
 
 } // namespace
 
 Document parse(std::string_view source, const Options& options) {
+    return parse(source, options, {});
+}
+
+Document parse(std::string_view source, const Options& options,
+               const std::vector<MarkdownExtension>& extensions) {
     Document doc;
-    BlockCx cx{options, doc, {}};
+    doc.options = options;
+    if (source.size() > options.max_input_bytes) source = source.substr(0, options.max_input_bytes);
+    uint32_t base = 0;
+    if (source.size() >= 3 && static_cast<unsigned char>(source[0]) == 0xEF &&
+        static_cast<unsigned char>(source[1]) == 0xBB && static_cast<unsigned char>(source[2]) == 0xBF) {
+        base = 3;
+        source.remove_prefix(3);
+    }
+    const std::vector<MarkdownExtension> combined = detail::combined_extensions(extensions);
+    BlockCx cx{options, doc, source, {}, &combined};
+    std::map<std::string, Block, std::less<>> inline_footnotes;
+    cx.inline_footnotes = &inline_footnotes;
     BlockParser parser(cx);
-    doc.blocks = parser.parse(split_lines(source, 0), 0);
+    doc.blocks = parser.parse(split_lines(source, base), 0);
+    if (!options.toc && !options.obsidian) {
+        // no-op: documented switch is evaluated by the block parser
+    }
 
     std::vector<std::string> order;
+    size_t budget = options.max_inlines;
     InlineContext icx;
     icx.options = &options;
     icx.references = &doc.references;
     icx.footnote_labels = &cx.footnote_labels;
     icx.footnote_order = &order;
-    inline_pass(doc.blocks, icx);
-    // Footnote bodies are parsed after the text that references them, so
-    // their own references (rare) number after the document's.
-    for (Footnote& fn : doc.footnotes) inline_pass(fn.blocks, icx);
+    icx.extensions = &combined;
+    icx.inline_footnotes = &inline_footnotes;
+    icx.inline_footnote_counter = &cx.inline_footnote_counter;
+    icx.inline_budget = &budget;
+    inline_blocks(doc.blocks, icx);
+    for (Footnote& fn : doc.footnotes) inline_blocks(fn.blocks, icx);
 
+    // Merge inline footnote definitions as paragraph blocks.
+    for (auto& [label, block] : inline_footnotes) {
+        if (!doc.footnotes.empty() || true) {
+            const bool exists = std::any_of(doc.footnotes.begin(), doc.footnotes.end(),
+                                            [&](const Footnote& f) { return f.label == label; });
+            if (!exists) {
+                Footnote fn;
+                fn.label = label;
+                fn.range = block.range;
+                fn.blocks.push_back(std::move(block));
+                doc.footnotes.push_back(std::move(fn));
+            }
+        }
+    }
     for (Footnote& fn : doc.footnotes) {
         for (size_t i = 0; i < order.size(); ++i) {
             if (order[i] == fn.label) fn.number = int(i) + 1;
         }
     }
-    // Referenced ones in reference order; unreferenced definitions are dropped
-    // (as GitHub does).
-    doc.footnotes.erase(std::remove_if(doc.footnotes.begin(), doc.footnotes.end(),
-                                       [](const Footnote& f) { return f.number == 0; }),
-                        doc.footnotes.end());
-    std::stable_sort(doc.footnotes.begin(), doc.footnotes.end(),
+    // Dedupe definitions by label (keep the first) and drop unreferenced ones.
+    std::set<std::string, std::less<>> seen_labels;
+    std::vector<Footnote> unique;
+    for (Footnote& fn : doc.footnotes) {
+        if (fn.number == 0) continue;
+        if (!seen_labels.insert(fn.label).second) continue;
+        unique.push_back(std::move(fn));
+    }
+    std::stable_sort(unique.begin(), unique.end(),
                      [](const Footnote& a, const Footnote& b) { return a.number < b.number; });
+    doc.footnotes = std::move(unique);
 
     std::map<std::string, int, std::less<>> seen;
     assign_ids(doc.blocks, seen);
+    clear_maps(doc.blocks);
+    for (Footnote& fn : doc.footnotes) clear_maps(fn.blocks);
+
+    // Extension postprocessors run once the document is complete.
+    for (auto it = combined.rbegin(); it != combined.rend(); ++it) {
+        for (auto pit = it->postprocessors.rbegin(); pit != it->postprocessors.rend(); ++pit) {
+            if (*pit) (*pit)(doc);
+        }
+    }
+    std::map<uint64_t, int> seen_stable;
+    assign_stable_ids(doc.blocks, seen_stable);
+    for (Footnote& fn : doc.footnotes) assign_stable_ids(fn.blocks, seen_stable);
     return doc;
 }
 
 std::vector<Inline> parse_inline(std::string_view source, const Options& options) {
     std::vector<std::string> order;
     std::set<std::string, std::less<>> labels;
+    size_t budget = options.max_inlines;
+    const std::vector<MarkdownExtension> combined = combined_extensions({});
     InlineContext icx;
     icx.options = &options;
     icx.footnote_labels = &labels;
     icx.footnote_order = &order;
+    icx.extensions = &combined;
+    icx.inline_budget = &budget;
     return parse_inlines(source, 0, icx);
 }
 

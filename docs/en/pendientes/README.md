@@ -33,7 +33,7 @@ Things investigated and **deliberately half-decided**: there is a plan, but the 
 | --- | --- |
 | [Per-component loading (dlopen)](carga-por-componente.md) | Pending — step 1 (deferred parsing + entry) is already done; this is step 2, blocked until we measure whether it pays off. |
 | [Liquid glass](liquid-glass.md) | Implemented — port of the single-lens path with real mips, mirror, cursor light, and hover; cohesion, droplets, radial/bezel bends, and non-rectangular shapes remain. |
-| [Obsidian / NSH-level Markdown](markdown.md) | Plan — phases 1–3 delivered (`markdown` component: parser, renderer, extensions, streaming); per-block virtualization and Live Preview remain. |
+| [Obsidian / NSH-level Markdown](markdown.md) | Implemented phases 0–3 and 5; phase 4 delivered block-level editing/Live Preview with stable block ids and transactions. In-node conceal and variable-height lines in `code_editor` remain future work. |
 | [App effects: roadmap](effects-roadmap.md) | Research + priorities: vibrancy/materials, grain/dither, shimmer, border beam, inner shadow, glow, edge fade, spotlight, mesh gradients, and the rest. No code. |
 
 ## Already done on this line

@@ -120,8 +120,9 @@ intervalo del frame de scroll y no añade un present extra.
   en vez de volver a romper líneas.
 
 Los componentes deciden qué texto llega: el nodo de texto pelado lleva una
-pasada plana; el componente text parsea markdown inline a runs
-(`components/text/syntax/markdown.cpp`) antes de llamar al layout. El
+pasada plana; el componente text parsea markdown inline a runs mediante el
+parser inline compartido de markdown (`components/text/syntax/markdown.cpp` adapta
+`components/markdown/syntax/inline.cpp`) antes de llamar al layout. El
 core transporta runs, no parsea nada.
 
 ### Modo celdas

@@ -56,12 +56,12 @@ Manifest props (the full exact table is on the component page): `value`, `size` 
 
 ## Inline markdown
 
-With `markdown: true` (default), `value` is parsed with `txt::markdown::parse` (`include/bamboo/components/text/TextMarkdown.hpp`). What is supported, exactly as the header declares:
+With `markdown: true` (default), `value` is parsed with `txt::markdown::parse` (`include/bamboo/components/text/TextMarkdown.hpp`), a thin adapter over the markdown component's shared inline parser (`components/markdown/syntax/inline.cpp`). What is supported:
 
 - strong with double asterisks, emphasis with single asterisk, and both with triple
 - strikethrough and code: ~~like this~~ and `code` (code uses the `monospace` family via `TextRun::font_family`)
 - links with parenthesized destinations, images with exclamation mark, reference links, autolinks in angle brackets, and bare URLs
-- backslash escapes, HTML entities, and hard breaks
+- backslash escapes, the broad HTML5 entity table, and hard breaks
 
 Link spans are clickable and open their href through the system path. With `markdown: false` the string is painted literally, useful for paths, code, or user text that must not be interpreted.
 

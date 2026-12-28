@@ -2283,7 +2283,7 @@ void Renderer::paint(const Frame& frame, NodeId id, float opacity, float scale,
                     fill_rect(x + span.x, line_top + 1.0f, span.width + 4.0f, h,
                               Radius4{3.0f, 3.0f, 3.0f, 3.0f}, run.chip_color);
                 }
-                if (run.code && !run.chip) {
+                if (run.code && !run.chip && !run.background.visible()) {
                     const float h = std::max(0.0f, layout.line_height - 2.0f);
                     fill_rect(x + span.x, line_top + 1.0f, span.width, h,
                               Radius4{std::min(4.0f, h * 0.5f), std::min(4.0f, h * 0.5f),

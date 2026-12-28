@@ -127,7 +127,7 @@ no siempre coinciden con el id — tres casos a tatuarse:
 | switch | `bamboo::toggle` | switch es palabra clave en C++ |
 | input | `bamboo::field` | Nombre histórico del campo de texto |
 | contextmenu | `bamboo::menu` | El panel y sus filas viven en menu:: |
-| markdown | `bamboo::markdown` | `MarkdownApi.hpp` (view/outline/parse/Stream), `MarkdownTypes.hpp` (ViewProps, Parts, eventos) y `MarkdownDocument.hpp` (modelo). Ver [su página](../components/markdown.md). |
+| markdown | `bamboo::markdown` | `MarkdownApi.hpp` (view/outline/parse/Stream, registro de extensiones, transacciones/reparse de edición, exportación/búsqueda/seguridad, anclas), `MarkdownTypes.hpp` (ViewProps, Parts, Labels, eventos, ImagePolicy, MarkdownExtension) y `MarkdownDocument.hpp` (modelo, opciones/límites). Ver [su página](../components/markdown.md). |
 
 `code_editor` es el caso especial: además de Types y CodeSyntax trae
 `CodeEditorApi.hpp` (build tipado `code_editor::build(ui, props)`, buffer,
@@ -138,7 +138,7 @@ sobrecarga por familia+peso) y carga de fuentes (`set_default_font`,
 `load_font_file`, `scan_system_fonts`, `set_default_family`,
 `load_google_fonts`).
 
-`TextRun` incorpora `font_family` desde la llegada de markdown: cualquier run
+`TextRun` incorpora `font_family` y `background/background_radius` desde la llegada de markdown: cualquier run
 puede pedir la familia monoespaciada (código inline, kbd) sin cambiar la del
 nodo. También incorpora `background` + `background_radius`: un fondo
 rectangular por run (radio 0 = cuadrado) que usan las celdas de terminal y

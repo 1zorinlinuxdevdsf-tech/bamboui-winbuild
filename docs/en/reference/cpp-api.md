@@ -126,7 +126,7 @@ do not always match the id — three cases to tattoo:
 | switch | `bamboo::toggle` | switch is a C++ keyword |
 | input | `bamboo::field` | Historical name for the text field |
 | contextmenu | `bamboo::menu` | The panel and its rows live in menu:: |
-| markdown | `bamboo::markdown` | `MarkdownApi.hpp` (view/outline/parse/Stream), `MarkdownTypes.hpp` (ViewProps, Parts, events), and `MarkdownDocument.hpp` (model). See [its page](../components/markdown.md). |
+| markdown | `bamboo::markdown` | `MarkdownApi.hpp` (view/outline/parse/Stream, extensions registry, edit transactions/reparse, export/search/security, anchors), `MarkdownTypes.hpp` (ViewProps, Parts, Labels, events, ImagePolicy, MarkdownExtension), and `MarkdownDocument.hpp` (model, options/limits). See [its page](../components/markdown.md). |
 
 `code_editor` is the special case: besides Types and CodeSyntax it ships
 `CodeEditorApi.hpp` (typed build `code_editor::build(ui, props)`, buffer,
@@ -137,7 +137,7 @@ family+weight overload) and font loading (`set_default_font`,
 `load_font_file`, `scan_system_fonts`, `set_default_family`,
 `load_google_fonts`).
 
-`TextRun` includes `font_family` since markdown arrived: any run
+`TextRun` includes `font_family` and `background/background_radius` since markdown arrived: any run
 can request the monospace family (inline code, kbd) without changing the node's
 font. It also includes `background` + `background_radius`: a
 rectangular per-run background (radius 0 = square) used by terminal cells and

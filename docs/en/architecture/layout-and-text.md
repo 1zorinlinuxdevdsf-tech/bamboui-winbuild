@@ -115,8 +115,9 @@ rebuild happens within the scroll frame interval and adds no extra present.
   instead of breaking lines again.
 
 Components decide what text arrives: the bare text node carries a
-plain pass; the text component parses inline markdown into runs
-(`components/text/syntax/markdown.cpp`) before calling layout. The
+plain pass; the text component parses inline markdown into runs through
+the shared markdown inline parser (`components/text/syntax/markdown.cpp` adapts
+`components/markdown/syntax/inline.cpp`) before calling layout. The
 core transports runs, it does not parse anything.
 
 ### Cell mode
