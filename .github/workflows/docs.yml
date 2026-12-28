@@ -116,11 +116,20 @@ jobs:
           fi
 
       - name: Checkout website source repository
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ needs.resolve.outputs.website_repository }}
-          token: ${{ secrets.WEBSITE_REPO_TOKEN || github.token }}
-          path: site
+        env:
+          WEBSITE_REPOSITORY: ${{ needs.resolve.outputs.website_repository }}
+          WEBSITE_TOKEN: ${{ secrets.WEBSITE_REPO_TOKEN }}
+        run: |
+          if [ -z "$WEBSITE_REPOSITORY" ]; then
+            echo "::error::docs.website_repository is not configured in .up.json"
+            exit 1
+          fi
+          # Public website repositories need no token; private ones use the optional secret.
+          if [ -n "$WEBSITE_TOKEN" ]; then
+            git clone --depth 1 "https://x-access-token:${WEBSITE_TOKEN}@github.com/${WEBSITE_REPOSITORY}.git" site
+          else
+            git clone --depth 1 "https://github.com/${WEBSITE_REPOSITORY}.git" site
+          fi
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
