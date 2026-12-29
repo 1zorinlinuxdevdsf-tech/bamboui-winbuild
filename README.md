@@ -30,7 +30,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License: Apache-2.0"></a>
   <a href="https://en.cppreference.com/w/cpp/20"><img src="https://img.shields.io/badge/C%2B%2B-20-00599C.svg" alt="C++20"></a>
   <a href="docs/en/architecture/renderer.md"><img src="https://img.shields.io/badge/renderer-WebGPU-2f5a2d.svg" alt="Renderer: WebGPU"></a>
-  <a href="https://bambooui.art/docs"><img src="https://img.shields.io/badge/docs-bambooui.art%2Fdocs-0e361e.svg" alt="Documentation"></a>
+  <a href="https://bamboui.art/docs"><img src="https://img.shields.io/badge/docs-bamboui.art%2Fdocs-0e361e.svg" alt="Documentation"></a>
 </p>
 
 ## What is BamboUI?
@@ -192,7 +192,7 @@ A pure C ABI (`bamboo_embedded_create/render/pointer/mouse/destroy` in `<bamboo/
 
 ## Docs
 
-- **[Documentation index](docs/en/README.md)** · **[Español](docs/es/README.md)** · **[Docs site](https://bambooui.art/docs)** · **[Website](https://bambooui.art)**
+- **[Documentation index](docs/en/README.md)** · **[Español](docs/es/README.md)** · **[Docs site](https://bamboui.art/docs)** · **[Website](https://bamboui.art)**
 - **Get started:** [Installation](docs/en/getting-started/install.md) · [Quick start](docs/en/getting-started/quickstart.md) · [Your first app](docs/en/getting-started/your-first-app.md) · [Project structure](docs/en/getting-started/project-structure.md)
 - **Reference:** [C++ API](docs/en/reference/cpp-api.md) · [Element API](docs/en/reference/element-api.md) · [Manifests](docs/en/reference/manifests.md) · [Environment variables](docs/en/reference/environment-variables.md)
 - **Architecture:** [Overview](docs/en/architecture/overview.md) · [Renderer](docs/en/architecture/renderer.md) · [Layout and text](docs/en/architecture/layout-and-text.md) · [Component system](docs/en/architecture/component-system.md)
