@@ -122,7 +122,7 @@ Real native apps running on BamboUI (captured from the showcase on the website):
 
 ## Status
 
-BamboUI is pre-1.0 and evolves actively, so APIs can change. The core is usable today for real apps: the repository ships components, animations, GPU effects, IME, app identity tooling, tests and benchmarks, and the documentation is generated from the tree.
+BamboUI is **usable today for real applications**: it ships 39 components, animations, GPU effects, IME, app identity tooling, tests, benchmarks and documentation generated from the tree, and it already powers real apps. Development is active and releases follow the project changelog, so check the [changelog](docs/changelog/README.md) for what changed between versions.
 
 **Known limits** (kept in the docs and code):
 
