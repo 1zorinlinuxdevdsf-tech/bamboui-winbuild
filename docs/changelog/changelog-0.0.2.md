@@ -1,16 +1,31 @@
-# 0.0.2 — Release title
+# 0.0.2 — Reliable builds on Windows, Linux and Wayland
 
 ## Summary of changes
-- Describe the main user-visible changes.
+- Builds are more reliable across platforms: CMake 4 configures again, native Windows/MSVC builds bootstrap their own dependencies, and the Linux library no longer exports fake C++ runtime symbols.
+- Fixed IBus failing to start on Wayland and a heap-buffer-overflow in CSS grid auto-placement (with swapped grid margins).
 
 ## Bugs fixed / PRs accepted
-- List fixed bugs and accepted PRs (use `- None.` when there are none).
+- Made the native Windows/MSVC build self-contained: build-windows.ps1 now bootstraps vcpkg and the required static-md packages, ignores stale glfw3_DIR values, and links GLFW into the demo apps and slider tests. ([#5](https://github.com/Scrakk-Team/bamboui/pull/5); thanks [fireapache](https://github.com/fireapache))
+- Fixed IBus on Wayland picking the bus file from a dead daemon (or matching display :1 against :10) instead of the live display's bus file. ([#6](https://github.com/Scrakk-Team/bamboui/pull/6); thanks [Lothnic](https://github.com/Lothnic))
+- Fixed CMake 4 configuration by updating the vendored FreeType from 2.13.2 to 2.13.3. ([#7](https://github.com/Scrakk-Team/bamboui/pull/7); thanks [Lothnic](https://github.com/Lothnic))
+- Fixed libbamboo.so exporting a fake __dynamic_cast and other no-op runtime stubs that shadowed the real C++ runtime process-wide on Linux, by only compiling the MSVC-ABI shim for the cross build. ([#8](https://github.com/Scrakk-Team/bamboui/pull/8); thanks [Lothnic](https://github.com/Lothnic))
+- Fixed CSS grid auto-placement writing out of bounds when an item's span did not fit the current row, and horizontal/vertical grid margins being swapped. ([#10](https://github.com/Scrakk-Team/bamboui/pull/10); thanks [GodJeam](https://github.com/GodJeam))
 
 <!-- extended -->
 ## Extended version
 
-### Area
-- Detailed implementation notes, migration notes and internals.
+### Build system and Windows
+- Updated vendored FreeType 2.13.2 to 2.13.3 (FetchContent URL VER-2-13-3) because 2.13.2 declares cmake_minimum_required(VERSION 3.0), which CMake 4 no longer accepts; verified to configure on CMake 4.2, 3.28 and 3.24 with glyph bitmaps and metrics byte-identical to 2.13.2. ([#7](https://github.com/Scrakk-Team/bamboui/pull/7); thanks [Lothnic](https://github.com/Lothnic))
+- Native Windows: vcvars64.bat is now invoked from a temporary batch file instead of a quoted cmd /c one-liner (avoiding input-line-too-long failures), vcpkg is auto-cloned into .win-deps/vcpkg and the required x64-windows-static-md packages are auto-installed when missing, a stale glfw3_DIR environment variable and mismatched CMake cache entry are cleared so the static-md GLFW config is used, and PkgConfig::GLFW3 is linked into the demonstration apps and slider tests that include GLFW headers directly; the Windows install docs now describe the automatic bootstrap. ([#5](https://github.com/Scrakk-Team/bamboui/pull/5); thanks [fireapache](https://github.com/fireapache))
+
+### Core runtime on Linux
+- sse_intrinsics_shim.c is no longer part of the default core sources: it is only appended when CMAKE_CXX_SIMULATE_ID is MSVC and BAMBOO_NATIVE_WINDOWS is off (the MSVC-ABI cross build), which removes its 45 fake symbols (__dynamic_cast returning null, no-op _Unwind_Resume and __cxa_throw_bad_array_new_length) from the Linux library so they no longer interpose the real C++ runtime for the whole process; adds a UNIX-only runtime_symbols test that fails without the fix. ([#8](https://github.com/Scrakk-Team/bamboui/pull/8); thanks [Lothnic](https://github.com/Lothnic))
+
+### IME on Wayland
+- IBus discovery now matches the exact display name, tries WAYLAND_DISPLAY and then DISPLAY, and skips bus files whose daemon is gone, instead of looking for a never-matching wayland-wayland-0 name and taking the first stale file found (which also stopped X11 display :1 from matching :10); the environment-variables reference docs (EN/ES) were updated and regression tests were added. ([#6](https://github.com/Scrakk-Team/bamboui/pull/6); thanks [Lothnic](https://github.com/Lothnic))
+
+### Layout / CSS grid
+- place_grid_items() now wraps when col + col_span > columns and fits() is bounds-checked (previously a 1-column item followed by a grid_span(2, 1) item in a 2-column grid read occupied[2] out of bounds), grid_span_size() is clamped/guarded against producing a negative gap for explicit grid_column >= columns, and measure_grid()/arrange_grid() use split margin_x()/margin_y() helpers instead of swapped horizontal/vertical cross margins; regression tests pass under _GLIBCXX_ASSERTIONS and ASan/UBSan. ([#10](https://github.com/Scrakk-Team/bamboui/pull/10); thanks [GodJeam](https://github.com/GodJeam))
 
 <!--
   Copyright 2026 BamboUI Contributors
