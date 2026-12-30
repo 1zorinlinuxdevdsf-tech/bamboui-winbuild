@@ -5,6 +5,7 @@
 - Fixed IBus failing to start on Wayland, a heap-buffer-overflow in CSS grid auto-placement (with swapped grid margins), and quadratic overlap scans in long sibling lists.
 - Reduced per-node memory: a node's hover style is now allocated on first use instead of stored inline, shrinking Node from 7,592 to 5,024 bytes.
 - Added an experimental first step toward macOS compatibility: native Cocoa/Metal window support (GLFW Cocoa, CAMetalLayer + Dawn Metal surface, arm64/x86_64 build scaffolding); not fully stable yet (no macOS IME, CI job or release pipeline).
+- Fixed a use-after-free in Markdown frontmatter parsing that corrupted long property values, and aligned the Windows test suite with MSVC layout and Windows shell/path behavior.
 
 ## Bugs fixed / PRs accepted
 - Made the native Windows/MSVC build self-contained: build-windows.ps1 now bootstraps vcpkg and the required static-md packages, ignores stale glfw3_DIR values, and links GLFW into the demo apps and slider tests. ([#5](https://github.com/Scrakk-Team/bamboui/pull/5); thanks [fireapache](https://github.com/fireapache))
@@ -14,7 +15,10 @@
 - Fixed CSS grid auto-placement writing out of bounds when an item's span did not fit the current row, and horizontal/vertical grid margins being swapped. ([#10](https://github.com/Scrakk-Team/bamboui/pull/10); thanks [GodJeam](https://github.com/GodJeam))
 - Fixed long sibling lists slowing down layout by scanning every earlier sibling for overlap checks on each placement; placed boxes are now skipped via a running maximum of their ends. ([#11](https://github.com/Scrakk-Team/bamboui/pull/11); thanks [Lothnic](https://github.com/Lothnic))
 - Reduced the inline footprint of Node by allocating its hover style on first use (7,592 → 5,024 bytes) instead of storing two full Style blocks per node; Element::hover_style() is unchanged, but direct Node field access now goes through the optional pointer and apps using Node directly need a recompile. ([#12](https://github.com/Scrakk-Team/bamboui/pull/12); thanks [Lothnic](https://github.com/Lothnic))
+- Adjusted the perf_pacing Node size guard to fit MSVC's larger object layout (5,900 bytes vs 5,024 on libstdc++) while still catching an extra inline Style. ([#14](https://github.com/Scrakk-Team/bamboui/pull/14); thanks [Lothnic](https://github.com/Lothnic))
 - Added an experimental first step toward macOS compatibility: Cocoa/Metal windowing, CAMetalLayer ownership handling, pinned arm64/x86_64 Dawn archives and macOS surface ownership/smoke tests; not fully stable yet. ([#15](https://github.com/Scrakk-Team/bamboui/pull/15); thanks [9LEsko9](https://github.com/9LEsko9))
+- Fixed Markdown frontmatter values longer than the small-string buffer reading freed memory (long quoted titles, inline lists/maps and nested lists/maps now parse correctly); added long-value regression coverage. ([#16](https://github.com/Scrakk-Team/bamboui/pull/16); thanks [Lothnic](https://github.com/Lothnic))
+- Made the app_identity test pass on Windows: Windows-safe quoting for tool CLI invocations, path-aware XDG fallback comparisons, and skipping the POSIX-only XDG_DATA_DIRS split check on Windows. ([#17](https://github.com/Scrakk-Team/bamboui/pull/17); thanks [Lothnic](https://github.com/Lothnic))
 
 <!-- extended -->
 ## Extended version
@@ -35,6 +39,13 @@
 
 ### Core runtime and Node footprint
 - Node::hover_style is now a std::unique_ptr<Style> allocated on first use and valid only while has_hover_style is set; recycled slots keep the allocation (like ime_state) so rebuilding hoverable nodes allocates nothing, with perf_pacing guarding alloc-free rebuilds, recycled-slot drops, and sizeof(Node) < 5100. Breaking change for code reading Node::hover_style directly: use -> after checking has_hover_style, and recompile against the new Node size. ([#12](https://github.com/Scrakk-Team/bamboui/pull/12); thanks [Lothnic](https://github.com/Lothnic))
+- Raised the perf_pacing sizeof(Node) guard from 5,100 to 5,900 bytes so MSVC's larger std::function/container layout (5,792 bytes vs 5,024 on libstdc++) passes while a new inline Style still fails the bound. ([#14](https://github.com/Scrakk-Team/bamboui/pull/14); thanks [Lothnic](https://github.com/Lothnic))
+
+### Markdown frontmatter
+- Added trim_view() (returning a view over the source text) and used it in strip_quotes(), split_inline_list() and the nested block reader in parse_yaml(); previously those kept std::string_view into the temporary string returned by trim_copy(), a stack-use-after-scope that corrupted long frontmatter values (long quoted titles, inline lists/maps, nested lists/maps), especially on Windows. Added long-value coverage in markdown_extended; verified clean under AddressSanitizer and clang -Wdangling. ([#16](https://github.com/Scrakk-Team/bamboui/pull/16); thanks [Lothnic](https://github.com/Lothnic))
+
+### Windows test stability
+- app_identity test now quotes tool CLI commands for cmd /c, compares XDG fallback paths as std::filesystem::path (Windows uses backslashes), and skips the POSIX-only XDG_DATA_DIRS colon-split case on Windows; no production code changed. ([#17](https://github.com/Scrakk-Team/bamboui/pull/17); thanks [Lothnic](https://github.com/Lothnic))
 
 ### macOS (experimental)
 - Added src/gpu/dawn/macos_surface.{hpp,mm}: installs a CAMetalLayer on the GLFW Cocoa NSView (refusing host-owned layers), keeps Retina content scale/drawable size in sync, handles zero-sized/minimized windows and restores the previous wantsLayer state on shutdown; Dawn surfaces are created through SurfaceSourceMetalLayer. ([#15](https://github.com/Scrakk-Team/bamboui/pull/15); thanks [9LEsko9](https://github.com/9LEsko9))
