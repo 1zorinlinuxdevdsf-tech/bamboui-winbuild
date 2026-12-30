@@ -144,13 +144,30 @@ The artifacts land in `build-win-msvc/bamboo.dll`, `bamboo.lib`, and
 `bamboo_treesitter.lib`. The script fails with an explicit message if the
 toolchain or Dawn for Windows is missing.
 
+## macOS (experimental standalone window)
+
+> **Experimental:** macOS support is a first step toward compatibility and is **not yet fully stable**. The Linux and Windows targets remain the primary supported platforms; macOS has no CI job, no release/universal pipeline and no IME implementation yet.
+
+The macOS path uses GLFW Cocoa and Dawn Metal. It is an Objective-C++ build; no X11, Wayland or `pkg-config` is required for the window/backend layer. `Embedded::attach` refuses a host view that already has a layer rather than replacing host-owned state; use `Embedded::overlay` or `Embedded::offscreen` for a host that owns its rendering surface. Bundle ICU with Homebrew (it is keg-only, so point CMake at it) and let CMake pick the pinned, SHA-256-verified Dawn macOS archive for the host architecture:
+
+```bash
+brew install icu
+cmake -S . -B build-macos -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_PREFIX_PATH="$(brew --prefix icu)"
+cmake --build build-macos --parallel
+BAMBOO_MACOS_WINDOW_SMOKE=1 ctest --test-dir build-macos -R macos_window_smoke --output-on-failure
+```
+
+`CMAKE_OSX_ARCHITECTURES` defaults to the host CPU (`arm64` on Apple Silicon, `x86_64` on Intel); pass it explicitly to cross-build or build a universal binary (`arm64;x86_64`). Dawn archives are pinned with SHA-256 for arm64 and x86_64 (`BAMBOO_DAWN_MODE=download` is used automatically when no local Dawn is present; override with `BAMBOO_DAWN_URL_ARM64`/`BAMBOO_DAWN_SHA256_ARM64`, `_X86_64`, or use `-DBAMBOO_DAWN_MODE=system` with `BAMBOO_DAWN_ROOT`). URL-only downloads are rejected. For a universal build there is no pinned universal archive: provide `BAMBOO_DAWN_ROOT` or explicit universal URL and SHA-256. Universal binaries are not generated automatically: build and validate both slices, then create the release artifact with an explicit `lipo`/XCFramework pipeline after confirming that the selected Dawn, GLFW and ICU libraries contain both architectures. The macOS IME backend remains absent; this port does not claim production IME parity. Use `BAMBOO_IME_BACKEND=none` for a deterministic standalone smoke run if text composition is not required.
+
 ## Dawn: where WebGPU comes from
 
 The cache variable `BAMBOO_DAWN_MODE` decides the source, in this order (`cmake/Dependencies.cmake`):
 
-- `local` (default) — `third_party/dawn`. If absent, CMake automatically switches to downloading.
-- `download` — downloads the pinned prebuilt (`BAMBOO_DAWN_TAG` / `BAMBOO_DAWN_URL`) on first configure.
-- `system` — system `find_package(Dawn)`.
+- `local` (default) — `third_party/dawn` on Linux, `third_party/dawn-win` on native Windows, or the selected `third_party/dawn-arm64` / `third_party/dawn-x86_64` root on macOS. When absent, CMake downloads the pinned archive (also on macOS arm64/x86_64); macOS never selects a Linux artifact.
+- `download` — downloads the pinned prebuilt on Linux/Windows and macOS arm64/x86_64 (SHA-256 verified). On macOS, `BAMBOO_DAWN_URL_ARM64`/`BAMBOO_DAWN_SHA256_ARM64`, `BAMBOO_DAWN_URL_X86_64`/`BAMBOO_DAWN_SHA256_X86_64`, or the `_UNIVERSAL` pair override the defaults; URL-only downloads are rejected.
+- `system` — system `find_package(Dawn)`. Configure also requires a runnable host `tint`: CMake checks `${BAMBOO_DAWN_ROOT}/bin/tint`, then `tint` on `PATH`. A system Dawn package without Tint fails at configure time; set `BAMBOO_DAWN_ROOT` to the Dawn root containing `bin/tint` or install the matching host Tint separately.
 
 ```bash
 cmake -S . -B build -DBAMBOO_DAWN_MODE=system
@@ -158,6 +175,10 @@ cmake -S . -B build -DBAMBOO_DAWN_MODE=download
 ```
 
 Dawn targets Vulkan, D3D12, Metal, and browser according to the README; in this tree the tested and present path is Linux + Vulkan.
+
+### macOS CI status
+
+The `macos_surface_ownership` CTest contract covers host-layer rejection and standalone layer/state restoration; it runs only on macOS. A macOS CI job is not enabled yet, so the arm64/x86_64 builds and `macos_window_smoke` are validated manually for now. The Dawn macOS archives are pinned with verified SHA-256 values (see above); the remaining CI work is to add separate arm64 and x86_64 compile jobs that run `macos_window_smoke` with them.
 
 ## Installing to link from another app
 
