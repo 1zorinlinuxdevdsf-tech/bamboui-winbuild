@@ -1,4 +1,4 @@
-# 0.0.2 — Reliable builds and an experimental step toward macOS
+# 0.0.2 — Reliable builds, native Wayland and an experimental step toward macOS
 
 ## Summary of changes
 - Builds are more reliable across platforms: CMake 4 configures again, native Windows/MSVC builds bootstrap their own dependencies, and the Linux library no longer exports fake C++ runtime symbols.
@@ -7,6 +7,7 @@
 - Added an experimental first step toward macOS compatibility: native Cocoa/Metal window support (GLFW Cocoa, CAMetalLayer + Dawn Metal surface, arm64/x86_64 build scaffolding); not fully stable yet (no macOS IME, CI job or release pipeline).
 - Fixed a use-after-free in Markdown frontmatter parsing that corrupted long property values, and aligned the Windows test suite with MSVC layout and Windows shell/path behavior.
 - Implemented the Linux open-file dialog through the XDG Desktop Portal over D-Bus/GIO (no GTK), restoring Ui::pick_file() on Linux with optional GIO support.
+- Added native Wayland support on Linux with correct fractional scaling (1.0–3.0x), runtime X11 fallback and compositor-owned move/resize for frameless windows.
 
 ## Bugs fixed / PRs accepted
 - Made the native Windows/MSVC build self-contained: build-windows.ps1 now bootstraps vcpkg and the required static-md packages, ignores stale glfw3_DIR values, and links GLFW into the demo apps and slider tests. ([#5](https://github.com/Scrakk-Team/bamboui/pull/5); thanks [fireapache](https://github.com/fireapache))
@@ -21,6 +22,7 @@
 - Fixed Markdown frontmatter values longer than the small-string buffer reading freed memory (long quoted titles, inline lists/maps and nested lists/maps now parse correctly); added long-value regression coverage. ([#16](https://github.com/Scrakk-Team/bamboui/pull/16); thanks [Lothnic](https://github.com/Lothnic))
 - Made the app_identity test pass on Windows: Windows-safe quoting for tool CLI invocations, path-aware XDG fallback comparisons, and skipping the POSIX-only XDG_DATA_DIRS split check on Windows. ([#17](https://github.com/Scrakk-Team/bamboui/pull/17); thanks [Lothnic](https://github.com/Lothnic))
 - Implemented Ui::pick_file() on Linux using the XDG Desktop Portal (GDBus/GIO, no GTK), with correct OpenFile/Response subscription, URI decoding and unit tests; based on the XDG Desktop Portal initiative and idea from [#18](https://github.com/Scrakk-Team/bamboui/pull/18). ([#21](https://github.com/Scrakk-Team/bamboui/pull/21); thanks [MSedgeMC](https://github.com/MSedgeMC))
+- Added native Wayland window support on Linux with fractional scaling, runtime backend selection (`BAMBOO_WINDOW_BACKEND`), a `BAMBOO_WAYLAND` build option, Wayland-safe vsync/shutdown/IBus cursor handling, and a GLFW 3.4 pointer-enter patch; CI and release workflows install the Wayland development packages. ([#23](https://github.com/Scrakk-Team/bamboui/pull/23); thanks [Lothnic](https://github.com/Lothnic))
 
 <!-- extended -->
 ## Extended version
@@ -51,6 +53,11 @@
 
 ### Linux file dialog (XDG Desktop Portal)
 - Ui::pick_file() now uses org.freedesktop.portal.FileChooser.OpenFile over GDBus (gio-2.0, optional and Linux-only) without GTK: predicts the request path from handle_token and subscribes to org.freedesktop.portal.Request::Response before the call, converts returned file:// URIs with g_filename_from_uri, returns nullopt on cancel/error/unavailable/timeout, and stays independent of BAMBOO_IME_IBUS. Adds unit tests for sender/path escaping, options variant layout, URI decoding and Response parsing; based on the initiative and idea contributed in #18 by MSedgeMC. ([#21](https://github.com/Scrakk-Team/bamboui/pull/21); thanks [MSedgeMC](https://github.com/MSedgeMC))
+
+### Linux / Wayland
+- Linux builds now compile GLFW with both Wayland and X11 backends (`BAMBOO_WAYLAND`, on by default; missing libwayland/libxkbcommon development files warn and fall back to X11-only) and pick one at startup: Wayland in a Wayland session, X11 otherwise, with runtime fallback to X11 and an override via `BAMBOO_WINDOW_BACKEND=auto|x11|wayland`. ([#23](https://github.com/Scrakk-Team/bamboui/pull/23); thanks [Lothnic](https://github.com/Lothnic))
+- Added `window_metrics` so logical size times scale rounds back to the framebuffer exactly at fractional scales (validated from 1x to 3x in 1/120 steps), fixing one-pixel GPU target mismatches and dropped frames on Wayland; Wayland prefers Mailbox present mode and destroys the GPU device before the connection closes to avoid exit crashes. ([#23](https://github.com/Scrakk-Team/bamboui/pull/23); thanks [Lothnic](https://github.com/Lothnic))
+- Frameless Wayland windows delegate drag and edge resize to the compositor via xdg_toplevel.move/resize through a helper compiled into the vendored GLFW target, and cmake/PatchGlfw.cmake fixes GLFW 3.4 dropping the pointer-enter position (with a clear mismatch error); IBus uses SetCursorLocationRelative on Wayland. Known behavior: Ui::x11_window() returns 0 there, Embedded cannot position its windows (use BAMBOO_WINDOW_BACKEND=x11), and xvfb-run from a Wayland desktop needs x11; libdecor native titlebars are slower than frameless windows. ([#23](https://github.com/Scrakk-Team/bamboui/pull/23); thanks [Lothnic](https://github.com/Lothnic))
 
 ### macOS (experimental)
 - Added src/gpu/dawn/macos_surface.{hpp,mm}: installs a CAMetalLayer on the GLFW Cocoa NSView (refusing host-owned layers), keeps Retina content scale/drawable size in sync, handles zero-sized/minimized windows and restores the previous wantsLayer state on shutdown; Dawn surfaces are created through SurfaceSourceMetalLayer. ([#15](https://github.com/Scrakk-Team/bamboui/pull/15); thanks [9LEsko9](https://github.com/9LEsko9))
