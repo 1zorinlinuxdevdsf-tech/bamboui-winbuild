@@ -1,0 +1,420 @@
+# Copyright 2026 BamboUI Contributors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# Builds BamboUI for Windows x64 (MSVC) and uploads two downloadable artifacts:
+#
+#   bambooui-windows-x64-sdk       headers, bamboo.lib, bamboo.dll + runtime
+#                                  DLLs, a CMake package and a consumer template
+#   bambooui-windows-x64-examples  every example/demo .exe, ready to run
+#
+# Run it from the Actions tab ("Run workflow") or by pushing to main.
+
+name: Windows build (SDK + examples)
+
+on:
+  workflow_dispatch:
+    inputs:
+      config:
+        description: "Build configuration (both use the release CRT, /MD)"
+        type: choice
+        default: Release
+        options:
+          - Release
+          - RelWithDebInfo
+  push:
+    branches: [master, main]
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BUILD_DIR: build-win-msvc
+  BUILD_CONFIG: ${{ inputs.config || 'Release' }}
+  SDK_DIR: stage/bambooui-windows-x64-sdk
+  EXAMPLES_DIR: stage/bambooui-windows-x64-examples
+
+jobs:
+  windows:
+    name: Windows x64 (MSVC) SDK and examples
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Prepare vcpkg binary cache directory
+        shell: pwsh
+        run: |
+          $cacheDir = Join-Path $env:GITHUB_WORKSPACE "vcpkg-binary-cache"
+          New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
+          "VCPKG_BINARY_SOURCES=clear;files,$cacheDir,readwrite" |
+            Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      # Cache keys and paths match ci.yml so both workflows share the entries.
+      - name: Cache vcpkg binary packages
+        uses: actions/cache@v6
+        with:
+          path: vcpkg-binary-cache
+          key: vcpkg-x64-windows-static-md-v1-${{ hashFiles('cmake/Dependencies.cmake') }}
+          restore-keys: |
+            vcpkg-x64-windows-static-md-v1-
+
+      - name: Install vcpkg dependencies (x64-windows-static-md)
+        shell: pwsh
+        run: |
+          $vcpkg = $env:VCPKG_INSTALLATION_ROOT
+          if (-not $vcpkg -or -not (Test-Path (Join-Path $vcpkg "vcpkg.exe"))) {
+            Write-Host "Preinstalled vcpkg not found; cloning into .win-deps/vcpkg"
+            git clone --depth 1 https://github.com/microsoft/vcpkg .win-deps/vcpkg
+            & .\.win-deps\vcpkg\bootstrap-vcpkg.bat -disableMetrics
+            $vcpkg = (Resolve-Path .win-deps/vcpkg).Path
+          }
+          "BAMBOO_VCPKG_ROOT=$vcpkg" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          & (Join-Path $vcpkg "vcpkg.exe") install --triplet x64-windows-static-md `
+            icu glfw3 freetype "harfbuzz[freetype]" libwebp tiff
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Cache Dawn (Windows prebuilt)
+        uses: actions/cache@v6
+        with:
+          path: third_party/dawn-win
+          key: dawn-win-${{ hashFiles('cmake/Dependencies.cmake') }}
+
+      - name: Cache tree-sitter sources
+        uses: actions/cache@v6
+        with:
+          path: build-win-msvc/_deps
+          key: treesitter-win-${{ hashFiles('CMakeLists.txt') }}
+
+      # Configures the tree and builds the library. A failure here fails the job:
+      # without bamboo.dll there is nothing worth uploading.
+      - name: Configure and build bamboo.dll + bamboo.lib
+        shell: pwsh
+        run: ./build-windows.ps1 -BuildDir $env:BUILD_DIR -Config $env:BUILD_CONFIG -Target bamboo
+
+      # Examples build with "keep going": one example that does not compile does
+      # not cost you the rest. Anything that failed is listed in the run summary
+      # and turns the last step red, after the artifacts are uploaded.
+      - name: Build examples, demos and tools
+        shell: pwsh
+        run: |
+          $build = $env:BUILD_DIR
+          $wanted = @(
+            "bamboo_text_example", "bamboo_discord_example",
+            "bamboo_border_resize_example", "bamboo_random_bench_example",
+            "bamboo_deep_tree_bench_example", "bamboo_dynamic_texture_example",
+            "bamboo_snake_example", "bamboo_font_test_example",
+            "bamboo_effects_lab_example", "bamboo_anim_gallery_example",
+            "bamboo_gpu_showcase_example", "bamboo_foliorenderer_example",
+            "bamboo_icon_probe_example", "bamboo_native_surface_example",
+            "bamboo_layout_system_example",
+            "bamboo_demo_mesa", "bamboo_demo_safelight", "bamboo_demo_relay",
+            "bamboo_demo_tempo", "bamboo_demo_folio", "bamboo_demo_draft",
+            "bamboo_demo_edition", "bamboo_demo_marginalia",
+            "bamboo_demo_platform", "bamboo_demo_blocks",
+            "bamboo_devtools", "bamboo_anim_css2json", "bamboo_iconpack"
+          )
+
+          # MSVC environment for this step (build-windows.ps1 only sets it for itself).
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * `
+            -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          Import-Module (Join-Path $vsPath "Common7\Tools\Microsoft.VisualStudio.DevShell.dll")
+          Enter-VsDevShell -VsInstallPath $vsPath -SkipAutomaticLocation `
+            -DevCmdArguments "-arch=x64 -host_arch=x64" | Out-Null
+
+          # Drop targets this checkout does not define (some are conditional in
+          # CMakeLists.txt); Ninja refuses the whole build on an unknown name.
+          $ninja = (Select-String -Path "$build/CMakeCache.txt" `
+            -Pattern '^CMAKE_MAKE_PROGRAM:[^=]*=(.*)$').Matches[0].Groups[1].Value
+          $known = @(& $ninja -C $build -t targets all | ForEach-Object { ($_ -split ': ')[0] })
+          $targets = $wanted
+          if ($known.Count -gt 0) {
+            $targets = @($wanted | Where-Object { $known -contains $_ })
+            $wanted | Where-Object { $known -notcontains $_ } |
+              ForEach-Object { Write-Host "Skipping $_ (not defined in this checkout)" }
+          }
+          if ($targets.Count -eq 0) { throw "No example targets found in $build" }
+
+          cmake --build $build --parallel --target $targets -- -k 0
+          Write-Host "Example build exit code: $LASTEXITCODE"
+
+          New-Item -ItemType Directory -Force -Path stage | Out-Null
+          $failed = @($targets | Where-Object { -not (Test-Path "$build/$_.exe") })
+          $built = @($targets | Where-Object { Test-Path "$build/$_.exe" })
+          Set-Content stage/built-targets.txt -Value $built
+          foreach ($t in $failed) {
+            Write-Host "::error title=Example failed to build::$t"
+            "example target failed to build: $t" | Add-Content stage/failures.txt
+          }
+          @(
+            "## Windows build ($env:BUILD_CONFIG)", "",
+            "Built **$($built.Count)** of $($targets.Count) example/tool targets.", "",
+            "| Target | Result |", "| --- | --- |"
+          ) + ($targets | ForEach-Object {
+            "| ``$_`` | $(if ($failed -contains $_) { 'FAILED' } else { 'ok' }) |"
+          }) | Add-Content $env:GITHUB_STEP_SUMMARY
+          exit 0
+
+      - name: Stage SDK (headers, import library, DLLs, CMake package)
+        shell: pwsh
+        run: |
+          $build = $env:BUILD_DIR
+          $sdk = $env:SDK_DIR
+          cmake --install $build --prefix $sdk --component bamboo-sdk
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          # Runtime DLLs that must sit next to an app's .exe together with
+          # bamboo.dll: the shader compilers Dawn's D3D12 backend loads, and the
+          # VC++ runtime so the target machine needs no redistributable installed.
+          foreach ($dll in "dxcompiler.dll", "dxil.dll", "d3dcompiler_47.dll") {
+            if (Test-Path "$build/$dll") { Copy-Item "$build/$dll" "$sdk/bin/" }
+            else { Write-Host "::warning::$dll was not produced next to bamboo.dll; it is missing from the SDK" }
+          }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * `
+            -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $crt = Get-Item (Join-Path $vsPath "VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT") -ErrorAction SilentlyContinue |
+            Where-Object PSIsContainer | Sort-Object FullName -Descending | Select-Object -First 1
+          if ($crt) { Copy-Item (Join-Path $crt.FullName "*.dll") "$sdk/bin/" }
+          else { Write-Host "::warning::VC++ runtime DLLs not found; install the VC++ redistributable on the target machine" }
+          if (Test-Path "$build/bamboo.pdb") { Copy-Item "$build/bamboo.pdb" "$sdk/bin/" }
+
+          # Generated icon header (#include <node_modules/@proicons/react>) and
+          # the icon package it resolves at runtime (./node_modules, or the
+          # directory named by BAMBOO_NODE_MODULES).
+          if (Test-Path "$build/generated/node_modules") {
+            Copy-Item "$build/generated/node_modules" "$sdk/include/node_modules" -Recurse
+          }
+          New-Item -ItemType Directory -Force -Path "$sdk/node_modules" | Out-Null
+          Copy-Item "node_modules/@proicons" "$sdk/node_modules/@proicons" -Recurse
+
+          # CMake package: find_package(BambooUI CONFIG) -> BambooUI::bamboo.
+          New-Item -ItemType Directory -Force -Path "$sdk/lib/cmake/BambooUI" | Out-Null
+          @'
+          # BamboUI prebuilt Windows SDK (x64, MSVC, /MD).
+          #   list(APPEND CMAKE_PREFIX_PATH "<sdk>")
+          #   find_package(BambooUI CONFIG REQUIRED)
+          #   target_link_libraries(app PRIVATE BambooUI::bamboo)
+          # BambooUI_RUNTIME_DIR holds the DLLs to copy next to the executable.
+          get_filename_component(BambooUI_PREFIX "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+          set(BambooUI_INCLUDE_DIR "${BambooUI_PREFIX}/include")
+          set(BambooUI_RUNTIME_DIR "${BambooUI_PREFIX}/bin")
+          set(BambooUI_NODE_MODULES_DIR "${BambooUI_PREFIX}/node_modules")
+          if(NOT TARGET BambooUI::bamboo)
+              add_library(BambooUI::bamboo SHARED IMPORTED)
+              set_target_properties(BambooUI::bamboo PROPERTIES
+                  IMPORTED_LOCATION "${BambooUI_PREFIX}/bin/bamboo.dll"
+                  IMPORTED_IMPLIB "${BambooUI_PREFIX}/lib/bamboo.lib"
+                  INTERFACE_INCLUDE_DIRECTORIES "${BambooUI_INCLUDE_DIR}"
+                  INTERFACE_COMPILE_FEATURES cxx_std_20
+                  INTERFACE_COMPILE_DEFINITIONS "NOMINMAX;WIN32_LEAN_AND_MEAN"
+                  INTERFACE_COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
+          endif()
+          '@ | Set-Content "$sdk/lib/cmake/BambooUI/BambooUIConfig.cmake" -Encoding utf8
+
+          # Consumer template: a real example (border_resize) built against the
+          # SDK only. The next step compiles it to prove the SDK is complete.
+          $consumer = "$sdk/consumer-example"
+          New-Item -ItemType Directory -Force -Path $consumer | Out-Null
+          Copy-Item examples/border_resize/*.cpp, examples/border_resize/*.hpp $consumer
+          @'
+          # Minimal app built against the prebuilt BamboUI SDK.
+          #   cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          #   cmake --build build
+          # Use Release or RelWithDebInfo: bamboo.dll uses the release CRT (/MD),
+          # and a Debug (/MDd) app cannot share C++ standard library types with it.
+          cmake_minimum_required(VERSION 3.22)
+          project(bamboo_consumer LANGUAGES CXX)
+
+          list(APPEND CMAKE_PREFIX_PATH "${CMAKE_CURRENT_SOURCE_DIR}/..")
+          find_package(BambooUI CONFIG REQUIRED)
+
+          file(GLOB APP_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp")
+          add_executable(bamboo_consumer WIN32 ${APP_SOURCES})
+          target_link_libraries(bamboo_consumer PRIVATE BambooUI::bamboo)
+          if(MSVC)
+              # The app defines int main(); keep it while hiding the console window.
+              target_link_options(bamboo_consumer PRIVATE "/ENTRY:mainCRTStartup")
+          endif()
+
+          # bamboo.dll and its runtime DLLs must sit next to the executable.
+          add_custom_command(TARGET bamboo_consumer POST_BUILD
+              COMMAND ${CMAKE_COMMAND} -E copy_directory
+                  "${BambooUI_RUNTIME_DIR}" "$<TARGET_FILE_DIR:bamboo_consumer>")
+          '@ | Set-Content "$consumer/CMakeLists.txt" -Encoding utf8
+
+          @'
+          BamboUI - prebuilt Windows SDK (x64, MSVC ABI)
+          ==============================================
+
+          Layout
+            include/            public headers (#include <bamboo/bamboo.hpp>)
+            include/node_modules/   generated icon headers (<node_modules/@proicons/react>)
+            lib/bamboo.lib      import library to link against
+            lib/cmake/BambooUI/ CMake package: find_package(BambooUI CONFIG)
+            bin/                bamboo.dll + every DLL it needs at runtime
+            node_modules/       icon package loaded at runtime (only if you use icons)
+            consumer-example/   small app + CMakeLists.txt built against this SDK
+            BUILD-INFO.txt      commit, configuration and compiler of this build
+
+          Requirements for your app
+            - MSVC (Visual Studio 2022 or newer) or clang-cl, x64, C++20.
+            - Release or RelWithDebInfo (/MD). Do not link a Debug (/MDd) app.
+            - Recommended flags, same as the examples: /utf-8 /DNOMINMAX /DWIN32_LEAN_AND_MEAN
+
+          With CMake
+            list(APPEND CMAKE_PREFIX_PATH "C:/path/to/this/sdk")
+            find_package(BambooUI CONFIG REQUIRED)
+            target_link_libraries(my_app PRIVATE BambooUI::bamboo)
+            # then copy ${BambooUI_RUNTIME_DIR}/*.dll next to my_app.exe
+
+          Without CMake
+            cl /std:c++20 /EHsc /MD /O2 /utf-8 /DNOMINMAX /DWIN32_LEAN_AND_MEAN ^
+               /I <sdk>\include main.cpp /link <sdk>\lib\bamboo.lib
+            and copy <sdk>\bin\*.dll next to the .exe.
+
+          Runtime
+            Ship everything in bin/ next to your .exe: bamboo.dll, the D3D12 shader
+            compilers (dxcompiler.dll, dxil.dll, d3dcompiler_47.dll) and the VC++
+            runtime DLLs. Fonts and shaders are embedded in bamboo.dll.
+            Icons from node_modules are looked up in .\node_modules relative to the
+            working directory, or in the directory named by BAMBOO_NODE_MODULES.
+          '@ | Set-Content "$sdk/README-WINDOWS-SDK.txt" -Encoding utf8
+
+          $cl = (Select-String -Path "$build/CMakeCache.txt" `
+            -Pattern '^CMAKE_CXX_COMPILER:[^=]*=(.*)$').Matches[0].Groups[1].Value
+          @(
+            "version:  $((Get-Content VERSION -Raw).Trim())",
+            "commit:   $env:GITHUB_SHA",
+            "ref:      $env:GITHUB_REF",
+            "config:   $env:BUILD_CONFIG",
+            "triplet:  x64-windows-static-md (dependencies linked statically into bamboo.dll)",
+            "compiler: $cl",
+            "runner:   $env:ImageOS $env:ImageVersion"
+          ) | Set-Content "$sdk/BUILD-INFO.txt" -Encoding utf8
+          Copy-Item LICENSE, README.md "$sdk/"
+          Copy-Item docs "$sdk/docs" -Recurse
+
+          foreach ($required in "bin/bamboo.dll", "lib/bamboo.lib", "include/bamboo/bamboo.hpp",
+                                "lib/cmake/BambooUI/BambooUIConfig.cmake") {
+            if (-not (Test-Path "$sdk/$required")) { throw "SDK is missing $required" }
+          }
+          Get-ChildItem "$sdk/bin", "$sdk/lib" -File | Select-Object Name, Length | Format-Table -AutoSize
+
+      - name: Verify the SDK by building the consumer example against it
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * `
+            -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          Import-Module (Join-Path $vsPath "Common7\Tools\Microsoft.VisualStudio.DevShell.dll")
+          Enter-VsDevShell -VsInstallPath $vsPath -SkipAutomaticLocation `
+            -DevCmdArguments "-arch=x64 -host_arch=x64" | Out-Null
+
+          cmake -S "$env:SDK_DIR/consumer-example" -B build-sdk-consumer -G Ninja -DCMAKE_BUILD_TYPE=Release
+          if ($LASTEXITCODE -eq 0) { cmake --build build-sdk-consumer }
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path build-sdk-consumer/bamboo_consumer.exe)) {
+            Write-Host "::error title=SDK consumer check failed::consumer-example did not build against the staged SDK"
+            "SDK consumer-example failed to build against the staged SDK" | Add-Content stage/failures.txt
+            "`n**SDK consumer check: FAILED**" | Add-Content $env:GITHUB_STEP_SUMMARY
+          } else {
+            "`n**SDK consumer check: ok** (consumer-example built against the staged SDK)" |
+              Add-Content $env:GITHUB_STEP_SUMMARY
+          }
+          exit 0
+
+      - name: Stage runnable examples
+        shell: pwsh
+        run: |
+          $build = $env:BUILD_DIR
+          $out = $env:EXAMPLES_DIR
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+
+          foreach ($t in @(Get-Content stage/built-targets.txt | Where-Object { $_ })) {
+            Copy-Item "$build/$t.exe" $out
+          }
+          # bamboo.dll, the D3D12 shader compilers and the example plugin modules.
+          Copy-Item "$build/*.dll" $out
+          # VC++ runtime, so the examples start on a machine without Visual Studio.
+          Copy-Item "$env:SDK_DIR/bin/*.dll" $out -Force
+          # Data the examples load by relative path.
+          foreach ($dir in "assets", "folio_assets", "extensions") {
+            if (Test-Path "$build/$dir") { Copy-Item "$build/$dir" "$out/$dir" -Recurse }
+          }
+          New-Item -ItemType Directory -Force -Path "$out/node_modules" | Out-Null
+          Copy-Item "node_modules/@proicons" "$out/node_modules/@proicons" -Recurse
+          Copy-Item LICENSE, "$env:SDK_DIR/BUILD-INFO.txt" $out
+
+          @'
+          BamboUI - prebuilt Windows examples (x64)
+          =========================================
+
+          Extract the whole folder and start any .exe from inside it: the examples
+          load assets\, folio_assets\ and node_modules\ relative to the working
+          directory, and need the DLLs that sit next to them.
+
+          Requires Windows 10/11 x64 with a Direct3D 12 capable GPU (a software
+          adapter is used when there is none).
+
+          Known limits of running these away from the build machine:
+            - bamboo_text_example is built with hot reload. Its view is compiled in,
+              but it may report that the reloadable module / source folders it
+              watches (paths on the build machine) are missing.
+            - bamboo_native_surface_example looks for its plugin at the build
+              machine's absolute path and exits if it is not there.
+            - bamboo_anim_css2json and bamboo_iconpack are command-line tools.
+          '@ | Set-Content "$out/README-EXAMPLES.txt" -Encoding utf8
+
+          Get-ChildItem $out -File | Select-Object Name, Length | Format-Table -AutoSize
+
+      - name: Upload SDK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: bambooui-windows-x64-sdk
+          path: ${{ env.SDK_DIR }}
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload examples artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: bambooui-windows-x64-examples
+          path: ${{ env.EXAMPLES_DIR }}
+          if-no-files-found: error
+          retention-days: 30
+
+      # Artifacts above are already uploaded; this only makes partial failures visible.
+      - name: Fail if anything did not build
+        shell: pwsh
+        run: |
+          if (Test-Path stage/failures.txt) {
+            Get-Content stage/failures.txt | ForEach-Object { Write-Host "::error::$_" }
+            exit 1
+          }
+          Write-Host "Everything built."
